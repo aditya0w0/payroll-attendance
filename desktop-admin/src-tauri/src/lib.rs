@@ -70,6 +70,7 @@ pub fn run() {
             commands::config::config_save,
             commands::gateway::admin_api_request,
             commands::network::network_detect_public_ip,
+            commands::network::network_detect_local_network,
             commands::network::network_detect_location,
             commands::updater::update_check,
             commands::updater::update_download_and_install,

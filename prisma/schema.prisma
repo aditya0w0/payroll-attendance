@@ -387,9 +387,11 @@ model OfficeConfig {
   latitude        Float    // Office GPS Latitude
   longitude       Float    // Office GPS Longitude
   radiusMeters    Int      @default(50) // Geofence radius tolerance (default: 50m)
-  officePublicIp  String?  // Office public WiFi WAN IP (e.g., IndiHome/Biznet IP)
-  autoSyncIp      Boolean  @default(true)
-  enforceWifiIp   Boolean  @default(false)
+  officePublicIp     String?  // Office public WiFi/LAN WAN IP allowlist (comma-separated IPv4/IPv6)
+  officeWifiBssids   String?  // Native hardware Wi-Fi AP BSSID allowlist (comma-separated MACs for 2.4G/5G/Mesh)
+  allowBssidFallback Boolean  @default(true) // Allow native Flutter BSSID match if dynamic ISP WAN IP rotates
+  autoSyncIp         Boolean  @default(true)
+  enforceWifiIp      Boolean  @default(false)
   enforceGeofence Boolean  @default(true)
   maxGpsAccuracy  Int      @default(80) // Reject spoofed / low-accuracy signals (> 80m)
   updatedAt       DateTime @updatedAt

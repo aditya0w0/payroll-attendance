@@ -91,15 +91,29 @@ function WorkspaceRouter() {
       try {
         const cfg = await officeConfigService.get();
         if (!active || !cfg.autoSyncIp) return;
-        const currentIp = (await officeConfigService.detectMyIp()).trim();
+        const currentIp = (await officeConfigService.detectMyIp()).trim().toLowerCase();
         if (!active || !currentIp) return;
-        if (currentIp !== (cfg.officePublicIp || "").trim()) {
+        const existingIps = (cfg.officePublicIp || "")
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        if (!existingIps.includes(currentIp)) {
+          const isCurrentIpv6 = currentIp.includes(":");
+          const sameFamilyIdx = existingIps.findIndex((ip) => ip.includes(":") === isCurrentIpv6);
+          const nextIpList =
+            existingIps.length === 0
+              ? currentIp
+              : sameFamilyIdx >= 0
+              ? existingIps.map((ip, idx) => (idx === sameFamilyIdx ? currentIp : ip)).join(", ")
+              : [...existingIps, currentIp].join(", ");
           await officeConfigService.save({
             officeName: cfg.officeName,
             latitude: cfg.latitude,
             longitude: cfg.longitude,
             radiusMeters: cfg.radiusMeters,
-            officePublicIp: currentIp,
+            officePublicIp: nextIpList,
+            officeWifiBssids: cfg.officeWifiBssids ?? null,
+            allowBssidFallback: cfg.allowBssidFallback ?? true,
             autoSyncIp: true,
             enforceWifiIp: cfg.enforceWifiIp,
             enforceGeofence: cfg.enforceGeofence,

@@ -1,11 +1,18 @@
 import 'dart:convert';
 import 'package:geolocator/geolocator.dart';
 import '../core/api_client.dart';
+import 'wifi_hardware_service.dart';
 
 class AttendanceService {
   final ApiClient api;
+  final WifiHardwareService wifiHardware;
 
-  AttendanceService(this.api);
+  AttendanceService(this.api, {WifiHardwareService? wifiHardware})
+      : wifiHardware = wifiHardware ?? WifiHardwareService();
+
+  Future<WifiHardwareSnapshot> captureWifiHardware() {
+    return wifiHardware.capture();
+  }
 
   Future<Map<String, dynamic>> getDashboard() {
     return api.request('GET', '/api/employee/dashboard');
@@ -58,20 +65,26 @@ class AttendanceService {
   Future<Map<String, dynamic>> submitQrScan({
     required String rawQrValue,
     Position? position,
+    WifiHardwareSnapshot? wifi,
     bool forceEarlyCheckout = false,
     String? earlyCheckoutReason,
   }) async {
     final fp = await api.getOrCreateDeviceFingerprint();
     final token = extractCleanToken(rawQrValue);
+    final resolvedWifi = wifi ?? await wifiHardware.capture();
     final payload = <String, dynamic>{
       'token': token,
       'deviceFingerprint': fp,
+      'clientPlatform': 'FLUTTER_NATIVE',
       if (position != null) ...{
         'latitude': position.latitude,
         'longitude': position.longitude,
         'accuracy': position.accuracy < 0.5 ? 0.5 : double.parse(position.accuracy.toStringAsFixed(1)),
         'isMockLocation': position.isMocked,
       },
+      if (resolvedWifi.wifiBssid != null) 'wifiBssid': resolvedWifi.wifiBssid,
+      if (resolvedWifi.wifiSsid != null) 'wifiSsid': resolvedWifi.wifiSsid,
+      if (resolvedWifi.localLanIp != null) 'localLanIp': resolvedWifi.localLanIp,
       'timezoneSource': 'INTERNET',
     };
 

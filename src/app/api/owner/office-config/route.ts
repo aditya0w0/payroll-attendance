@@ -5,6 +5,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 import { requireOwnerOrgId } from "@/lib/tenant";
+import { formatBssidList, formatIpList } from "@/lib/wifi-bssid";
 
 const configSchema = z.object({
   officeName: z.string().min(1, "Office name is required"),
@@ -12,6 +13,8 @@ const configSchema = z.object({
   longitude: z.number().min(-180).max(180),
   radiusMeters: z.number().min(5).max(5000).default(50),
   officePublicIp: z.string().nullable().optional(),
+  officeWifiBssids: z.string().nullable().optional(),
+  allowBssidFallback: z.boolean().optional(),
   autoSyncIp: z.boolean().default(true),
   enforceWifiIp: z.boolean().default(false),
   enforceGeofence: z.boolean().default(true),
@@ -77,11 +80,27 @@ export async function POST(req: Request) {
       longitude,
       radiusMeters,
       officePublicIp,
+      officeWifiBssids,
+      allowBssidFallback,
       autoSyncIp,
       enforceWifiIp,
       enforceGeofence,
       maxGpsAccuracy,
     } = parsed.data;
+
+    if (
+      typeof officeWifiBssids === "string" &&
+      officeWifiBssids.trim().length > 0 &&
+      !formatBssidList(officeWifiBssids)
+    ) {
+      return NextResponse.json(
+        {
+          error:
+            "Format BSSID Wi-Fi tidak valid. Gunakan format MAC address seperti AA:BB:CC:11:22:33 (pisahkan koma untuk multi-AP).",
+        },
+        { status: 400 }
+      );
+    }
 
     const orgId = await requireOwnerOrgId(current.user);
     const trimmedName = officeName.trim();
@@ -94,9 +113,15 @@ export async function POST(req: Request) {
         orderBy: { updatedAt: "desc" },
       });
 
-      const normalizedOfficeIp = officePublicIp
-        ? officePublicIp.trim().replace(/^::ffff:/i, "").toLowerCase()
-        : null;
+      const normalizedOfficeIp = formatIpList(officePublicIp);
+      const normalizedOfficeBssids =
+        officeWifiBssids === undefined
+          ? (prev?.officeWifiBssids ?? null)
+          : formatBssidList(officeWifiBssids);
+      const resolvedAllowBssidFallback =
+        allowBssidFallback === undefined
+          ? (prev?.allowBssidFallback ?? true)
+          : allowBssidFallback;
 
       const cfg = prev
         ? await tx.officeConfig.update({
@@ -107,6 +132,8 @@ export async function POST(req: Request) {
               longitude,
               radiusMeters,
               officePublicIp: normalizedOfficeIp,
+              officeWifiBssids: normalizedOfficeBssids,
+              allowBssidFallback: resolvedAllowBssidFallback,
               autoSyncIp,
               enforceWifiIp,
               enforceGeofence,
@@ -121,6 +148,8 @@ export async function POST(req: Request) {
               longitude,
               radiusMeters,
               officePublicIp: normalizedOfficeIp,
+              officeWifiBssids: normalizedOfficeBssids,
+              allowBssidFallback: resolvedAllowBssidFallback,
               autoSyncIp,
               enforceWifiIp,
               enforceGeofence,
@@ -134,6 +163,7 @@ export async function POST(req: Request) {
     const ip = extractTrustedClientIp(req);
 
     await recordAuditLog({
+      organizationId: orgId,
       actorId: current.user.id,
       actorRole: "OWNER",
       actorName: current.user.username,
@@ -147,6 +177,8 @@ export async function POST(req: Request) {
             longitude: previousConfig.longitude,
             radiusMeters: previousConfig.radiusMeters,
             officePublicIp: previousConfig.officePublicIp,
+            officeWifiBssids: previousConfig.officeWifiBssids,
+            allowBssidFallback: previousConfig.allowBssidFallback,
             enforceWifiIp: previousConfig.enforceWifiIp,
             enforceGeofence: previousConfig.enforceGeofence,
             maxGpsAccuracy: previousConfig.maxGpsAccuracy,
@@ -158,12 +190,14 @@ export async function POST(req: Request) {
         longitude: updatedConfig.longitude,
         radiusMeters: updatedConfig.radiusMeters,
         officePublicIp: updatedConfig.officePublicIp,
+        officeWifiBssids: updatedConfig.officeWifiBssids,
+        allowBssidFallback: updatedConfig.allowBssidFallback,
         enforceWifiIp: updatedConfig.enforceWifiIp,
         enforceGeofence: updatedConfig.enforceGeofence,
         maxGpsAccuracy: updatedConfig.maxGpsAccuracy,
       },
       ipAddress: ip,
-      reason: "Owner updated office physical coordinates and WiFi verification policy",
+      reason: "Owner updated office physical coordinates and WiFi/BSSID verification policy",
     });
 
     return NextResponse.json({

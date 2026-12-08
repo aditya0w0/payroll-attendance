@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Loader2, RefreshCw, SlidersHorizontal } from "lucide-react";
+import { Check, Loader2, Network, RefreshCw, SlidersHorizontal, Wifi } from "lucide-react";
 import { officeConfigService, organizationService } from "@/services";
+import type { LocalNetworkInfo } from "@/domain/models";
 import { formatTenantDisplay } from "@/services/organizationService";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
@@ -20,6 +21,8 @@ interface OfficeFormDraft {
   radiusMeters: string;
   maxGpsAccuracy: string;
   officePublicIp: string;
+  officeWifiBssids: string;
+  allowBssidFallback: boolean;
   autoSyncIp: boolean;
   enforceGeofence: boolean;
   enforceWifiIp: boolean;
@@ -39,6 +42,8 @@ export function OfficeSettingsView({
   const [loading, setLoading] = useState(true);
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [detectingIp, setDetectingIp] = useState(false);
+  const [detectingNet, setDetectingNet] = useState(false);
+  const [localNet, setLocalNet] = useState<LocalNetworkInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [showAdvancedCoords, setShowAdvancedCoords] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
@@ -51,6 +56,8 @@ export function OfficeSettingsView({
     radiusMeters: "50",
     maxGpsAccuracy: "80",
     officePublicIp: "",
+    officeWifiBssids: "",
+    allowBssidFallback: true,
     autoSyncIp: true,
     enforceGeofence: true,
     enforceWifiIp: false,
@@ -85,6 +92,8 @@ export function OfficeSettingsView({
             radiusMeters: parseInt(next.radiusMeters, 10) || 50,
             maxGpsAccuracy: parseInt(next.maxGpsAccuracy, 10) || 80,
             officePublicIp: next.officePublicIp.trim() || null,
+            officeWifiBssids: next.officeWifiBssids.trim() || null,
+            allowBssidFallback: next.allowBssidFallback,
             autoSyncIp: next.autoSyncIp,
             enforceGeofence: next.enforceGeofence,
             enforceWifiIp: next.enforceWifiIp,
@@ -138,10 +147,12 @@ export function OfficeSettingsView({
     setLoading(true);
     setError(null);
     try {
-      const [orgInfo, cfg] = await Promise.all([
+      const [orgInfo, cfg, detectedNet] = await Promise.all([
         organizationService.get().catch(() => null),
         officeConfigService.get(),
+        officeConfigService.detectLocalNetwork().catch(() => null),
       ]);
+      if (detectedNet) setLocalNet(detectedNet);
       const loaded: OfficeFormDraft = {
         tenantName: orgInfo?.name || cfg.officeName,
         locationLabel: orgInfo?.locationLabel || "",
@@ -150,6 +161,8 @@ export function OfficeSettingsView({
         radiusMeters: String(cfg.radiusMeters),
         maxGpsAccuracy: String(cfg.maxGpsAccuracy),
         officePublicIp: cfg.officePublicIp ?? "",
+        officeWifiBssids: cfg.officeWifiBssids ?? "",
+        allowBssidFallback: cfg.allowBssidFallback ?? true,
         autoSyncIp: cfg.autoSyncIp ?? true,
         enforceGeofence: cfg.enforceGeofence,
         enforceWifiIp: cfg.enforceWifiIp,
@@ -209,6 +222,49 @@ export function OfficeSettingsView({
     updateAndAutoSave({ autoSyncIp: checked }, true);
     if (checked && !draft.officePublicIp.trim()) {
       void handleDetectIp();
+    }
+  };
+
+  const handleDetectLocalNetwork = async () => {
+    setDetectingNet(true);
+    try {
+      const info = await officeConfigService.detectLocalNetwork();
+      setLocalNet(info);
+      if (info.wifiBssid) {
+        const existing = draft.officeWifiBssids
+          .split(",")
+          .map((s) => s.trim().toLowerCase())
+          .filter(Boolean);
+        const normalized = info.wifiBssid.trim().toLowerCase();
+        const nextList = existing.includes(normalized)
+          ? existing.join(", ")
+          : [...existing, normalized].join(", ");
+        updateAndAutoSave({ officeWifiBssids: nextList }, true);
+        showToast(
+          isId
+            ? `BSSID Wi-Fi ditambahkan: ${normalized}`
+            : `Wi-Fi BSSID added: ${normalized}`,
+          "success"
+        );
+      } else if (info.connectionType === "ethernet") {
+        showToast(
+          isId
+            ? `Ethernet LAN terdeteksi (${info.localLanIp || "LAN"}). IP Publik otomatis selaras dengan router; masukkan BSSID Wi-Fi router secara manual jika perlu fallback.`
+            : `Ethernet LAN detected (${info.localLanIp || "LAN"}). Public WAN IP works automatically; enter router Wi-Fi BSSID(s) manually for dynamic-IP fallback.`,
+          "info"
+        );
+      } else {
+        showToast(
+          isId
+            ? "BSSID Wi-Fi tidak tersedia dari OS (macOS membatasi BSSID tanpa izin Lokasi). Anda dapat menyalin BSSID dari aplikasi Flutter atau halaman router."
+            : "Wi-Fi BSSID unavailable from OS (macOS redacts BSSID without Location Services). Copy it from the Flutter app or router admin page.",
+          "info"
+        );
+      }
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setDetectingNet(false);
     }
   };
 
@@ -469,6 +525,88 @@ export function OfficeSettingsView({
               <span>{isId ? "Perbarui IP" : t.office.detectIp}</span>
             </Button>
             <ToggleSwitch checked={draft.autoSyncIp} onChange={handleToggleAutoSync} />
+          </div>
+        </div>
+
+        {/* Row 4: Native Wi-Fi Hardware BSSID Fallback + LAN Detection */}
+        <div className="px-5 py-4 space-y-3">
+          <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="text-[13.5px] font-semibold text-[var(--hig-text)]">
+                  {isId
+                    ? "Fallback BSSID Wi-Fi Hardware (Aplikasi Native)"
+                    : "Native Wi-Fi Hardware BSSID Fallback"}
+                </span>
+                <Badge tone={draft.allowBssidFallback ? "green" : "neutral"}>
+                  {draft.allowBssidFallback ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
+                </Badge>
+              </div>
+              <p className="text-[12.5px] text-[var(--hig-text-secondary)] mt-0.5 leading-relaxed">
+                {isId
+                  ? "Jika IP publik ISP berubah saat router restart, aplikasi native Flutter tetap mengizinkan presensi apabila MAC BSSID router Wi-Fi cocok (pisahkan koma untuk 2.4G/5G/Mesh)."
+                  : "If your dynamic ISP IP rotates after a router reboot, the native Flutter app still verifies attendance when the Wi-Fi AP hardware BSSID matches (comma-separated for 2.4G/5G/Mesh)."}
+              </p>
+            </div>
+            <div className="shrink-0">
+              <ToggleSwitch
+                checked={draft.allowBssidFallback}
+                onChange={(checked) => updateAndAutoSave({ allowBssidFallback: checked }, true)}
+              />
+            </div>
+          </div>
+
+          {localNet && (
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--hig-text-secondary)] bg-[var(--hig-surface-subtle)] border border-[var(--hig-separator)] rounded-lg px-3 py-2">
+              {localNet.connectionType === "wifi" ? (
+                <Wifi className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
+              ) : (
+                <Network className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
+              )}
+              <span className="font-medium text-[var(--hig-text)]">
+                {localNet.connectionType === "wifi"
+                  ? isId
+                    ? "Wi-Fi Terhubung"
+                    : "Wi-Fi Connected"
+                  : localNet.connectionType === "ethernet"
+                  ? "Ethernet LAN"
+                  : isId
+                  ? "Jaringan Lokal"
+                  : "Local Network"}
+              </span>
+              {localNet.localLanIp && (
+                <span className="tabular-nums">· LAN IP: {localNet.localLanIp}</span>
+              )}
+              {localNet.wifiSsid && <span>· SSID: {localNet.wifiSsid}</span>}
+              {localNet.wifiBssid && (
+                <span className="tabular-nums">· BSSID: {localNet.wifiBssid}</span>
+              )}
+              {!localNet.wifiBssid && localNet.gatewayMac && (
+                <span className="tabular-nums">
+                  · Router MAC: {localNet.gatewayMac}
+                </span>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5">
+            <input
+              className="hig-input tabular-nums flex-1 min-w-[220px]"
+              value={draft.officeWifiBssids}
+              onChange={(e) => updateAndAutoSave({ officeWifiBssids: e.target.value }, false)}
+              placeholder="aa:bb:cc:11:22:33, aa:bb:cc:11:22:34"
+            />
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              className="whitespace-nowrap shrink-0"
+              loading={detectingNet}
+              onClick={() => void handleDetectLocalNetwork()}
+            >
+              <Wifi className="w-3.5 h-3.5" />
+              <span>{isId ? "Deteksi LAN / BSSID" : "Detect LAN / BSSID"}</span>
+            </Button>
           </div>
         </div>
       </Card>

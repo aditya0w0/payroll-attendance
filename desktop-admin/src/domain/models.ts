@@ -258,6 +258,16 @@ export interface PayrollResponse {
   summaries: PayrollSummaryItem[];
 }
 
+export interface LocalNetworkInfo {
+  localLanIp?: string | null;
+  connectionType: "wifi" | "ethernet" | "unknown";
+  interfaceName?: string | null;
+  wifiSsid?: string | null;
+  wifiBssid?: string | null;
+  gatewayIp?: string | null;
+  gatewayMac?: string | null;
+}
+
 export interface OfficeConfig {
   id: string;
   officeName: string;
@@ -265,6 +275,8 @@ export interface OfficeConfig {
   longitude: number;
   radiusMeters: number;
   officePublicIp?: string | null;
+  officeWifiBssids?: string | null;
+  allowBssidFallback?: boolean;
   autoSyncIp?: boolean;
   enforceWifiIp: boolean;
   enforceGeofence: boolean;

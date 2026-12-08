@@ -3,6 +3,7 @@ import { getOrCreateActiveQRChallenge } from "@/lib/qr";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { extractTrustedClientIp } from "@/lib/client-ip";
+import { mergePrimaryAutoSyncIp } from "@/lib/wifi-bssid";
 
 export const dynamic = "force-dynamic";
 
@@ -47,11 +48,14 @@ export async function GET(req: Request) {
             orderBy: { updatedAt: "desc" },
           });
 
-          if (officeConfig && officeConfig.autoSyncIp && officeConfig.officePublicIp !== kioskIp) {
-            await prisma.officeConfig.update({
-              where: { id: officeConfig.id },
-              data: { officePublicIp: kioskIp },
-            });
+          if (officeConfig && officeConfig.autoSyncIp) {
+            const mergedIpList = mergePrimaryAutoSyncIp(officeConfig.officePublicIp, kioskIp);
+            if (mergedIpList) {
+              await prisma.officeConfig.update({
+                where: { id: officeConfig.id },
+                data: { officePublicIp: mergedIpList },
+              });
+            }
           }
         }
       }

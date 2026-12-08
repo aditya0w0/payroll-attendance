@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:geolocator/geolocator.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../core/api_client.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
+import '../services/wifi_hardware_service.dart';
 
 class ScanScreen extends StatefulWidget {
   final AuthService auth;
@@ -27,6 +30,19 @@ class _ScanScreenState extends State<ScanScreen> {
   String? _pendingEarlyReason;
   DateTime? _lastAttemptAt;
   String? _lastAttemptToken;
+  WifiHardwareSnapshot? _wifiSnapshot;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshWifiHardware();
+  }
+
+  Future<void> _refreshWifiHardware() async {
+    final snap = await widget.attendance.captureWifiHardware();
+    if (!mounted) return;
+    setState(() => _wifiSnapshot = snap);
+  }
 
   @override
   void dispose() {
@@ -69,9 +85,17 @@ class _ScanScreenState extends State<ScanScreen> {
         final enforceGeo = (dash['security'] as Map<String, dynamic>?)?['enforceGeofence'] != false;
         if (enforceGeo) rethrow;
       }
+
+      // Re-capture Wi-Fi hardware BSSID after location permission is granted (unlocks Android 8+ BSSID)
+      final wifiSnap = await widget.attendance.captureWifiHardware();
+      if (mounted) {
+        setState(() => _wifiSnapshot = wifiSnap);
+      }
+
       final res = await widget.attendance.submitQrScan(
         rawQrValue: raw,
         position: pos,
+        wifi: wifiSnap,
         forceEarlyCheckout: _pendingEarlyReason != null,
         earlyCheckoutReason: _pendingEarlyReason,
       );
@@ -137,8 +161,55 @@ class _ScanScreenState extends State<ScanScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final wifi = _wifiSnapshot;
+    final wifiLabel = wifi?.hasWifiBssid == true
+        ? 'Wi-Fi: ${wifi?.wifiSsid ?? "Terhubung"} • ${wifi!.wifiBssid}'
+        : wifi?.hasLocalLanIp == true
+            ? 'Wi-Fi LAN: ${wifi!.localLanIp} (izin lokasi diperlukan untuk BSSID)'
+            : 'Seluler / Wi-Fi tidak terdeteksi';
+
     return Column(
       children: [
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          child: Row(
+            children: [
+              Icon(
+                wifi?.hasWifiBssid == true ? Icons.wifi : Icons.wifi_find,
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  wifiLabel,
+                  style: const TextStyle(fontSize: 12),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (wifi?.hasWifiBssid == true)
+                IconButton(
+                  tooltip: 'Salin BSSID',
+                  icon: const Icon(Icons.copy, size: 16),
+                  visualDensity: VisualDensity.compact,
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: wifi!.wifiBssid!));
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('BSSID disalin: ${wifi.wifiBssid}')),
+                    );
+                  },
+                ),
+              IconButton(
+                tooltip: 'Segarkan Wi-Fi',
+                icon: const Icon(Icons.refresh, size: 16),
+                visualDensity: VisualDensity.compact,
+                onPressed: _refreshWifiHardware,
+              ),
+            ],
+          ),
+        ),
         Expanded(
           child: Stack(
             fit: StackFit.expand,

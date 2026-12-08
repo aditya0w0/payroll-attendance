@@ -1,5 +1,5 @@
 import { getTransport, type ITransport } from "@/core/transport";
-import type { OfficeConfig } from "@/domain/models";
+import type { LocalNetworkInfo, OfficeConfig } from "@/domain/models";
 
 export interface OfficeConfigInput {
   officeName: string;
@@ -7,6 +7,8 @@ export interface OfficeConfigInput {
   longitude: number;
   radiusMeters: number;
   officePublicIp?: string | null;
+  officeWifiBssids?: string | null;
+  allowBssidFallback?: boolean;
   autoSyncIp?: boolean;
   enforceWifiIp: boolean;
   enforceGeofence: boolean;
@@ -42,6 +44,10 @@ export class OfficeConfigService {
 
   detectMyIp(): Promise<string> {
     return this.transport.detectPublicIp();
+  }
+
+  detectLocalNetwork(): Promise<LocalNetworkInfo> {
+    return this.transport.detectLocalNetwork();
   }
 
   detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }> {

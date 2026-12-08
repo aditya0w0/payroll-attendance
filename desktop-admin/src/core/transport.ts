@@ -1,6 +1,12 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import type { AppConfig, AuthSession, UpdateInfo, UpdateProgress } from "@/domain/models";
+import type {
+  AppConfig,
+  AuthSession,
+  LocalNetworkInfo,
+  UpdateInfo,
+  UpdateProgress,
+} from "@/domain/models";
 import { DomainError } from "./errors";
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
@@ -22,6 +28,7 @@ export interface ITransport {
   logout(): Promise<void>;
   request<T>(req: ProxyRequest): Promise<T>;
   detectPublicIp(): Promise<string>;
+  detectLocalNetwork(): Promise<LocalNetworkInfo>;
   detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }>;
   checkForUpdate(): Promise<UpdateInfo>;
   downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean>;
@@ -151,6 +158,14 @@ export class TauriTransport implements ITransport {
     }
     try {
       return await invoke<string>("network_detect_public_ip");
+    } catch (err) {
+      throw DomainError.fromUnknown(err);
+    }
+  }
+
+  async detectLocalNetwork(): Promise<LocalNetworkInfo> {
+    try {
+      return await invoke<LocalNetworkInfo>("network_detect_local_network");
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
@@ -390,6 +405,18 @@ export class BrowserPreviewTransport implements ITransport {
       path: "/api/owner/my-ip",
     });
     return res.ip;
+  }
+
+  async detectLocalNetwork(): Promise<LocalNetworkInfo> {
+    return {
+      localLanIp: null,
+      connectionType: "unknown",
+      interfaceName: null,
+      wifiSsid: null,
+      wifiBssid: null,
+      gatewayIp: null,
+      gatewayMac: null,
+    };
   }
 
   async detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }> {

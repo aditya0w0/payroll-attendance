@@ -30,7 +30,12 @@ export async function GET(req: Request) {
         prisma.officeConfig.findFirst({
           where: { organizationId: orgId },
           orderBy: { updatedAt: "desc" },
-          select: { enforceGeofence: true, enforceWifiIp: true },
+          select: {
+            enforceGeofence: true,
+            enforceWifiIp: true,
+            allowBssidFallback: true,
+            officeWifiBssids: true,
+          },
         }),
       ])
     : [null, null];
@@ -107,6 +112,9 @@ export async function GET(req: Request) {
     security: {
       enforceGeofence: officeCfg?.enforceGeofence ?? true,
       enforceWifiIp: officeCfg?.enforceWifiIp ?? false,
+      hasBssidFallback: Boolean(
+        officeCfg?.allowBssidFallback && officeCfg?.officeWifiBssids?.trim()
+      ),
     },
     employee: {
       id: employee.id,

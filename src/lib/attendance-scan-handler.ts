@@ -15,6 +15,7 @@ import { calculateEarlyCheckOutDeduction, calculateLateDeduction } from "@/lib/p
 import { recordAuditLog, recordTransactionalAuditLog } from "@/lib/audit";
 import { calculateHaversineDistance } from "@/lib/geo";
 import { extractTrustedClientIp } from "@/lib/client-ip";
+import { normalizeBssid, normalizeIpEntry, parseBssidList, parseIpList } from "@/lib/wifi-bssid";
 
 const scanPayloadSchema = z
   .object({
@@ -25,6 +26,10 @@ const scanPayloadSchema = z
     longitude: z.number().nullable().optional(),
     accuracy: z.number().nullable().optional(),
     isMockLocation: z.boolean().optional(),
+    wifiBssid: z.string().nullable().optional(),
+    wifiSsid: z.string().nullable().optional(),
+    localLanIp: z.string().nullable().optional(),
+    clientPlatform: z.enum(["FLUTTER_NATIVE", "WEB_PWA"]).optional(),
     forceEarlyCheckout: z.boolean().optional(),
     earlyCheckoutReason: z.string().optional(),
     earlyCheckoutApproved: z.boolean().optional(),
@@ -79,7 +84,17 @@ export async function handleAttendanceScan(req: Request) {
         }
       } catch {}
     }
-    const { deviceFingerprint, latitude, longitude, accuracy, isMockLocation } = parseRes.data;
+    const {
+      deviceFingerprint,
+      latitude,
+      longitude,
+      accuracy,
+      isMockLocation,
+      wifiBssid,
+      wifiSsid,
+      localLanIp,
+      clientPlatform,
+    } = parseRes.data;
 
     // 1. Extract Trusted Client Network IP (defends against forged X-Forwarded-For headers)
     const clientIp = extractTrustedClientIp(req);
@@ -101,44 +116,100 @@ export async function handleAttendanceScan(req: Request) {
       longitude: 106.8456,
       radiusMeters: 50,
       officePublicIp: "127.0.0.1",
+      officeWifiBssids: null,
+      allowBssidFallback: true,
       enforceWifiIp: false,
       enforceGeofence: true,
       maxGpsAccuracy: 80,
     };
 
-    // 3. Office WiFi WAN IP Verification (fail-closed when enforceWifiIp == true; supports comma-separated IPv4/IPv6 allowlist)
-    const normalizeIp = (raw: string | null | undefined) =>
-      (raw || "").trim().replace(/^::ffff:/i, "").toLowerCase();
-    const allowedOfficeIps = (activeConfig.officePublicIp || "")
-      .split(",")
-      .map((entry) => normalizeIp(entry))
-      .filter(Boolean);
-    const normalizedClientIp = normalizeIp(clientIp);
-    const isWifiMatched = Boolean(
+    // 3. Office Network Verification:
+    //    Priority 1: Server-verified Public WAN IP (works on both Ethernet LAN Kiosk + Wi-Fi, Native & Legacy PWA)
+    //    Priority 2: Native Hardware Wi-Fi BSSID Fallback (Flutter app when dynamic ISP WAN IP rotates)
+    const allowedOfficeIps = parseIpList(activeConfig.officePublicIp);
+    const normalizedClientIp = normalizeIpEntry(clientIp);
+    const isWanIpMatched = Boolean(
       allowedOfficeIps.length > 0 &&
         normalizedClientIp &&
         allowedOfficeIps.includes(normalizedClientIp)
     );
 
+    const allowBssidFallback = activeConfig.allowBssidFallback !== false;
+    const allowedOfficeBssids = parseBssidList(activeConfig.officeWifiBssids);
+    const normalizedClientBssid = normalizeBssid(wifiBssid);
+    const isBssidMatched = Boolean(
+      allowBssidFallback &&
+        allowedOfficeBssids.length > 0 &&
+        normalizedClientBssid &&
+        allowedOfficeBssids.includes(normalizedClientBssid)
+    );
+
+    const isWifiMatched = isWanIpMatched || isBssidMatched;
+    const wifiVerificationMethod: "WAN_IP" | "WIFI_BSSID_FALLBACK" | "NOT_ENFORCED" =
+      !activeConfig.enforceWifiIp
+        ? isWanIpMatched
+          ? "WAN_IP"
+          : isBssidMatched
+          ? "WIFI_BSSID_FALLBACK"
+          : "NOT_ENFORCED"
+        : isWanIpMatched
+        ? "WAN_IP"
+        : isBssidMatched
+        ? "WIFI_BSSID_FALLBACK"
+        : "NOT_ENFORCED";
+
     if (activeConfig.enforceWifiIp) {
-      if (allowedOfficeIps.length === 0) {
+      const hasAnyNetworkAnchor =
+        allowedOfficeIps.length > 0 || (allowBssidFallback && allowedOfficeBssids.length > 0);
+      if (!hasAnyNetworkAnchor) {
         return NextResponse.json(
           {
-            error: "IP WiFi kantor belum dikonfigurasi oleh Owner. Hubungi atasan untuk mengaktifkan WiFi kantor.",
+            error: "IP WiFi atau BSSID kantor belum dikonfigurasi oleh Owner. Hubungi atasan untuk mengaktifkan jaringan kantor.",
             code: "WIFI_NOT_CONFIGURED",
           },
           { status: 403 }
         );
       }
       if (!isWifiMatched) {
+        const bssidFallbackConfigured = Boolean(
+          allowBssidFallback && allowedOfficeBssids.length > 0
+        );
         return NextResponse.json(
           {
-            error: "Perangkat wajib terhubung ke jaringan WiFi kantor untuk presensi.",
+            error:
+              bssidFallbackConfigured && !normalizedClientBssid
+                ? "Perangkat wajib terhubung ke WiFi kantor (gunakan aplikasi AiraPay Native agar verifikasi hardware BSSID aktif)."
+                : "Perangkat wajib terhubung ke jaringan WiFi kantor untuk presensi.",
             code: "WIFI_IP_MISMATCH",
             clientIp,
+            detectedBssid: normalizedClientBssid,
+            bssidFallbackConfigured,
           },
           { status: 403 }
         );
+      }
+
+      if (!isWanIpMatched && isBssidMatched) {
+        await recordAuditLog({
+          organizationId: employeeOrgId,
+          actorId: user.id,
+          actorRole: "EMPLOYEE",
+          actorName: employee.fullName,
+          action: "WIFI_BSSID_FALLBACK_USED",
+          targetEntity: "ATTENDANCE_SECURITY",
+          targetId: user.id,
+          newValues: {
+            clientIp,
+            allowedOfficeIps,
+            matchedBssid: normalizedClientBssid,
+            wifiSsid: wifiSsid?.trim() || null,
+            localLanIp: localLanIp?.trim() || null,
+            clientPlatform: clientPlatform || "FLUTTER_NATIVE",
+          },
+          ipAddress: clientIp,
+          userAgent,
+          reason: `Dynamic ISP WAN IP changed (${clientIp}); scan verified via authorized native Wi-Fi hardware BSSID (${normalizedClientBssid}).`,
+        });
       }
     }
 
@@ -741,6 +812,8 @@ export async function handleAttendanceScan(req: Request) {
           checkOutDistanceMeters: distanceMeters,
           geofenceMatched: Boolean(activeConfig.enforceGeofence),
           wifiMatched: isWifiMatched,
+          wifiVerificationMethod,
+          wifiBssid: normalizedClientBssid,
         },
       });
     }
@@ -880,6 +953,8 @@ export async function handleAttendanceScan(req: Request) {
         checkInDistanceMeters: distanceMeters,
         geofenceMatched: Boolean(activeConfig.enforceGeofence),
         wifiMatched: isWifiMatched,
+        wifiVerificationMethod,
+        wifiBssid: normalizedClientBssid,
       },
     });
   } catch (error: any) {
