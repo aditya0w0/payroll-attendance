@@ -57,7 +57,7 @@ class AttendanceService {
 
   Future<Map<String, dynamic>> submitQrScan({
     required String rawQrValue,
-    required Position position,
+    Position? position,
     bool forceEarlyCheckout = false,
     String? earlyCheckoutReason,
   }) async {
@@ -66,10 +66,12 @@ class AttendanceService {
     final payload = <String, dynamic>{
       'token': token,
       'deviceFingerprint': fp,
-      'latitude': position.latitude,
-      'longitude': position.longitude,
-      'accuracy': position.accuracy < 0.5 ? 0.5 : double.parse(position.accuracy.toStringAsFixed(1)),
-      'isMockLocation': position.isMocked,
+      if (position != null) ...{
+        'latitude': position.latitude,
+        'longitude': position.longitude,
+        'accuracy': position.accuracy < 0.5 ? 0.5 : double.parse(position.accuracy.toStringAsFixed(1)),
+        'isMockLocation': position.isMocked,
+      },
       'timezoneSource': 'INTERNET',
     };
 

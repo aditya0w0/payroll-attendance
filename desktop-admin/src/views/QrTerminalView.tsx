@@ -71,10 +71,10 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const fetchToken = useCallback(async () => {
     if (fetchInFlightRef.current) return;
     fetchInFlightRef.current = true;
-    setError(null);
     try {
       const res = await qrTerminalService.getActiveChallenge();
-      setChallenge(res);
+      setError(null);
+      setChallenge((prev) => (prev?.token === res.token && prev?.expiresAt === res.expiresAt ? prev : res));
       const serverAnchor = res.serverTime || res.issuedAt;
       const serverNowMs = serverAnchor ? new Date(serverAnchor).getTime() : Date.now();
       if (Number.isFinite(serverNowMs)) {
@@ -182,12 +182,15 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
         Math.ceil((new Date(challenge.expiresAt).getTime() - syncedNow) / 1000)
       );
       setSecondsLeft(remaining);
-      if (remaining <= 1 && !fetchInFlightRef.current) {
-        const minGap = error ? 5000 : 1200;
+      if (!fetchInFlightRef.current) {
+        // Poll every 2.5s while healthy so burned tokens rotate immediately for queued employees
+        const minGap = error ? 5000 : remaining <= 1 ? 1000 : 2500;
         if (nowMs - lastRetryAtRef.current >= minGap) {
           lastRetryAtRef.current = nowMs;
           void fetchToken();
-          void fetchMeta();
+          if (remaining <= 1) {
+            void fetchMeta();
+          }
         }
       }
     }, 1000);

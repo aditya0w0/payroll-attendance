@@ -19,6 +19,10 @@ import { detectInAppWebView, type WebViewDetectionResult } from "@/lib/webview-d
 import jsQR from "jsqr";
 
 interface DashboardShiftInfo {
+  security?: {
+    enforceGeofence: boolean;
+    enforceWifiIp: boolean;
+  };
   today: {
     shiftDate: string;
     scheduledStart: string;
@@ -74,6 +78,8 @@ export default function EmployeeScanPage() {
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
   const [webViewInfo, setWebViewInfo] = useState<WebViewDetectionResult | null>(null);
+  const enforceGeofenceRef = useRef<boolean>(true);
+  enforceGeofenceRef.current = shiftInfo?.security?.enforceGeofence ?? true;
 
   // Early Clock-Out Warning Popup State & Mandatory Countdown
   const [earlyModalOpen, setEarlyModalOpen] = useState(false);
@@ -592,7 +598,7 @@ export default function EmployeeScanPage() {
     // Read LIVE GPS from ref to guarantee freshness and prevent stale closure
     const currentGps = gpsCoordsRef.current;
 
-    if (!currentGps) {
+    if (!currentGps && enforceGeofenceRef.current) {
       // If GPS is currently acquiring, store token as pending and display soft hint
       if (gpsLoadingRef.current) {
         pendingTokenRef.current = cleanToken;
@@ -621,9 +627,13 @@ export default function EmployeeScanPage() {
       const payload: Record<string, any> = {
         token: cleanToken,
         deviceFingerprint: dev.deviceFingerprint,
-        latitude: currentGps.latitude,
-        longitude: currentGps.longitude,
-        accuracy: currentGps.accuracy,
+        ...(currentGps
+          ? {
+              latitude: currentGps.latitude,
+              longitude: currentGps.longitude,
+              accuracy: currentGps.accuracy,
+            }
+          : {}),
         timezoneSource: tzMeta.timezoneSource,
         clientTimezone: tzMeta.clientTimezone,
       };

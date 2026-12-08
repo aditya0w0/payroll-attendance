@@ -136,6 +136,19 @@ export class TauriTransport implements ITransport {
   }
 
   async detectPublicIp(): Promise<string> {
+    // Primary: ask our own live backend what client IP it actually observes (guarantees exact match with /api/qr/scan on Vercel Edge)
+    try {
+      const res = await this.request<{ ip: string }>({
+        method: "GET",
+        path: "/api/owner/my-ip",
+      });
+      const observed = (res?.ip || "").trim();
+      if (observed && observed !== "127.0.0.1" && observed !== "::1") {
+        return observed;
+      }
+    } catch {
+      // Fall through to direct Rust network lookup if backend is unreachable or local
+    }
     try {
       return await invoke<string>("network_detect_public_ip");
     } catch (err) {

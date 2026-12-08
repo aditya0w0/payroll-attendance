@@ -106,17 +106,22 @@ export async function handleAttendanceScan(req: Request) {
       maxGpsAccuracy: 80,
     };
 
-    // 3. Office WiFi WAN IP Verification (fail-closed when enforceWifiIp == true)
+    // 3. Office WiFi WAN IP Verification (fail-closed when enforceWifiIp == true; supports comma-separated IPv4/IPv6 allowlist)
     const normalizeIp = (raw: string | null | undefined) =>
       (raw || "").trim().replace(/^::ffff:/i, "").toLowerCase();
-    const normalizedOfficeIp = normalizeIp(activeConfig.officePublicIp);
+    const allowedOfficeIps = (activeConfig.officePublicIp || "")
+      .split(",")
+      .map((entry) => normalizeIp(entry))
+      .filter(Boolean);
     const normalizedClientIp = normalizeIp(clientIp);
     const isWifiMatched = Boolean(
-      normalizedOfficeIp && normalizedClientIp && normalizedClientIp === normalizedOfficeIp
+      allowedOfficeIps.length > 0 &&
+        normalizedClientIp &&
+        allowedOfficeIps.includes(normalizedClientIp)
     );
 
     if (activeConfig.enforceWifiIp) {
-      if (!normalizedOfficeIp) {
+      if (allowedOfficeIps.length === 0) {
         return NextResponse.json(
           {
             error: "IP WiFi kantor belum dikonfigurasi oleh Owner. Hubungi atasan untuk mengaktifkan WiFi kantor.",

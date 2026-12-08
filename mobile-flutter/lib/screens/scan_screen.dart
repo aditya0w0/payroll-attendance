@@ -60,7 +60,15 @@ class _ScanScreenState extends State<ScanScreen> {
         throw ApiException(statusCode: 403, message: 'Verifikasi biometrik dibatalkan.');
       }
 
-      final pos = await widget.attendance.acquireVerifiedGps();
+      Position? pos;
+      try {
+        pos = await widget.attendance.acquireVerifiedGps();
+      } catch (gpsErr) {
+        // Check if workspace actually requires GPS geofencing before failing closed
+        final dash = await widget.attendance.getDashboard().catchError((_) => <String, dynamic>{});
+        final enforceGeo = (dash['security'] as Map<String, dynamic>?)?['enforceGeofence'] != false;
+        if (enforceGeo) rethrow;
+      }
       final res = await widget.attendance.submitQrScan(
         rawQrValue: raw,
         position: pos,

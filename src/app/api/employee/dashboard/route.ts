@@ -21,12 +21,19 @@ export async function GET(req: Request) {
   const shift = employee.shift;
   const now = new Date();
   const orgId = employee.organizationId ?? current.user.organizationId ?? null;
-  const org = orgId
-    ? await prisma.organization.findUnique({
-        where: { id: orgId },
-        select: { timezone: true, name: true },
-      })
-    : null;
+  const [org, officeCfg] = orgId
+    ? await Promise.all([
+        prisma.organization.findUnique({
+          where: { id: orgId },
+          select: { timezone: true, name: true },
+        }),
+        prisma.officeConfig.findFirst({
+          where: { organizationId: orgId },
+          orderBy: { updatedAt: "desc" },
+          select: { enforceGeofence: true, enforceWifiIp: true },
+        }),
+      ])
+    : [null, null];
   const orgTimeZone = org?.timezone || BUSINESS_TIMEZONE;
 
   // Determine active shift date in the organization's configured timezone
@@ -97,6 +104,10 @@ export async function GET(req: Request) {
   });
 
   return NextResponse.json({
+    security: {
+      enforceGeofence: officeCfg?.enforceGeofence ?? true,
+      enforceWifiIp: officeCfg?.enforceWifiIp ?? false,
+    },
     employee: {
       id: employee.id,
       fullName: employee.fullName,

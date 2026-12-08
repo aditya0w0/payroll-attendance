@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { extractTrustedClientIp } from "@/lib/client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -9,11 +10,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }
 
-  const clientIp = (
-    req.headers.get("x-forwarded-for")?.split(",")[0] ||
-    req.headers.get("x-real-ip") ||
-    "127.0.0.1"
-  ).trim();
-
+  // Uses the exact same edge-IP extractor as /api/qr/scan so stored Wi-Fi IPs always match Vercel Edge
+  const clientIp = extractTrustedClientIp(req);
   return NextResponse.json({ ip: clientIp });
 }
