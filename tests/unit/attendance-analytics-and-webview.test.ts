@@ -155,6 +155,62 @@ describe("in-app WebView detector (src/lib/webview-detect.ts)", () => {
       canUsePasskey: false,
     },
     {
+      label: "Telegram WebView",
+      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Telegram/10.5",
+      isInApp: true,
+      appName: "Telegram",
+      canUsePasskey: false,
+    },
+    {
+      label: "Line WebView",
+      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Line/14.1.0",
+      isInApp: true,
+      appName: "Line",
+      canUsePasskey: false,
+    },
+    {
+      label: "Twitter / X WebView",
+      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 TwitterAndroid/10.0",
+      isInApp: true,
+      appName: "Twitter / X",
+      canUsePasskey: false,
+    },
+    {
+      label: "WeChat WebView",
+      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 MicroMessenger/8.0",
+      isInApp: true,
+      appName: "WeChat",
+      canUsePasskey: false,
+    },
+    {
+      label: "TikTok WebView",
+      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 TikTok/33.0",
+      isInApp: true,
+      appName: "TikTok",
+      canUsePasskey: false,
+    },
+    {
+      label: "KakaoTalk WebView",
+      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Kakaotalk/10.5",
+      isInApp: true,
+      appName: "KakaoTalk",
+      canUsePasskey: false,
+    },
+    {
+      label: "Generic iOS WKWebView",
+      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
+      isInApp: true,
+      appName: "In-App Browser",
+      canUsePasskey: false,
+    },
+    {
+      label: "Generic Android WebView",
+      ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
+      isInApp: true,
+      appName: "Android WebView",
+      canUsePasskey: false,
+    },
+    {
       label: "Standard Mobile Safari (HTTPS + WebAuthn)",
       ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
       isInApp: false,
@@ -197,5 +253,26 @@ describe("in-app WebView detector (src/lib/webview-detect.ts)", () => {
     expect(res.isSecureContext).toBe(false);
     expect(res.canUsePasskey).toBe(false);
     expect(res.reason).toContain("HTTP");
+  });
+
+  it("blocks passkey when browser lacks WebAuthn API even on HTTPS", () => {
+    vi.stubGlobal("window", {
+      isSecureContext: true,
+    });
+
+    const res = detectInAppWebView(
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
+    );
+    expect(res.isInApp).toBe(false);
+    expect(res.isWebAuthnSupported).toBe(false);
+    expect(res.canUsePasskey).toBe(false);
+    expect(res.reason).toContain("WebAuthn");
+  });
+
+  it("returns safe defaults during SSR when window is undefined", () => {
+    vi.stubGlobal("window", undefined);
+    const res = detectInAppWebView();
+    expect(res.isInApp).toBe(false);
+    expect(res.canUsePasskey).toBe(true);
   });
 });
