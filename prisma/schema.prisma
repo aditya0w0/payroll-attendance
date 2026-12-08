@@ -9,28 +9,56 @@ generator client {
   binaryTargets = ["native", "rhel-openssl-3.0.x"]
 }
 
-model User {
-  id           String   @id @default(cuid())
-  email        String   @unique
-  username     String   @unique
-  passwordHash String
-  role         String   @default("EMPLOYEE") // "OWNER" | "EMPLOYEE"
-  status       String   @default("ACTIVE")   // "ACTIVE" | "INACTIVE" | "SUSPENDED"
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+model Organization {
+  id            String   @id @default(cuid())
+  name          String
+  locationLabel String?  // e.g. "Kemang", "Cabang Sudirman"
+  slug          String   @unique
+  joinCode      String?  @unique
+  timezone      String   @default("Asia/Jakarta")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
 
+  users             User[]
+  employees         EmployeeProfile[]
+  shifts            Shift[]
+  deductionPolicies DeductionPolicy[]
+  attendanceRecords AttendanceRecord[]
+  payrollPeriods    PayrollPeriod[]
+  officeConfigs     OfficeConfig[]
+  auditLogs         AuditLog[]
+  qrChallenges      QRChallenge[]
+}
+
+model User {
+  id             String   @id @default(cuid())
+  organizationId String?
+  email          String   @unique
+  username       String   @unique
+  passwordHash   String
+  role           String   @default("EMPLOYEE") // "OWNER" | "EMPLOYEE"
+  status         String   @default("ACTIVE")   // "ACTIVE" | "INACTIVE" | "SUSPENDED"
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization       Organization?         @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   employeeProfile    EmployeeProfile?
   deviceRegistration DeviceRegistration?
   sessions           Session[]
   unlockRequests     DeviceUnlockRequest[]
   auditLogs          AuditLog[]
+
+  @@index([organizationId])
 }
 
 model EmployeeProfile {
   id               String   @id @default(cuid())
+  organizationId   String?
   userId           String   @unique
-  employeeId       String   @unique // e.g. "EMP-001"
+  employeeId       String   // Scoped per organization via @@unique([organizationId, employeeId])
   fullName         String
+  position         String?  // e.g. "Barista", "Kasir Senior"
+  bankAccount      String?  // e.g. "BCA ••••4821"
   dailySalary      Int      // In IDR, e.g. 150000
   shiftId          String
   employmentStatus String   @default("PERMANENT") // "PERMANENT" | "CONTRACT" | "PROBATION"
@@ -38,11 +66,15 @@ model EmployeeProfile {
   createdAt        DateTime @default(now())
   updatedAt        DateTime @updatedAt
 
+  organization      Organization?           @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   shift             Shift                   @relation(fields: [shiftId], references: [id])
   salaryHistory     EmployeeSalaryHistory[]
   attendanceRecords AttendanceRecord[]
   payrollRecords    PayrollRecord[]
+
+  @@unique([organizationId, employeeId])
+  @@index([organizationId])
 }
 
 model EmployeeSalaryHistory {
@@ -60,6 +92,7 @@ model EmployeeSalaryHistory {
 
 model Shift {
   id                 String   @id @default(cuid())
+  organizationId     String?
   name               String   // e.g. "Morning Shift (08:00 - 17:00)"
   startTime          String   // "08:00"
   endTime            String   // "17:00"
@@ -70,23 +103,31 @@ model Shift {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
+  organization      Organization?      @relation(fields: [organizationId], references: [id], onDelete: SetNull)
   deductionPolicy   DeductionPolicy    @relation(fields: [deductionPolicyId], references: [id])
   employees         EmployeeProfile[]
   attendanceRecords AttendanceRecord[]
+
+  @@index([organizationId])
 }
 
 model DeductionPolicy {
-  id                  String   @id @default(cuid())
-  name                String   // e.g. "Standard Per Minute (Rp500/min)"
-  mode                String   @default("PER_MINUTE") // "PER_MINUTE" | "PER_HOUR"
-  rate                Int      @default(500) // In IDR
-  hourlyRounding      String   @default("EXACT") // "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST"
-  gracePeriodMinutes  Int      @default(10)
-  maxDeductionPercent Int      @default(100) // Capped at daily salary
-  createdAt           DateTime @default(now())
-  updatedAt           DateTime @updatedAt
+  id                           String   @id @default(cuid())
+  organizationId               String?
+  name                         String   // e.g. "Standard Per Minute (Rp500/min)"
+  mode                         String   @default("PER_MINUTE") // "PER_MINUTE" | "PER_HOUR"
+  rate                         Int      @default(500) // In IDR
+  hourlyRounding               String   @default("EXACT") // "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST"
+  gracePeriodMinutes           Int      @default(10)
+  maxDeductionPercent          Int      @default(100) // Capped at daily salary
+  enableEarlyCheckOutDeduction Boolean  @default(true)
+  createdAt                    DateTime @default(now())
+  updatedAt                    DateTime @updatedAt
 
-  shifts Shift[]
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  shifts       Shift[]
+
+  @@index([organizationId])
 }
 
 model DeviceRegistration {
@@ -146,10 +187,13 @@ model DeviceUnlockRequest {
   resolvedByUserId      String?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
 }
 
 model QRChallenge {
   id               String    @id @default(cuid())
+  organizationId   String?
   token            String    @unique
   issuedAt         DateTime  @default(now())
   expiresAt        DateTime
@@ -157,7 +201,10 @@ model QRChallenge {
   consumedAt       DateTime?
   consumedByUserId String?
 
-  scans QRScanLog[]
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  scans        QRScanLog[]
+
+  @@index([organizationId])
 }
 
 model QRScanLog {
@@ -174,6 +221,7 @@ model QRScanLog {
 
 model AttendanceRecord {
   id                        String    @id @default(cuid())
+  organizationId            String?
   employeeId                String
   shiftId                   String
   shiftDate                 String    // "YYYY-MM-DD" authoritative shift start date
@@ -208,14 +256,18 @@ model AttendanceRecord {
   createdAt                 DateTime  @default(now())
   updatedAt                 DateTime  @updatedAt
 
-  employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
-  shift    Shift           @relation(fields: [shiftId], references: [id])
+  organization Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  shift        Shift           @relation(fields: [shiftId], references: [id])
 
   @@unique([employeeId, shiftDate])
+  @@index([organizationId])
+  @@index([organizationId, shiftDate])
 }
 
 model PayrollPeriod {
   id                String    @id @default(cuid())
+  organizationId    String?
   year              Int
   month             Int
   startDate         DateTime
@@ -226,10 +278,12 @@ model PayrollPeriod {
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
-  records     PayrollRecord[]
-  adjustments PayrollAdjustment[]
+  organization Organization?       @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  records      PayrollRecord[]
+  adjustments  PayrollAdjustment[]
 
-  @@unique([year, month])
+  @@unique([organizationId, year, month])
+  @@index([organizationId])
 }
 
 model PayrollRecord {
@@ -263,10 +317,13 @@ model PayrollAdjustment {
   createdAt       DateTime @default(now())
 
   period PayrollPeriod @relation(fields: [payrollPeriodId], references: [id], onDelete: Cascade)
+
+  @@index([payrollPeriodId, employeeId])
 }
 
 model AuditLog {
   id             String   @id @default(cuid())
+  organizationId String?
   sequenceNumber Int      @unique
   schemaVersion  Int      @default(2) // 1 = legacy baseline, 2 = ed25519 hash-chained
   timestamp      DateTime @default(now())
@@ -285,8 +342,11 @@ model AuditLog {
   userAgent      String?
   reason         String?
 
-  user       User?        @relation(fields: [actorId], references: [id], onDelete: SetNull)
-  outboxItem AuditOutbox?
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  user         User?         @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  outboxItem   AuditOutbox?
+
+  @@index([organizationId])
 }
 
 model AuditOutbox {
@@ -316,18 +376,43 @@ model Session {
   createdAt         DateTime @default(now())
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
 }
 
 model OfficeConfig {
   id              String   @id @default(cuid())
+  organizationId  String?
   officeName      String   @default("Kantor Utama")
   latitude        Float    // Office GPS Latitude
   longitude       Float    // Office GPS Longitude
   radiusMeters    Int      @default(50) // Geofence radius tolerance (default: 50m)
   officePublicIp  String?  // Office public WiFi WAN IP (e.g., IndiHome/Biznet IP)
+  autoSyncIp      Boolean  @default(true)
   enforceWifiIp   Boolean  @default(false)
   enforceGeofence Boolean  @default(true)
   maxGpsAccuracy  Int      @default(80) // Reject spoofed / low-accuracy signals (> 80m)
   updatedAt       DateTime @updatedAt
   createdAt       DateTime @default(now())
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId])
+}
+
+model OwnerInviteCode {
+  id             String    @id @default(cuid())
+  code           String    @unique // e.g. "AIRA-4829-K9M2"
+  label          String?   // Client or store note e.g. "Kopi Senja Kemang"
+  maxUses        Int       @default(1)
+  usedCount      Int       @default(0)
+  isActive       Boolean   @default(true)
+  expiresAt      DateTime?
+  claimedByEmail String?
+  claimedAt      DateTime?
+  organizationId String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@index([isActive, expiresAt])
 }

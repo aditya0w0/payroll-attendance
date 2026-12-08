@@ -1,52 +1,74 @@
 /**
- * Authoritative Timezone & Shift Scheduling Utilities (Asia/Jakarta)
+ * Authoritative Timezone & Shift Scheduling Utilities (IANA-aware, Asia/Jakarta default)
  */
 
 export const BUSINESS_TIMEZONE = "Asia/Jakarta";
-const JAKARTA_OFFSET_HOURS = 7; // UTC+7
+
+export function isValidIanaTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function resolveTimeZone(tz?: string | null): string {
+  if (tz && isValidIanaTimeZone(tz)) return tz;
+  return BUSINESS_TIMEZONE;
+}
 
 /**
- * Gets current date/time in Asia/Jakarta as a standard Date object.
+ * Gets current date/time as a standard UTC Date instant.
  */
 export function getJakartaNow(): Date {
   return new Date();
 }
 
 /**
- * Returns current date string formatted as "YYYY-MM-DD" in Asia/Jakarta timezone.
+ * Returns date string formatted as "YYYY-MM-DD" in the target IANA timezone (default Asia/Jakarta).
  */
-export function getJakartaDateString(date: Date = new Date()): string {
+export function getJakartaDateString(
+  date: Date = new Date(),
+  timeZone: string = BUSINESS_TIMEZONE
+): string {
   const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: BUSINESS_TIMEZONE,
+    timeZone: resolveTimeZone(timeZone),
     year: "numeric",
     month: "2-digit",
     day: "2-digit",
   });
-  return formatter.format(date); // outputs "YYYY-MM-DD"
+  return formatter.format(date);
 }
 
 /**
- * Returns current time string formatted as "HH:mm" in Asia/Jakarta timezone.
+ * Returns time string formatted as "HH:mm" in the target IANA timezone (default Asia/Jakarta).
  */
-export function getJakartaTimeString(date: Date = new Date()): string {
+export function getJakartaTimeString(
+  date: Date = new Date(),
+  timeZone: string = BUSINESS_TIMEZONE
+): string {
   const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: BUSINESS_TIMEZONE,
+    timeZone: resolveTimeZone(timeZone),
     hour: "2-digit",
     minute: "2-digit",
     hour12: false,
     hourCycle: "h23",
   });
-  return formatter.format(date); // outputs "HH:mm" (00:00 - 23:59)
+  return formatter.format(date);
 }
 
 /**
- * Returns a human-friendly formatted date/time string in Asia/Jakarta.
+ * Returns a human-friendly formatted date/time string in the target IANA timezone.
  */
-export function formatJakartaDateTime(date: Date | string | null | undefined): string {
+export function formatJakartaDateTime(
+  date: Date | string | null | undefined,
+  timeZone: string = BUSINESS_TIMEZONE
+): string {
   if (!date) return "--";
   const d = typeof date === "string" ? new Date(date) : date;
   const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: BUSINESS_TIMEZONE,
+    timeZone: resolveTimeZone(timeZone),
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -65,13 +87,17 @@ export function formatJakartaDateTime(date: Date | string | null | undefined): s
 }
 
 /**
- * Returns time string formatted as "HH:mm:ss" or "HH:mm" in Asia/Jakarta.
+ * Returns time string formatted as "HH:mm:ss" or "HH:mm" in the target IANA timezone.
  */
-export function formatJakartaTime(date: Date | string | null | undefined, includeSeconds: boolean = true): string {
+export function formatJakartaTime(
+  date: Date | string | null | undefined,
+  includeSeconds: boolean = true,
+  timeZone: string = BUSINESS_TIMEZONE
+): string {
   if (!date) return "--";
   const d = typeof date === "string" ? new Date(date) : date;
   return new Intl.DateTimeFormat("en-GB", {
-    timeZone: BUSINESS_TIMEZONE,
+    timeZone: resolveTimeZone(timeZone),
     hour: "2-digit",
     minute: "2-digit",
     second: includeSeconds ? "2-digit" : undefined,
@@ -81,69 +107,122 @@ export function formatJakartaTime(date: Date | string | null | undefined, includ
 }
 
 /**
+ * Converts a wall-clock date+time in an arbitrary IANA timezone into its exact UTC Date instant.
+ */
+function zonedWallTimeToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+  timeZone: string
+): Date {
+  const tz = resolveTimeZone(timeZone);
+  const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0);
+
+  const getOffsetMs = (instantMs: number): number => {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+      hourCycle: "h23",
+    }).formatToParts(new Date(instantMs));
+    const p: Record<string, number> = {};
+    for (const part of parts) {
+      if (part.type !== "literal") p[part.type] = parseInt(part.value, 10);
+    }
+    const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour === 24 ? 0 : p.hour, p.minute, p.second);
+    return asUtc - instantMs;
+  };
+
+  // Two-pass refinement handles DST offset boundaries accurately
+  const offset1 = getOffsetMs(utcGuess);
+  const refined = utcGuess - offset1;
+  const offset2 = getOffsetMs(refined);
+  return new Date(utcGuess - offset2);
+}
+
+/**
+ * Subtracts 1 calendar day from a "YYYY-MM-DD" date string safely (DST-independent).
+ */
+export function subtractCalendarDay(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const prev = new Date(Date.UTC(y, m - 1, d - 1));
+  const py = prev.getUTCFullYear();
+  const pm = String(prev.getUTCMonth() + 1).padStart(2, "0");
+  const pd = String(prev.getUTCDate()).padStart(2, "0");
+  return `${py}-${pm}-${pd}`;
+}
+
+/**
  * Constructs authoritative scheduled start and end timestamps for a shift given a shiftDate ("YYYY-MM-DD").
- * Handles overnight shifts (e.g. 22:00 to 06:00 next day) properly.
+ * Supports Asia/Jakarta (WIB), Asia/Makassar (WITA), Asia/Jayapura (WIT), and any IANA timezone.
  */
 export function computeShiftTimestamps(
-  shiftDateStr: string, // "YYYY-MM-DD"
-  startTimeStr: string, // "08:00" or "22:00"
-  endTimeStr: string,   // "17:00" or "06:00"
-  isOvernight: boolean
+  shiftDateStr: string,
+  startTimeStr: string,
+  endTimeStr: string,
+  isOvernight: boolean,
+  timeZone: string = BUSINESS_TIMEZONE
 ): { scheduledStart: Date; scheduledEnd: Date } {
-  // Parse year, month, day
   const [year, month, day] = shiftDateStr.split("-").map(Number);
   const [startHour, startMin] = startTimeStr.split(":").map(Number);
   const [endHour, endMin] = endTimeStr.split(":").map(Number);
 
-  // Construct start date in UTC representing Jakarta time (Jakarta is UTC+7)
-  // Jakarta time = UTC + 7 hours => UTC = Jakarta time - 7 hours
-  const startUtc = new Date(Date.UTC(year, month - 1, day, startHour - JAKARTA_OFFSET_HOURS, startMin, 0));
+  const scheduledStart = zonedWallTimeToUtc(year, month, day, startHour, startMin, timeZone);
 
+  let endYear = year;
+  let endMonth = month;
   let endDay = day;
   if (isOvernight) {
-    endDay = day + 1;
+    const next = new Date(Date.UTC(year, month - 1, day + 1));
+    endYear = next.getUTCFullYear();
+    endMonth = next.getUTCMonth() + 1;
+    endDay = next.getUTCDate();
   }
-  const endUtc = new Date(Date.UTC(year, month - 1, endDay, endHour - JAKARTA_OFFSET_HOURS, endMin, 0));
+  const scheduledEnd = zonedWallTimeToUtc(endYear, endMonth, endDay, endHour, endMin, timeZone);
 
-  return {
-    scheduledStart: startUtc,
-    scheduledEnd: endUtc,
-  };
+  return { scheduledStart, scheduledEnd };
 }
 
 /**
  * Determines the authoritative shiftDate for an active check-in or check-out attempt.
- * For overnight shifts (e.g. 22:00 - 06:00):
- * If check-in occurs between 20:00 and 23:59, the shiftDate is today.
- * If employee check-in or check-out happens early morning (e.g. 05:30), the shiftDate belongs to yesterday!
+ * Uses minute-level precision and calendar-day arithmetic for overnight shifts.
  */
 export function determineActiveShiftDate(
   now: Date,
   startTimeStr: string,
   endTimeStr: string,
-  isOvernight: boolean
+  isOvernight: boolean,
+  timeZone: string = BUSINESS_TIMEZONE
 ): string {
-  const jakartaDate = getJakartaDateString(now);
-  const jakartaTime = getJakartaTimeString(now);
+  const localDate = getJakartaDateString(now, timeZone);
+  const localTime = getJakartaTimeString(now, timeZone);
 
   if (!isOvernight) {
-    return jakartaDate;
+    return localDate;
   }
 
-  // Overnight shift logic:
-  // e.g. Start 22:00, End 06:00 -> cutoff is 10:00 WIB (endH + 4h buffer, capped at startH - 2h)
-  // e.g. Start 16:00, End 00:00 -> cutoff is 04:00 WIB
-  const [startH] = startTimeStr.split(":").map(Number);
-  const [endH] = endTimeStr.split(":").map(Number);
-  const [rawCurrentH] = jakartaTime.split(":").map(Number);
+  const [startH, startM = 0] = startTimeStr.split(":").map(Number);
+  const [endH, endM = 0] = endTimeStr.split(":").map(Number);
+  const [rawCurrentH, currentM = 0] = localTime.split(":").map(Number);
   const currentH = rawCurrentH === 24 ? 0 : rawCurrentH;
-  const overnightCutoffH = Math.max(1, Math.min(startH - 2, endH + 4));
 
-  if (currentH < startH && currentH < overnightCutoffH) {
-    // Belongs to yesterday's shift!
-    const yesterday = new Date(now.getTime() - 24 * 60 * 60 * 1000);
-    return getJakartaDateString(yesterday);
+  const startTotalMin = startH * 60 + startM;
+  const endTotalMin = endH * 60 + endM;
+  const currentTotalMin = currentH * 60 + currentM;
+
+  // Overnight cutoff = min(start - 2h, end + 4h), at least 01:00
+  const overnightCutoffMin = Math.max(60, Math.min(startTotalMin - 120, endTotalMin + 240));
+
+  if (currentTotalMin < startTotalMin && currentTotalMin < overnightCutoffMin) {
+    return subtractCalendarDay(localDate);
   }
 
-  return jakartaDate;
+  return localDate;
 }

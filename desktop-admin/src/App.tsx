@@ -1,0 +1,323 @@
+import { useEffect, useMemo, useState } from "react";
+import { Settings } from "lucide-react";
+import { AuthProvider, useAuth } from "@/state/AuthContext";
+import { PreferencesProvider, usePreferences } from "@/state/PreferencesContext";
+import { ToastProvider, useToast } from "@/state/ToastContext";
+import { UpdateProvider } from "@/state/UpdateContext";
+import { AppShell, useNavEntries, type NavSectionId } from "@/components/layout/AppShell";
+import { CommandPalette, type CommandItem } from "@/components/hig/CommandPalette";
+import { UpdateNotificationCard } from "@/components/hig/UpdateNotificationCard";
+import { LoginView } from "@/views/LoginView";
+import { OnboardingWizardView } from "@/views/OnboardingWizardView";
+import { SettingsSheet } from "@/views/SettingsSheet";
+import { DashboardView } from "@/views/DashboardView";
+import { QrTerminalView } from "@/views/QrTerminalView";
+import { AttendanceView } from "@/views/AttendanceView";
+import { EmployeesView } from "@/views/EmployeesView";
+import { ShiftsPoliciesView } from "@/views/ShiftsPoliciesView";
+import { PayrollView } from "@/views/PayrollView";
+import { DevicesView } from "@/views/DevicesView";
+import { OfficeSettingsView } from "@/views/OfficeSettingsView";
+import {
+  attendanceService,
+  deviceService,
+  officeConfigService,
+  organizationService,
+} from "@/services";
+import { formatTenantDisplay } from "@/services/organizationService";
+import { formatShortcut } from "@/core/platform";
+
+function WorkspaceRouter() {
+  const { booting, user } = useAuth();
+  const { t, locale } = usePreferences();
+  const { showToast } = useToast();
+  const entries = useNavEntries();
+
+  const [activeSection, setActiveSection] = useState<NavSectionId>("overview");
+  const [visitedSections, setVisitedSections] = useState<Set<NavSectionId>>(
+    () => new Set(["overview"])
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [showGuide, setShowGuide] = useState(false);
+  const [officeSubtitle, setOfficeSubtitle] = useState<string | undefined>(undefined);
+  const [navBadges, setNavBadges] = useState<Partial<Record<NavSectionId, number>>>({});
+
+  useEffect(() => {
+    if (!user || showGuide) return;
+    let active = true;
+    Promise.all([
+      organizationService.get().catch(() => null),
+      officeConfigService.get().catch(() => null),
+      attendanceService.list({}).catch(() => []),
+      deviceService.list().catch(() => null),
+    ]).then(([orgInfo, cfg, records, devRes]) => {
+      if (!active) return;
+      if (orgInfo?.name) {
+        setOfficeSubtitle(formatTenantDisplay(orgInfo.name, orgInfo.locationLabel));
+      } else if (cfg?.officeName) {
+        setOfficeSubtitle(cfg.officeName);
+      }
+      const pendingAttendance = records.filter(
+        (r) => r.status === "EXCEPTION" || (r.status === "CHECKED_IN" && !r.checkOutTime)
+      ).length;
+      const pendingDevices =
+        devRes?.unlockRequests.filter((r) => r.status === "PENDING").length ?? 0;
+      setNavBadges({
+        attendance: pendingAttendance,
+        devices: pendingDevices,
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, [user, showGuide, refreshSignal]);
+
+  // Background 15-minute Auto-Sync Dynamic Public IP daemon
+  useEffect(() => {
+    if (!user || showGuide) return;
+    let active = true;
+
+    const syncDynamicIpIfNeeded = async () => {
+      try {
+        const cfg = await officeConfigService.get();
+        if (!active || !cfg.autoSyncIp) return;
+        const currentIp = (await officeConfigService.detectMyIp()).trim();
+        if (!active || !currentIp) return;
+        if (currentIp !== (cfg.officePublicIp || "").trim()) {
+          await officeConfigService.save({
+            officeName: cfg.officeName,
+            latitude: cfg.latitude,
+            longitude: cfg.longitude,
+            radiusMeters: cfg.radiusMeters,
+            officePublicIp: currentIp,
+            autoSyncIp: true,
+            enforceWifiIp: cfg.enforceWifiIp,
+            enforceGeofence: cfg.enforceGeofence,
+            maxGpsAccuracy: cfg.maxGpsAccuracy,
+          });
+          if (!active) return;
+          showToast(
+            locale === "id" ? "IP Publik Toko Diperbarui" : "Store Public IP Auto-Synced",
+            "info",
+            currentIp
+          );
+        }
+      } catch {
+        // Silent background check; ignore transient offline errors
+      }
+    };
+
+    const bootTimer = window.setTimeout(() => {
+      void syncDynamicIpIfNeeded();
+    }, 12_000);
+    const interval = window.setInterval(() => {
+      void syncDynamicIpIfNeeded();
+    }, 15 * 60 * 1000);
+
+    return () => {
+      active = false;
+      window.clearTimeout(bootTimer);
+      window.clearInterval(interval);
+    };
+  }, [user, showGuide, locale, showToast]);
+
+  useEffect(() => {
+    if (!user) {
+      setShowGuide(false);
+      return;
+    }
+    const key = `airapay_onboarding_done:${user.id}`;
+    if (localStorage.getItem(key) !== "true") {
+      setShowGuide(true);
+    }
+  }, [user]);
+
+  const completeGuide = (tenantDisplay?: string) => {
+    if (user) {
+      localStorage.setItem(`airapay_onboarding_done:${user.id}`, "true");
+    }
+    if (tenantDisplay) {
+      setOfficeSubtitle(tenantDisplay);
+    }
+    setShowGuide(false);
+    setRefreshSignal((s) => s + 1);
+    const label = tenantDisplay || officeSubtitle || "AiraPay";
+    showToast(
+      locale === "id" ? "Selamat Datang di Owner Console" : "Welcome to Owner Console",
+      "success",
+      locale === "id"
+        ? `${label} aktif & siap beroperasi.`
+        : `${label} is active and ready to operate.`
+    );
+  };
+
+  const selectSection = (id: NavSectionId) => {
+    setActiveSection(id);
+    setVisitedSections((prev) => {
+      if (prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.add(id);
+      return next;
+    });
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mod = e.metaKey || e.ctrlKey;
+      if (!mod) return;
+
+      if (e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        setRefreshSignal((s) => s + 1);
+        return;
+      }
+      if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
+      const num = parseInt(e.key, 10);
+      if (num >= 1 && num <= 9 && entries[num - 1]) {
+        e.preventDefault();
+        selectSection(entries[num - 1].id);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [entries]);
+
+  const commandItems = useMemo<CommandItem[]>(() => {
+    const navCmds: CommandItem[] = entries.map((entry) => ({
+      id: `nav-${entry.id}`,
+      label: entry.label,
+      group: entry.group,
+      shortcut: entry.shortcut,
+      icon: entry.icon,
+      onSelect: () => selectSection(entry.id),
+    }));
+    return [
+      ...navCmds,
+      {
+        id: "open-settings",
+        label: t.nav.preferences,
+        group: t.nav.groups.security,
+        shortcut: formatShortcut(","),
+        icon: <Settings className="w-4 h-4 stroke-[1.75]" />,
+        onSelect: () => setSettingsOpen(true),
+      },
+    ];
+  }, [entries, t]);
+
+  if (booting) {
+    return (
+      <div className="h-screen w-screen flex items-center justify-center bg-[var(--hig-bg)] text-[13px] text-[var(--hig-text-secondary)]">
+        {t.app.loading}
+      </div>
+    );
+  }
+
+  if (!user) {
+    return <LoginView />;
+  }
+
+  if (showGuide) {
+    return <OnboardingWizardView onComplete={completeGuide} />;
+  }
+
+  return (
+    <>
+      <AppShell
+        activeSection={activeSection}
+        onSelectSection={selectSection}
+        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenPalette={() => setPaletteOpen(true)}
+        onRefresh={() => setRefreshSignal((s) => s + 1)}
+        badges={navBadges}
+        officeSubtitle={officeSubtitle}
+      >
+        {visitedSections.has("overview") && (
+          <div className={activeSection === "overview" ? "block" : "hidden"}>
+            <DashboardView refreshSignal={refreshSignal} />
+          </div>
+        )}
+        {activeSection === "qr" && <QrTerminalView refreshSignal={refreshSignal} />}
+        {visitedSections.has("attendance") && (
+          <div className={activeSection === "attendance" ? "block" : "hidden"}>
+            <AttendanceView refreshSignal={refreshSignal} />
+          </div>
+        )}
+        {visitedSections.has("employees") && (
+          <div className={activeSection === "employees" ? "block" : "hidden"}>
+            <EmployeesView refreshSignal={refreshSignal} />
+          </div>
+        )}
+        {visitedSections.has("shifts") && (
+          <div className={activeSection === "shifts" ? "block" : "hidden"}>
+            <ShiftsPoliciesView refreshSignal={refreshSignal} />
+          </div>
+        )}
+        {visitedSections.has("payroll") && (
+          <div className={activeSection === "payroll" ? "block" : "hidden"}>
+            <PayrollView refreshSignal={refreshSignal} />
+          </div>
+        )}
+        {visitedSections.has("devices") && (
+          <div className={activeSection === "devices" ? "block" : "hidden"}>
+            <DevicesView refreshSignal={refreshSignal} />
+          </div>
+        )}
+        {visitedSections.has("office") && (
+          <div className={activeSection === "office" ? "block" : "hidden"}>
+            <OfficeSettingsView
+              refreshSignal={refreshSignal}
+              onTenantDisplayChange={(display) => setOfficeSubtitle(display)}
+            />
+          </div>
+        )}
+      </AppShell>
+
+      <SettingsSheet
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        onOpenSetupGuide={() => {
+          setSettingsOpen(false);
+          setShowGuide(true);
+        }}
+        onOrganizationUpdated={(orgInfo) => {
+          setOfficeSubtitle(formatTenantDisplay(orgInfo.name, orgInfo.locationLabel));
+          setRefreshSignal((s) => s + 1);
+        }}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        items={commandItems}
+        placeholder={t.app.searchPlaceholder}
+      />
+    </>
+  );
+}
+
+export function App() {
+  return (
+    <PreferencesProvider>
+      <ToastProvider>
+        <AuthProvider>
+          <UpdateProvider>
+            <UpdateNotificationCard />
+            <WorkspaceRouter />
+          </UpdateProvider>
+        </AuthProvider>
+      </ToastProvider>
+    </PreferencesProvider>
+  );
+}
+
+export default App;

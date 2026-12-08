@@ -183,6 +183,21 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
   // Strict batch limit cap for serverless execution budget
   const effectiveLimit = Math.max(1, Math.min(limit, 50));
 
+  // Serialize concurrent outbox flush workers using a non-blocking PostgreSQL session advisory lock
+  let lockAcquired = false;
+  try {
+    const lockRows = await prisma.$queryRaw<Array<{ locked: boolean }>>`
+      SELECT pg_try_advisory_lock(74839202) AS locked
+    `;
+    lockAcquired = Boolean(lockRows?.[0]?.locked);
+    if (!lockAcquired) {
+      return { processedCount: 0, batchKey: null, status: "NO_PENDING" };
+    }
+  } catch {
+    // Proceed best-effort if advisory lock is unavailable in unit-test mocks
+  }
+
+  try {
   // 1. Fetch pending items ordered by sequenceNumber
   const pendingItems = await prisma.auditOutbox.findMany({
     where: {
@@ -210,11 +225,12 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
   const jsonlLines = pendingItems.map((item) => JSON.stringify(item.auditLog));
   const jsonlContent = jsonlLines.join("\n") + "\n";
 
-  // 3. Compute batch manifest hash and signature
+  // 3. Compute batch manifest hash and signature using a single shared generatedAt timestamp
+  const generatedAt = new Date().toISOString();
   const manifestHash = computeEventHash(
     {
       sequenceNumber: endSeq,
-      timestamp: new Date().toISOString(),
+      timestamp: generatedAt,
       action: "AUDIT_BATCH_MANIFEST",
       actorRole: "SYSTEM",
       actorName: "Outbox Dispatcher",
@@ -232,7 +248,7 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
     startSequence: startSeq,
     endSequence: endSeq,
     recordCount: pendingItems.length,
-    generatedAt: new Date().toISOString(),
+    generatedAt,
     manifestSha256: manifestHash,
     manifestSignature,
   };
@@ -264,11 +280,11 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
       status: "DELIVERED",
     };
   } else {
-    // Retry with exponential backoff
+    // Retry with exponential backoff (only mutate rows still PENDING; never touch DELIVERED rows)
     for (const p of pendingItems) {
       const nextDelaySec = Math.min(3600, Math.pow(2, p.retryCount + 1) * 30);
-      await prisma.auditOutbox.update({
-        where: { id: p.id },
+      await prisma.auditOutbox.updateMany({
+        where: { id: p.id, status: "PENDING" },
         data: {
           retryCount: p.retryCount + 1,
           nextAttemptAt: new Date(now.getTime() + nextDelaySec * 1000),
@@ -284,6 +300,11 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
       status: "FAILED",
       error: archiveResult.error,
     };
+  }
+  } finally {
+    if (lockAcquired) {
+      await prisma.$queryRaw`SELECT pg_advisory_unlock(74839202)`.catch(() => {});
+    }
   }
 }
 

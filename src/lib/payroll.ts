@@ -9,6 +9,7 @@ export interface DeductionPolicyConfig {
   hourlyRounding?: "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST" | string;
   gracePeriodMinutes?: number;
   maxDeductionPercent?: number; // default 100
+  enableEarlyCheckOutDeduction?: boolean;
 }
 
 export interface LateCalculationResult {
@@ -31,10 +32,27 @@ export function calculateLateDeduction(
   policy: DeductionPolicyConfig,
   shiftGraceMinutes?: number
 ): LateCalculationResult {
-  const graceMinutes = shiftGraceMinutes ?? policy.gracePeriodMinutes ?? 10;
-  
+  const safeSalary = Number.isFinite(dailySalary) && dailySalary > 0 ? Math.round(dailySalary) : 0;
+  const safeRate = Number.isFinite(policy.rate) && policy.rate > 0 ? policy.rate : 0;
+  const rawGrace = shiftGraceMinutes ?? policy.gracePeriodMinutes ?? 10;
+  const graceMinutes = Number.isFinite(rawGrace) && rawGrace >= 0 ? Math.round(rawGrace) : 10;
+
+  const actualMs = actualCheckIn instanceof Date ? actualCheckIn.getTime() : NaN;
+  const scheduledMs = scheduledStart instanceof Date ? scheduledStart.getTime() : NaN;
+  if (!Number.isFinite(actualMs) || !Number.isFinite(scheduledMs)) {
+    return {
+      isLate: false,
+      lateMinutes: 0,
+      gracePeriodMinutes: graceMinutes,
+      dailySalary: safeSalary,
+      lateDeduction: 0,
+      netDailyEarnings: safeSalary,
+      policyDescription: "Invalid timestamp input; no deduction applied.",
+    };
+  }
+
   // Calculate difference in milliseconds
-  const diffMs = actualCheckIn.getTime() - scheduledStart.getTime();
+  const diffMs = actualMs - scheduledMs;
   const rawDiffMinutes = Math.floor(diffMs / (1000 * 60));
 
   // If actual check-in is before or within grace period, no deduction
@@ -43,15 +61,14 @@ export function calculateLateDeduction(
       isLate: false,
       lateMinutes: 0,
       gracePeriodMinutes: graceMinutes,
-      dailySalary,
+      dailySalary: safeSalary,
       lateDeduction: 0,
-      netDailyEarnings: dailySalary,
+      netDailyEarnings: safeSalary,
       policyDescription: `On time (within ${graceMinutes}m grace window).`,
     };
   }
 
   // Late Minutes = max(0, Actual Check-in - Scheduled Start - Grace Period)
-  // Per specification: diff after subtracting grace window
   const lateMinutes = rawDiffMinutes - graceMinutes;
 
   let lateDeduction = 0;
@@ -63,45 +80,96 @@ export function calculateLateDeduction(
 
     if (rounding === "ROUND_UP") {
       const units = Math.ceil(hoursFraction);
-      lateDeduction = units * policy.rate;
-      policyDesc = `Hourly (Round Up): ${units} hr(s) x Rp${policy.rate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
+      lateDeduction = units * safeRate;
+      policyDesc = `Hourly (Round Up): ${units} hr(s) x Rp${safeRate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
     } else if (rounding === "ROUND_DOWN") {
       const units = Math.floor(hoursFraction);
-      lateDeduction = units * policy.rate;
-      policyDesc = `Hourly (Round Down): ${units} hr(s) x Rp${policy.rate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
+      lateDeduction = units * safeRate;
+      policyDesc = `Hourly (Round Down): ${units} hr(s) x Rp${safeRate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
     } else if (rounding === "ROUND_NEAREST") {
       const units = Math.round(hoursFraction);
-      lateDeduction = units * policy.rate;
-      policyDesc = `Hourly (Round Nearest): ${units} hr(s) x Rp${policy.rate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
+      lateDeduction = units * safeRate;
+      policyDesc = `Hourly (Round Nearest): ${units} hr(s) x Rp${safeRate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
     } else {
       // EXACT
-      lateDeduction = Math.round(hoursFraction * policy.rate);
-      policyDesc = `Hourly (Exact): ${lateMinutes}m x Rp${policy.rate.toLocaleString()}/hr = Rp${lateDeduction.toLocaleString()}`;
+      lateDeduction = Math.round(hoursFraction * safeRate);
+      policyDesc = `Hourly (Exact): ${lateMinutes}m x Rp${safeRate.toLocaleString()}/hr = Rp${lateDeduction.toLocaleString()}`;
     }
   } else {
     // Mode A: PER_MINUTE (Default)
-    lateDeduction = lateMinutes * policy.rate;
-    policyDesc = `Per-Minute: ${lateMinutes} mins late x Rp${policy.rate.toLocaleString()}/min = Rp${lateDeduction.toLocaleString()}`;
+    lateDeduction = lateMinutes * safeRate;
+    policyDesc = `Per-Minute: ${lateMinutes} mins late x Rp${safeRate.toLocaleString()}/min = Rp${lateDeduction.toLocaleString()}`;
   }
 
-  // Cap maximum deduction at applicable daily salary
-  const maxCapPercent = policy.maxDeductionPercent ?? 100;
-  const maxDeductionLimit = Math.round(dailySalary * (maxCapPercent / 100));
-  
+  // Cap maximum deduction cleanly inside [0, 100]% of daily salary
+  const rawCap = policy.maxDeductionPercent ?? 100;
+  const maxCapPercent = Number.isFinite(rawCap) ? Math.max(0, Math.min(100, rawCap)) : 100;
+  const maxDeductionLimit = Math.round(safeSalary * (maxCapPercent / 100));
+
+  lateDeduction = Math.max(0, Math.round(lateDeduction));
   if (lateDeduction > maxDeductionLimit) {
     lateDeduction = maxDeductionLimit;
     policyDesc += ` (Capped at maximum daily limit: Rp${maxDeductionLimit.toLocaleString()})`;
   }
 
-  const netDailyEarnings = Math.max(0, dailySalary - lateDeduction);
+  const netDailyEarnings = Math.max(0, safeSalary - lateDeduction);
 
   return {
     isLate: true,
     lateMinutes,
     gracePeriodMinutes: graceMinutes,
-    dailySalary,
+    dailySalary: safeSalary,
     lateDeduction,
     netDailyEarnings,
     policyDescription: policyDesc,
+  };
+}
+
+/**
+ * Calculates additional deduction for unapproved early check-out when enabled in policy.
+ */
+export function calculateEarlyCheckOutDeduction(
+  earlyMinutes: number,
+  dailySalary: number,
+  existingLateDeduction: number,
+  policy: DeductionPolicyConfig
+): { totalDeduction: number; earlyDeduction: number; netDailyEarnings: number } {
+  const safeSalary = Number.isFinite(dailySalary) && dailySalary > 0 ? Math.round(dailySalary) : 0;
+  const safeLate = Number.isFinite(existingLateDeduction) && existingLateDeduction > 0 ? Math.round(existingLateDeduction) : 0;
+
+  if (!policy.enableEarlyCheckOutDeduction || !Number.isFinite(earlyMinutes) || earlyMinutes <= 0) {
+    return {
+      earlyDeduction: 0,
+      totalDeduction: safeLate,
+      netDailyEarnings: Math.max(0, safeSalary - safeLate),
+    };
+  }
+
+  const safeRate = Number.isFinite(policy.rate) && policy.rate > 0 ? policy.rate : 0;
+  let earlyDeduction = 0;
+  if (policy.mode === "PER_HOUR") {
+    const hrs = earlyMinutes / 60.0;
+    const rounding = policy.hourlyRounding || "ROUND_UP";
+    const units =
+      rounding === "ROUND_UP"
+        ? Math.ceil(hrs)
+        : rounding === "ROUND_DOWN"
+        ? Math.floor(hrs)
+        : rounding === "ROUND_NEAREST"
+        ? Math.round(hrs)
+        : hrs;
+    earlyDeduction = Math.round(units * safeRate);
+  } else {
+    earlyDeduction = Math.round(earlyMinutes * safeRate);
+  }
+
+  const rawCap = policy.maxDeductionPercent ?? 100;
+  const maxCapPercent = Number.isFinite(rawCap) ? Math.max(0, Math.min(100, rawCap)) : 100;
+  const maxTotal = Math.round(safeSalary * (maxCapPercent / 100));
+  const totalDeduction = Math.min(maxTotal, safeLate + Math.max(0, earlyDeduction));
+  return {
+    earlyDeduction: Math.max(0, totalDeduction - safeLate),
+    totalDeduction,
+    netDailyEarnings: Math.max(0, safeSalary - totalDeduction),
   };
 }

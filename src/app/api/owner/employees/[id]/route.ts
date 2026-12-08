@@ -6,11 +6,14 @@ import { recordAuditLog } from "@/lib/audit";
 
 const updateSchema = z.object({
   fullName: z.string().optional(),
-  dailySalary: z.number().int().positive().optional(),
+  position: z.string().trim().max(60).nullable().optional(),
+  bankAccount: z.string().trim().max(80).nullable().optional(),
+  dailySalary: z.number().int().positive().max(50_000_000).optional(),
   shiftId: z.string().optional(),
   employmentStatus: z.enum(["PERMANENT", "CONTRACT", "PROBATION"]).optional(),
   status: z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]).optional(),
   salaryChangeReason: z.string().optional(),
+  reason: z.string().optional(),
 });
 
 export const dynamic = "force-dynamic";
@@ -36,18 +39,46 @@ export async function PATCH(
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
     const currentProfile = await prisma.employeeProfile.findUnique({
       where: { id: employeeProfileId },
       include: { user: true, shift: true },
     });
 
-    if (!currentProfile) {
+    if (!currentProfile || currentProfile.organizationId !== orgId) {
       return NextResponse.json({ error: "Employee profile not found" }, { status: 404 });
     }
 
-    const { fullName, dailySalary, shiftId, employmentStatus, status, salaryChangeReason } = result.data;
+    if (result.data.shiftId) {
+      const validShift = await prisma.shift.findFirst({
+        where: { id: result.data.shiftId, organizationId: orgId },
+        select: { id: true },
+      });
+      if (!validShift) {
+        return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
+      }
+    }
+
+    const {
+      fullName,
+      position,
+      bankAccount,
+      dailySalary,
+      shiftId,
+      employmentStatus,
+      status,
+      salaryChangeReason,
+      reason,
+    } = result.data;
+    const auditReason = salaryChangeReason || reason;
     const previousValues = {
       fullName: currentProfile.fullName,
+      position: currentProfile.position,
+      bankAccount: currentProfile.bankAccount,
       dailySalary: currentProfile.dailySalary,
       shiftId: currentProfile.shiftId,
       employmentStatus: currentProfile.employmentStatus,
@@ -62,6 +93,8 @@ export async function PATCH(
         where: { id: employeeProfileId },
         data: {
           fullName: fullName ?? undefined,
+          position: position !== undefined ? position || null : undefined,
+          bankAccount: bankAccount !== undefined ? bankAccount || null : undefined,
           dailySalary: dailySalary ?? undefined,
           shiftId: shiftId ?? undefined,
           employmentStatus: employmentStatus ?? undefined,
@@ -84,7 +117,7 @@ export async function PATCH(
             previousSalary: currentProfile.dailySalary,
             newSalary: dailySalary!,
             effectiveDate: new Date(),
-            reason: salaryChangeReason || "Owner compensation revision",
+            reason: auditReason || "Owner compensation revision",
             changedByUserId: current.user.id,
           },
         });
@@ -103,13 +136,15 @@ export async function PATCH(
       previousValues,
       newValues: {
         fullName: fullName ?? currentProfile.fullName,
+        position: position !== undefined ? position : currentProfile.position,
+        bankAccount: bankAccount !== undefined ? bankAccount : currentProfile.bankAccount,
         dailySalary: dailySalary ?? currentProfile.dailySalary,
         shiftId: shiftId ?? currentProfile.shiftId,
         employmentStatus: employmentStatus ?? currentProfile.employmentStatus,
         status: status ?? currentProfile.user.status,
-        reason: salaryChangeReason,
+        reason: auditReason,
       },
-      reason: salaryChangeReason || "Owner updated employee record",
+      reason: auditReason || "Owner updated employee record",
     });
 
     return NextResponse.json({

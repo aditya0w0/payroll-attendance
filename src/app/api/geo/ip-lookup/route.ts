@@ -1,5 +1,7 @@
+import net from "node:net";
 import { NextResponse } from "next/server";
 import { getCurrentUser } from "@/lib/auth";
+import { extractTrustedClientIp, isPrivateOrReservedIp } from "@/lib/client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -10,28 +12,14 @@ export async function GET(req: Request) {
   }
   try {
     const { searchParams } = new URL(req.url);
-    const paramIp = searchParams.get("ip")?.trim();
+    const paramIp = searchParams.get("ip")?.trim() || "";
 
-    // Strict IP syntax validation to prevent arbitrary path injection in external API calls
-    const IP_REGEX = /^(?:(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)\.){3}(?:25[0-5]|2[0-4][0-9]|[01]?[0-9][0-9]?)$|^[a-fA-F0-9:]+$/;
-    const sanitizedParamIp = paramIp && IP_REGEX.test(paramIp) ? paramIp : null;
+    // Strict IP validation via Node's net.isIP() to prevent URL path/query injection
+    const sanitizedParamIp = paramIp && net.isIP(paramIp) !== 0 ? paramIp : null;
+    const clientIp = sanitizedParamIp || extractTrustedClientIp(req);
 
-    const clientIp = (
-      sanitizedParamIp ||
-      req.headers.get("x-forwarded-for")?.split(",")[0] ||
-      req.headers.get("x-real-ip") ||
-      "127.0.0.1"
-    ).trim();
-
-    // Handle local loopback / private IP
-    const isPrivate =
-      clientIp === "127.0.0.1" ||
-      clientIp === "::1" ||
-      clientIp.startsWith("192.168.") ||
-      clientIp.startsWith("10.") ||
-      clientIp.startsWith("172.16.");
-
-    const targetIp = isPrivate ? "" : clientIp;
+    // Block loopback, RFC1918 (10/8, 172.16/12, 192.168/16), link-local (169.254/16), CGNAT, and IPv6 private ranges
+    const targetIp = isPrivateOrReservedIp(clientIp) ? "" : encodeURIComponent(clientIp);
 
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 4000);

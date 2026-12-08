@@ -252,28 +252,53 @@ export async function verifyPasskeyRegistration(
   const config = getWebAuthnConfig(hostHeader);
   const now = new Date();
 
-  // 1. Locate and consume challenge
-  const challengeRecord = await prisma.webAuthnChallenge.findFirst({
-    where: {
-      userId: user.id,
-      purpose: "REGISTRATION",
-      expiresAt: { gt: now },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  // 1. Locate exact challenge from clientDataJSON if available (prevents challenge overwrite DoS)
+  let clientChallenge: string | null = null;
+  try {
+    const rawClientData = response?.response?.clientDataJSON;
+    if (typeof rawClientData === "string" && rawClientData.length > 0) {
+      const parsed = JSON.parse(Buffer.from(rawClientData, "base64url").toString("utf8"));
+      if (typeof parsed?.challenge === "string" && parsed.challenge.length > 0) {
+        clientChallenge = parsed.challenge;
+      }
+    }
+  } catch {
+    // Fallback to latest user registration challenge below
+  }
+
+  const challengeRecord = clientChallenge
+    ? await prisma.webAuthnChallenge.findFirst({
+        where: {
+          challenge: clientChallenge,
+          userId: user.id,
+          purpose: "REGISTRATION",
+          expiresAt: { gt: now },
+        },
+      })
+    : await prisma.webAuthnChallenge.findFirst({
+        where: {
+          userId: user.id,
+          purpose: "REGISTRATION",
+          expiresAt: { gt: now },
+        },
+        orderBy: { createdAt: "desc" },
+      });
 
   if (!challengeRecord) {
     throw new Error("WebAuthn registration challenge expired or not found. Please try again.");
   }
 
-  // Security Enforcement: If employee already has a bound active device, verify approved unlock request exists
-  let approvedUnlockId: string | null = null;
+  // Pre-flight check (authoritatively re-checked inside the locked transaction below)
   if (user.role === "EMPLOYEE") {
     const existingDevice = await prisma.deviceRegistration.findUnique({
       where: { userId: user.id },
     });
 
-    if (existingDevice && existingDevice.credentialId && existingDevice.isActive) {
+    if (
+      existingDevice &&
+      ((existingDevice.credentialId && existingDevice.isActive) ||
+        existingDevice.status === "REVOKED")
+    ) {
       const approvedUnlock = await prisma.deviceUnlockRequest.findFirst({
         where: {
           userId: user.id,
@@ -284,10 +309,9 @@ export async function verifyPasskeyRegistration(
 
       if (!approvedUnlock) {
         throw new Error(
-          "DEVICE_ALREADY_BOUND: Perangkat fisik/Passkey sudah terikat secara permanen pada akun ini. Pengikatan ulang hanya diizinkan dengan persetujuan Unlock dari Owner."
+          "DEVICE_ALREADY_BOUND: Perangkat fisik/Passkey sudah terikat atau dicabut. Pengikatan ulang hanya diizinkan dengan persetujuan Unlock dari Owner."
         );
       }
-      approvedUnlockId = approvedUnlock.id;
     }
   }
 
@@ -347,14 +371,47 @@ export async function verifyPasskeyRegistration(
   }
   const transportsJson = JSON.stringify(normalizedTransports);
 
-  // 4. Atomic Transaction: Bind Credential as Single Active Device & Revoke Other Sessions
+  // 4. Atomic Transaction: Lock user device binding, verify unlock approval, bind credential & revoke other sessions
   return await prisma.$transaction(async (tx) => {
-    // If re-binding via approved unlock request, mark request completed
-    if (approvedUnlockId) {
-      await tx.deviceUnlockRequest.update({
-        where: { id: approvedUnlockId },
-        data: { status: "COMPLETED" },
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`webauthn_reg:${user.id}`}))`;
+    }
+
+    if (user.role === "EMPLOYEE") {
+      const lockedDevice = await tx.deviceRegistration.findUnique({
+        where: { userId: user.id },
       });
+
+      const needsApproval = Boolean(
+        lockedDevice &&
+          ((lockedDevice.credentialId && lockedDevice.isActive) ||
+            lockedDevice.status === "REVOKED")
+      );
+
+      if (needsApproval) {
+        const approvedUnlock = await tx.deviceUnlockRequest.findFirst({
+          where: {
+            userId: user.id,
+            status: "APPROVED",
+            expiresAt: { gt: now },
+          },
+          orderBy: { resolvedAt: "desc" },
+        });
+
+        if (!approvedUnlock) {
+          throw new Error(
+            "DEVICE_ALREADY_BOUND: Perangkat fisik/Passkey sudah terikat atau dicabut. Pengikatan ulang hanya diizinkan dengan persetujuan Unlock dari Owner."
+          );
+        }
+
+        const claimedUnlock = await tx.deviceUnlockRequest.updateMany({
+          where: { id: approvedUnlock.id, status: "APPROVED", expiresAt: { gt: now } },
+          data: { status: "USED", resolvedAt: now },
+        });
+        if (claimedUnlock.count === 0) {
+          throw new Error("Persetujuan penggantian perangkat sudah digunakan. Ajukan permintaan baru ke Owner.");
+        }
+      }
     }
 
     // Invalidate competing active sessions while preserving current session if provided
@@ -540,15 +597,37 @@ export async function verifyPasskeyAuthentication(
   const config = getWebAuthnConfig(hostHeader);
   const now = new Date();
 
-  // 1. Locate challenge
-  const challengeRecord = await prisma.webAuthnChallenge.findFirst({
-    where: {
-      userId: user.id,
-      purpose: "AUTHENTICATION",
-      expiresAt: { gt: now },
-    },
-    orderBy: { createdAt: "desc" },
-  });
+  // 1. Locate exact challenge from clientDataJSON (prevents unauthenticated login-options DoS)
+  let authClientChallenge: string | null = null;
+  try {
+    const rawClientData = response?.response?.clientDataJSON;
+    if (typeof rawClientData === "string" && rawClientData.length > 0) {
+      const parsed = JSON.parse(Buffer.from(rawClientData, "base64url").toString("utf8"));
+      if (typeof parsed?.challenge === "string" && parsed.challenge.length > 0) {
+        authClientChallenge = parsed.challenge;
+      }
+    }
+  } catch {
+    // Fallback below if malformed
+  }
+
+  const challengeRecord = authClientChallenge
+    ? await prisma.webAuthnChallenge.findFirst({
+        where: {
+          challenge: authClientChallenge,
+          userId: user.id,
+          purpose: "AUTHENTICATION",
+          expiresAt: { gt: now },
+        },
+      })
+    : await prisma.webAuthnChallenge.findFirst({
+        where: {
+          userId: user.id,
+          purpose: "AUTHENTICATION",
+          expiresAt: { gt: now },
+        },
+        orderBy: { createdAt: "desc" },
+      });
 
   if (!challengeRecord) {
     throw new Error("Authentication challenge expired or not found. Please try again.");
@@ -557,7 +636,7 @@ export async function verifyPasskeyAuthentication(
   // Atomically consume challenge and reject concurrent replays
   const consumed = await prisma.webAuthnChallenge.deleteMany({ where: { id: challengeRecord.id } });
   if (consumed.count === 0) {
-    throw new Error("WebAuthn registration challenge already consumed. Please try again.");
+    throw new Error("Authentication challenge already consumed. Please try again.");
   }
 
   // 2. Fetch device registration
@@ -609,15 +688,18 @@ export async function verifyPasskeyAuthentication(
 
   const { newCounter } = verification.authenticationInfo;
 
-  // 4. Update device counter and last seen in database
-  await prisma.deviceRegistration.update({
-    where: { id: device.id },
+  // 4. Atomically update device counter while verifying device is still active and counter did not regress
+  const updatedCounter = await prisma.deviceRegistration.updateMany({
+    where: { id: device.id, isActive: true, counter: device.counter },
     data: {
       counter: newCounter,
       lastSeenAt: now,
       lastAuthenticatedAt: now,
     },
   });
+  if (updatedCounter.count === 0) {
+    throw new Error("Device credential state changed concurrently or was revoked. Please retry.");
+  }
 
   return { verified: true, device };
 }

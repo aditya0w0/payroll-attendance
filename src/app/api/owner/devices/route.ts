@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { executeRevokeDeviceAccess } from "@/lib/device-service";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
 const deviceActionSchema = z.object({
   action: z.enum([
@@ -27,8 +28,10 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }
 
+  const orgId = await requireOwnerOrgId(current.user);
   const [devices, unlockRequests] = await Promise.all([
     prisma.deviceRegistration.findMany({
+      where: { user: { organizationId: orgId } },
       include: {
         user: {
           select: {
@@ -44,6 +47,7 @@ export async function GET(req: Request) {
       orderBy: { registeredAt: "desc" },
     }),
     prisma.deviceUnlockRequest.findMany({
+      where: { user: { organizationId: orgId } },
       include: {
         user: {
           select: {
@@ -82,6 +86,10 @@ export async function POST(req: Request) {
     }
 
     const { action, requestId, userId, deviceId, reason } = result.data;
+    const ownerOrgId = current.user.organizationId;
+    if (!ownerOrgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
     const now = new Date();
 
     // 1. APPROVE UNLOCK / REPLACEMENT REQUEST
@@ -93,7 +101,12 @@ export async function POST(req: Request) {
         include: { user: { include: { employeeProfile: true } } },
       });
 
-      if (!request || request.status !== "PENDING") {
+      if (
+        !request ||
+        request.status !== "PENDING" ||
+        request.user.organizationId !== ownerOrgId ||
+        request.user.role !== "EMPLOYEE"
+      ) {
         return NextResponse.json({ error: "Request not found or already processed" }, { status: 404 });
       }
 
@@ -165,18 +178,26 @@ export async function POST(req: Request) {
         include: { user: true },
       });
 
-      if (!request || request.status !== "PENDING") {
+      if (
+        !request ||
+        request.status !== "PENDING" ||
+        request.user.organizationId !== ownerOrgId ||
+        request.user.role !== "EMPLOYEE"
+      ) {
         return NextResponse.json({ error: "Request not found or already processed" }, { status: 404 });
       }
 
-      await prisma.deviceUnlockRequest.update({
-        where: { id: requestId },
+      const rejectRes = await prisma.deviceUnlockRequest.updateMany({
+        where: { id: requestId, status: "PENDING" },
         data: {
           status: "REJECTED",
           resolvedAt: now,
           resolvedByUserId: current.user.id,
         },
       });
+      if (rejectRes.count === 0) {
+        return NextResponse.json({ error: "Request already processed" }, { status: 409 });
+      }
 
       await recordAuditLog({
         actorId: current.user.id,
@@ -200,7 +221,13 @@ export async function POST(req: Request) {
         include: { employeeProfile: true, deviceRegistration: true },
       });
 
-      if (!targetUser) return NextResponse.json({ error: "User not found" }, { status: 404 });
+      if (
+        !targetUser ||
+        targetUser.organizationId !== ownerOrgId ||
+        targetUser.role !== "EMPLOYEE"
+      ) {
+        return NextResponse.json({ error: "User not found" }, { status: 404 });
+      }
 
       const prevDev = targetUser.deviceRegistration?.deviceName || "None";
       const prevTier = targetUser.deviceRegistration?.assuranceTier || "None";
@@ -221,7 +248,7 @@ export async function POST(req: Request) {
           },
         });
         await tx.deviceUnlockRequest.updateMany({
-          where: { userId, status: "PENDING" },
+          where: { userId, status: { in: ["PENDING", "APPROVED"] } },
           data: { status: "EXPIRED" },
         });
       });

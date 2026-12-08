@@ -3,6 +3,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { extractTrustedClientIp } from "@/lib/client-ip";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
 const configSchema = z.object({
   officeName: z.string().min(1, "Office name is required"),
@@ -10,6 +12,7 @@ const configSchema = z.object({
   longitude: z.number().min(-180).max(180),
   radiusMeters: z.number().min(5).max(5000).default(50),
   officePublicIp: z.string().nullable().optional(),
+  autoSyncIp: z.boolean().default(true),
   enforceWifiIp: z.boolean().default(false),
   enforceGeofence: z.boolean().default(true),
   maxGpsAccuracy: z.number().min(5).max(1000).default(80),
@@ -23,24 +26,31 @@ export async function GET(req: Request) {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }
 
-  let config = await prisma.officeConfig.findFirst({
-    orderBy: { createdAt: "desc" },
-  });
+  const orgId = await requireOwnerOrgId(current.user);
+  const config = await prisma.$transaction(async (tx) => {
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`office_cfg:${orgId}`}))`;
+    }
+    const existing = await tx.officeConfig.findFirst({
+      where: { organizationId: orgId },
+      orderBy: { updatedAt: "desc" },
+    });
+    if (existing) return existing;
 
-  if (!config) {
-    config = await prisma.officeConfig.create({
+    return tx.officeConfig.create({
       data: {
+        organizationId: orgId,
         officeName: "Kantor Utama",
-        latitude: -6.9338,
-        longitude: 109.6541,
+        latitude: -6.2088,
+        longitude: 106.8456,
         radiusMeters: 50,
-        officePublicIp: "127.0.0.1",
+        officePublicIp: null,
         enforceWifiIp: false,
         enforceGeofence: true,
         maxGpsAccuracy: 80,
       },
     });
-  }
+  });
 
   return NextResponse.json({ config });
 }
@@ -67,33 +77,64 @@ export async function POST(req: Request) {
       longitude,
       radiusMeters,
       officePublicIp,
+      autoSyncIp,
       enforceWifiIp,
       enforceGeofence,
       maxGpsAccuracy,
     } = parsed.data;
 
-    const previousConfig = await prisma.officeConfig.findFirst({
-      orderBy: { createdAt: "desc" },
+    const orgId = await requireOwnerOrgId(current.user);
+    const trimmedName = officeName.trim();
+    const { updatedConfig, previousConfig } = await prisma.$transaction(async (tx) => {
+      if (typeof tx.$executeRaw === "function") {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`office_cfg:${orgId}`}))`;
+      }
+      const prev = await tx.officeConfig.findFirst({
+        where: { organizationId: orgId },
+        orderBy: { updatedAt: "desc" },
+      });
+
+      const cfg = prev
+        ? await tx.officeConfig.update({
+            where: { id: prev.id },
+            data: {
+              officeName: trimmedName,
+              latitude,
+              longitude,
+              radiusMeters,
+              officePublicIp: officePublicIp ? officePublicIp.trim() : null,
+              autoSyncIp,
+              enforceWifiIp,
+              enforceGeofence,
+              maxGpsAccuracy,
+            },
+          })
+        : await tx.officeConfig.create({
+            data: {
+              organizationId: orgId,
+              officeName: trimmedName,
+              latitude,
+              longitude,
+              radiusMeters,
+              officePublicIp: officePublicIp ? officePublicIp.trim() : null,
+              autoSyncIp,
+              enforceWifiIp,
+              enforceGeofence,
+              maxGpsAccuracy,
+            },
+          });
+
+      if (prev?.officeName !== trimmedName) {
+        await tx.organization.update({
+          where: { id: orgId },
+          data: { name: trimmedName },
+        });
+      }
+
+      return { updatedConfig: cfg, previousConfig: prev };
     });
 
-    const updatedConfig = await prisma.officeConfig.create({
-      data: {
-        officeName: officeName.trim(),
-        latitude,
-        longitude,
-        radiusMeters,
-        officePublicIp: officePublicIp ? officePublicIp.trim() : null,
-        enforceWifiIp,
-        enforceGeofence,
-        maxGpsAccuracy,
-      },
-    });
-
-    const ip = (
-      req.headers.get("x-forwarded-for")?.split(",")[0] ||
-      req.headers.get("x-real-ip") ||
-      "127.0.0.1"
-    ).trim();
+    const ip = extractTrustedClientIp(req);
 
     await recordAuditLog({
       actorId: current.user.id,

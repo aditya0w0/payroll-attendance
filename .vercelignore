@@ -1,0 +1,7 @@
+# Exclude Tauri desktop app & Rust build artifacts from Vercel backend deployments
+desktop-admin/
+public/updates/
+.git/
+.env
+.env.*
+*.log

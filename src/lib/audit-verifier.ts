@@ -35,8 +35,25 @@ export async function verifyAuditChainIntegrity(): Promise<IntegrityVerification
     };
   }
 
-  let expectedSeq = records[0].sequenceNumber;
-  let expectedPrevHash = records[0].previousHash;
+  const GENESIS_HASH =
+    "GENESIS_ANCHOR_0000000000000000000000000000000000000000000000000000000000000000";
+
+  // Check 0: Verify genesis anchor to detect leading-record truncation
+  if (records[0].sequenceNumber !== 1 || records[0].previousHash !== GENESIS_HASH) {
+    return {
+      valid: false,
+      totalRecordsChecked: 0,
+      genesisSequence: records[0].sequenceNumber,
+      latestSequence: records[records.length - 1].sequenceNumber,
+      brokenSequence: records[0].sequenceNumber,
+      brokenEntityId: records[0].id,
+      error: `Genesis anchor mismatch: expected sequence #1 with genesis previousHash, found #${records[0].sequenceNumber}.`,
+      checkedAt: nowStr,
+    };
+  }
+
+  let expectedSeq = 1;
+  let expectedPrevHash = GENESIS_HASH;
 
   for (let i = 0; i < records.length; i++) {
     const record = records[i];

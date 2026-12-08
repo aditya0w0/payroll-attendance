@@ -1,0 +1,315 @@
+export interface AppConfig {
+  apiBaseUrl: string;
+  auth0Domain: string;
+  auth0ClientId: string;
+  auth0Audience?: string | null;
+  callbackPort: number;
+}
+
+export interface AdminUser {
+  id: string;
+  email: string;
+  username: string;
+  role: string;
+  name?: string | null;
+  picture?: string | null;
+}
+
+export interface PendingActivation {
+  activationToken: string;
+  email: string;
+  name?: string | null;
+  picture?: string | null;
+}
+
+export interface AuthSession {
+  authenticated: boolean;
+  user: AdminUser | null;
+  provider?: string | null;
+  pendingActivation?: PendingActivation | null;
+}
+
+export type EmploymentStatus = "PERMANENT" | "CONTRACT" | "PROBATION";
+export type AccountStatus = "ACTIVE" | "INACTIVE" | "SUSPENDED";
+export type DeductionMode = "PER_MINUTE" | "PER_HOUR";
+export type HourlyRounding = "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST";
+export type AttendanceStatus = "CHECKED_IN" | "COMPLETED" | "LATE_COMPLETED" | "EXCEPTION";
+
+export interface OrganizationInfo {
+  id: string;
+  name: string;
+  locationLabel?: string | null;
+  displayName?: string;
+  slug: string;
+  joinCode: string;
+  timezone: string;
+  createdAt?: string;
+}
+
+export interface DeductionPolicyItem {
+  id: string;
+  name: string;
+  mode: DeductionMode;
+  rate: number;
+  hourlyRounding: HourlyRounding;
+  gracePeriodMinutes: number;
+  maxDeductionPercent: number;
+  enableEarlyCheckOutDeduction?: boolean;
+  createdAt?: string;
+  _count?: {
+    shifts: number;
+  };
+}
+
+export interface ShiftItem {
+  id: string;
+  name: string;
+  startTime: string;
+  endTime: string;
+  isOvernight: boolean;
+  gracePeriodMinutes: number;
+  applicableDays: string;
+  deductionPolicyId: string;
+  deductionPolicy?: DeductionPolicyItem;
+  _count?: {
+    employees: number;
+  };
+}
+
+export interface DeviceRegistrationItem {
+  id: string;
+  userId: string;
+  deviceFingerprint?: string | null;
+  deviceName: string;
+  platform: string;
+  registeredAt: string;
+  lastSeenAt: string;
+  isActive: boolean;
+  status: string;
+  assuranceTier?: string;
+  user?: {
+    id: string;
+    email: string;
+    username: string;
+    employeeProfile?: {
+      fullName: string;
+      employeeId: string;
+    } | null;
+  };
+}
+
+export interface DeviceUnlockRequestItem {
+  id: string;
+  requestCode: string;
+  unlockCode: string;
+  userId: string;
+  requestedDeviceName: string;
+  previousDeviceName?: string | null;
+  riskScore: number;
+  reason?: string | null;
+  status: string;
+  ipAddress?: string | null;
+  expiresAt: string;
+  createdAt: string;
+  user?: {
+    id: string;
+    email: string;
+    username: string;
+    employeeProfile?: {
+      fullName: string;
+      employeeId: string;
+    } | null;
+  };
+}
+
+export interface EmployeeSalaryHistoryItem {
+  id: string;
+  previousSalary: number;
+  newSalary: number;
+  effectiveDate: string;
+  reason?: string | null;
+}
+
+export interface EmployeeItem {
+  id: string;
+  userId: string;
+  employeeId: string;
+  fullName: string;
+  position?: string | null;
+  bankAccount?: string | null;
+  dailySalary: number;
+  shiftId: string;
+  employmentStatus: EmploymentStatus;
+  joinedAt: string;
+  user: {
+    id: string;
+    email: string;
+    username: string;
+    status: AccountStatus;
+    createdAt: string;
+    deviceRegistration?: DeviceRegistrationItem | null;
+  };
+  shift: ShiftItem;
+  salaryHistory?: EmployeeSalaryHistoryItem[];
+}
+
+export interface AttendanceRecordItem {
+  id: string;
+  employeeId: string;
+  shiftId: string;
+  shiftDate: string;
+  checkInTime: string;
+  checkOutTime?: string | null;
+  scheduledStartTime: string;
+  scheduledEndTime: string;
+  status: AttendanceStatus;
+  lateMinutes: number;
+  dailySalarySnapshot: number;
+  lateDeduction: number;
+  netDailyEarnings: number;
+  checkInDistanceMeters?: number | null;
+  checkOutDistanceMeters?: number | null;
+  manualCorrectionNote?: string | null;
+  employee: {
+    fullName: string;
+    employeeId: string;
+    dailySalary: number;
+  };
+  shift: {
+    name: string;
+    startTime: string;
+    endTime: string;
+    gracePeriodMinutes: number;
+  };
+}
+
+export interface AnalyticsDailyPoint {
+  date: string;
+  label: string;
+  presentCount: number;
+  onTimeCount: number;
+  lateCount: number;
+  absentCount: number;
+  totalLateMinutes: number;
+  totalDeductions: number;
+  totalNetEarnings: number;
+  attendanceRate: number;
+}
+
+export interface AnalyticsRosterEntry {
+  employeeId: string;
+  code: string;
+  fullName: string;
+  shiftName: string;
+  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN";
+  checkInTime: string | null;
+  checkOutTime: string | null;
+  lateMinutes: number;
+  lateDeduction: number;
+}
+
+export interface AttendanceAnalyticsResponse {
+  success: boolean;
+  range: string;
+  summary: {
+    totalActiveEmployees: number;
+    presentToday: number;
+    onTimeToday: number;
+    lateToday: number;
+    absentToday: number;
+    averageAttendanceRate: number;
+    totalLateMinutesInRange: number;
+    totalDeductionsInRange: number;
+  };
+  dailySeries: AnalyticsDailyPoint[];
+  todayRoster?: AnalyticsRosterEntry[];
+}
+
+export interface PayrollAdjustmentItem {
+  id: string;
+  amount: number;
+  reason: string;
+  createdAt?: string;
+}
+
+export interface PayrollSummaryItem {
+  employeeId: string;
+  code: string;
+  fullName: string;
+  position?: string | null;
+  bankAccount?: string | null;
+  dailySalary: number;
+  completedDays: number;
+  totalLateMinutes: number;
+  lateArrivalCount: number;
+  totalLateDeductions: number;
+  adjustmentsTotal?: number;
+  adjustments?: PayrollAdjustmentItem[];
+  grossEarnings: number;
+  netEarnings: number;
+}
+
+export interface PayrollResponse {
+  year: number;
+  month: number;
+  monthStr: string;
+  isFinalized: boolean;
+  finalizedAt?: string | null;
+  summaries: PayrollSummaryItem[];
+}
+
+export interface OfficeConfig {
+  id: string;
+  officeName: string;
+  latitude: number;
+  longitude: number;
+  radiusMeters: number;
+  officePublicIp?: string | null;
+  autoSyncIp?: boolean;
+  enforceWifiIp: boolean;
+  enforceGeofence: boolean;
+  maxGpsAccuracy: number;
+  updatedAt?: string;
+}
+
+export interface AuditLogItem {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorRole: string;
+  actorName: string;
+  action: string;
+  targetEntity: string;
+  targetId?: string | null;
+  reason?: string | null;
+  ipAddress?: string | null;
+  newValues?: string | null;
+}
+
+export interface AuditHealthResponse {
+  healthy: boolean;
+  pendingOutboxCount?: number;
+  lastFlushedAt?: string | null;
+}
+
+export interface QrChallengeResponse {
+  id: string;
+  token: string;
+  issuedAt: string;
+  expiresAt: string;
+  consumed: boolean;
+  serverTime: string;
+}
+
+export interface UpdateInfo {
+  available: boolean;
+  currentVersion: string;
+  version?: string | null;
+  notes?: string | null;
+  pubDate?: string | null;
+}
+
+export interface UpdateProgress {
+  downloaded: number;
+  total?: number | null;
+}

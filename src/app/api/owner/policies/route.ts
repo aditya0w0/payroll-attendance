@@ -3,14 +3,16 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
 const policySchema = z.object({
-  name: z.string().min(2),
+  name: z.string().min(2).max(120),
   mode: z.enum(["PER_MINUTE", "PER_HOUR"]),
-  rate: z.number().int().positive(),
+  rate: z.number().int().positive().max(10_000_000),
   hourlyRounding: z.enum(["EXACT", "ROUND_UP", "ROUND_DOWN", "ROUND_NEAREST"]).default("EXACT"),
-  gracePeriodMinutes: z.number().int().min(0).default(10),
+  gracePeriodMinutes: z.number().int().min(0).max(240).default(10),
   maxDeductionPercent: z.number().int().min(1).max(100).default(100),
+  enableEarlyCheckOutDeduction: z.boolean().default(true),
 });
 
 export const dynamic = "force-dynamic";
@@ -21,7 +23,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }
 
+  const orgId = await requireOwnerOrgId(current.user);
   const policies = await prisma.deductionPolicy.findMany({
+    where: { organizationId: orgId },
     include: {
       _count: {
         select: { shifts: true },
@@ -50,8 +54,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
+    const orgId = await requireOwnerOrgId(current.user);
     const newPolicy = await prisma.deductionPolicy.create({
-      data: result.data,
+      data: {
+        ...result.data,
+        organizationId: orgId,
+      },
     });
 
     await recordAuditLog({
@@ -91,8 +99,9 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
+    const orgId = await requireOwnerOrgId(current.user);
     const previous = await prisma.deductionPolicy.findUnique({ where: { id } });
-    if (!previous) {
+    if (!previous || previous.organizationId !== orgId) {
       return NextResponse.json({ error: "Policy not found" }, { status: 404 });
     }
 
@@ -133,6 +142,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Policy ID is required" }, { status: 400 });
     }
 
+    const orgId = await requireOwnerOrgId(current.user);
     const policy = await prisma.deductionPolicy.findUnique({
       where: { id },
       include: {
@@ -140,7 +150,7 @@ export async function DELETE(req: NextRequest) {
       },
     });
 
-    if (!policy) {
+    if (!policy || policy.organizationId !== orgId) {
       return NextResponse.json({ error: "Policy not found" }, { status: 404 });
     }
 

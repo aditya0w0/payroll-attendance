@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { calculateLateDeduction } from "@/lib/payroll";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
 const correctionSchema = z.object({
   recordId: z.string().min(1),
@@ -27,7 +28,8 @@ export async function GET(req: NextRequest) {
   const shiftDate = searchParams.get("shiftDate");
   const status = searchParams.get("status");
 
-  const where: any = {};
+  const orgId = await requireOwnerOrgId(current.user);
+  const where: any = { organizationId: orgId };
   if (employeeId) where.employeeId = employeeId;
   if (shiftDate) where.shiftDate = shiftDate;
   if (status) where.status = status;
@@ -77,6 +79,8 @@ export async function PATCH(req: NextRequest) {
 
     const { recordId, checkInTime, checkOutTime, status, earlyCheckOutApproved, correctionReason } = result.data;
 
+    const orgId = await requireOwnerOrgId(current.user);
+
     const existing = await prisma.attendanceRecord.findUnique({
       where: { id: recordId },
       include: {
@@ -85,31 +89,38 @@ export async function PATCH(req: NextRequest) {
       },
     });
 
-    if (!existing) {
+    if (!existing || existing.organizationId !== orgId) {
       return NextResponse.json({ error: "Attendance record not found" }, { status: 404 });
     }
 
-    // Immutability Guard: Prevent editing attendance records belonging to a FINALIZED payroll period
     const [shiftYearStr, shiftMonthStr] = existing.shiftDate.split("-");
     const shiftYear = parseInt(shiftYearStr, 10);
     const shiftMonth = parseInt(shiftMonthStr, 10);
-    if (!isNaN(shiftYear) && !isNaN(shiftMonth)) {
-      const finalizedPeriod = await prisma.payrollPeriod.findUnique({
-        where: { year_month: { year: shiftYear, month: shiftMonth } },
-      });
-      if (finalizedPeriod?.status === "FINALIZED") {
-        return NextResponse.json(
-          { error: `Tidak dapat mengoreksi presensi pada periode ${shiftYearStr}-${shiftMonthStr} yang payroll-nya sudah difinalisasi.` },
-          { status: 409 }
-        );
-      }
-    }
 
     const newCheckIn = checkInTime ? new Date(checkInTime) : existing.checkInTime;
     const newCheckOut = checkOutTime ? new Date(checkOutTime) : existing.checkOutTime;
 
     if (isNaN(newCheckIn.getTime()) || (newCheckOut && isNaN(newCheckOut.getTime()))) {
       return NextResponse.json({ error: "Invalid checkInTime or checkOutTime date format" }, { status: 400 });
+    }
+
+    if (newCheckOut && newCheckOut.getTime() < newCheckIn.getTime()) {
+      return NextResponse.json(
+        { error: "checkOutTime tidak boleh lebih awal dari checkInTime." },
+        { status: 400 }
+      );
+    }
+
+    const resolvedStatus =
+      status ||
+      (newCheckOut
+        ? undefined
+        : existing.status);
+    if (!newCheckOut && (resolvedStatus === "COMPLETED" || resolvedStatus === "LATE_COMPLETED")) {
+      return NextResponse.json(
+        { error: "Waktu Check-Out wajib diisi sebelum menandai shift sebagai selesai." },
+        { status: 400 }
+      );
     }
 
     const policyConfig = JSON.parse(existing.deductionPolicySnapshot);
@@ -120,6 +131,19 @@ export async function PATCH(req: NextRequest) {
       policyConfig,
       existing.shift.gracePeriodMinutes
     );
+
+    const recalculatedEarly = newCheckOut
+      ? newCheckOut.getTime() < existing.scheduledEndTime.getTime()
+      : existing.isEarlyCheckOut;
+    const recalculatedEarlyMinutes =
+      newCheckOut && recalculatedEarly
+        ? Math.max(1, Math.round((existing.scheduledEndTime.getTime() - newCheckOut.getTime()) / 60000))
+        : newCheckOut
+        ? 0
+        : existing.earlyCheckOutMinutes;
+
+    const finalStatus =
+      resolvedStatus || (lateCalc.isLate ? "LATE_COMPLETED" : "COMPLETED");
 
     const previousValues = {
       checkInTime: existing.checkInTime,
@@ -134,23 +158,46 @@ export async function PATCH(req: NextRequest) {
     const resolvedEarlyApproved =
       earlyCheckOutApproved !== undefined ? earlyCheckOutApproved : existing.earlyCheckOutApproved;
 
-    const updated = await prisma.attendanceRecord.update({
-      where: { id: recordId },
-      data: {
-        checkInTime: newCheckIn,
-        checkOutTime: newCheckOut,
-        status: status || (lateCalc.isLate ? "LATE_COMPLETED" : "COMPLETED"),
-        lateMinutes: lateCalc.lateMinutes,
-        lateDeduction: lateCalc.lateDeduction,
-        netDailyEarnings: lateCalc.netDailyEarnings,
-        earlyCheckOutApproved: resolvedEarlyApproved,
-        manualCorrectionNote: correctionReason,
-        correctedByUserId: current.user.id,
-      },
+    // Atomic transaction with per-period advisory lock prevents TOCTOU against concurrent payroll finalization
+    const updated = await prisma.$transaction(async (tx) => {
+      if (!isNaN(shiftYear) && !isNaN(shiftMonth)) {
+        if (typeof tx.$executeRaw === "function") {
+          const lockKey = `payroll:${orgId}:${shiftYear}:${shiftMonth}`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+        }
+        const finalizedPeriod = await tx.payrollPeriod.findFirst({
+          where: {
+            organizationId: orgId,
+            year: shiftYear,
+            month: shiftMonth,
+          },
+        });
+        if (finalizedPeriod?.status === "FINALIZED") {
+          throw new Error("PERIOD_FINALIZED");
+        }
+      }
+
+      return tx.attendanceRecord.update({
+        where: { id: recordId },
+        data: {
+          checkInTime: newCheckIn,
+          checkOutTime: newCheckOut,
+          status: finalStatus,
+          lateMinutes: lateCalc.lateMinutes,
+          lateDeduction: lateCalc.lateDeduction,
+          netDailyEarnings: lateCalc.netDailyEarnings,
+          isEarlyCheckOut: recalculatedEarly,
+          earlyCheckOutMinutes: recalculatedEarlyMinutes,
+          earlyCheckOutApproved: resolvedEarlyApproved,
+          manualCorrectionNote: correctionReason,
+          correctedByUserId: current.user.id,
+        },
+      });
     });
 
     // Zero-Trust Audit Log
     await recordAuditLog({
+      organizationId: orgId,
       actorId: current.user.id,
       actorRole: "OWNER",
       actorName: current.user.username,
@@ -177,6 +224,12 @@ export async function PATCH(req: NextRequest) {
       record: updated,
     });
   } catch (error: any) {
+    if (error?.message === "PERIOD_FINALIZED") {
+      return NextResponse.json(
+        { error: "Tidak dapat mengoreksi presensi pada periode yang payroll-nya sudah difinalisasi." },
+        { status: 409 }
+      );
+    }
     console.error("Correct attendance error:", error);
     return NextResponse.json({ error: "Failed to correct attendance" }, { status: 500 });
   }

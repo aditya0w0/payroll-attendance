@@ -9,7 +9,7 @@ export const QR_ROTATION_SECONDS = 15;
  * Gets or creates the current active dynamic QR challenge token.
  * Tokens expire strictly 15 seconds after issuance, or immediately upon being scanned once.
  */
-export async function getOrCreateActiveQRChallenge(): Promise<{
+export async function getOrCreateActiveQRChallenge(organizationId?: string | null): Promise<{
   token: string;
   expiresAt: Date;
   secondsRemaining: number;
@@ -18,10 +18,12 @@ export async function getOrCreateActiveQRChallenge(): Promise<{
   serverTime: string;
 }> {
   const now = new Date();
+  const orgFilter = organizationId ? { organizationId } : {};
 
-  // Find currently active, unexpired, and unconsumed challenge
+  // Find currently active, unexpired, and unconsumed challenge scoped to this tenant
   const activeChallenge = await prisma.qRChallenge.findFirst({
     where: {
+      ...orgFilter,
       isActive: true,
       consumedAt: null,
       expiresAt: {
@@ -61,9 +63,10 @@ export async function getOrCreateActiveQRChallenge(): Promise<{
     };
   }
 
-  // Deactivate old or consumed challenges
+  // Deactivate old or consumed challenges for this tenant
   await prisma.qRChallenge.updateMany({
     where: {
+      ...orgFilter,
       OR: [
         { expiresAt: { lte: now } },
         { consumedAt: { not: null } },
@@ -75,12 +78,13 @@ export async function getOrCreateActiveQRChallenge(): Promise<{
     },
   });
 
-  // Issue new single-use, 15-second cryptographically random challenge
+  // Issue new single-use, 15-second cryptographically random challenge bound to organizationId
   const token = `qr_${crypto.randomBytes(24).toString("hex")}`;
   const expiresAt = new Date(now.getTime() + QR_ROTATION_SECONDS * 1000);
 
   const newChallenge = await prisma.qRChallenge.create({
     data: {
+      organizationId: organizationId ?? null,
       token,
       issuedAt: now,
       expiresAt,
@@ -134,7 +138,7 @@ export async function validateAndConsumeQRToken(
   employeeName: string,
   ipAddress: string = "127.0.0.1",
   userAgent: string = "Unknown",
-  options?: { isWithinGeofenceAndWifi?: boolean }
+  options?: { isWithinGeofenceAndWifi?: boolean; organizationId?: string | null }
 ): Promise<QRValidationResult> {
   const now = new Date();
 
@@ -187,6 +191,37 @@ export async function validateAndConsumeQRToken(
       cheatingDetected: true,
       cheatingType: "FORGED_QR",
       error: "Security Alert: Invalid or forged QR challenge token. This security incident has been flagged to the Owner.",
+    };
+  }
+
+  // Check A2: Strict cross-tenant QR token rejection (never allow cross-org or null-org mismatch)
+  if (
+    options?.organizationId &&
+    challenge.organizationId !== options.organizationId
+  ) {
+    await recordAuditLog({
+      organizationId: options.organizationId,
+      actorId: userId,
+      actorRole: "EMPLOYEE",
+      actorName: employeeName,
+      action: "CHEATING_ALERT_FORGED_QR",
+      targetEntity: "ATTENDANCE_SECURITY",
+      targetId: challenge.id,
+      newValues: {
+        incident: "Employee attempted to scan a QR token belonging to another tenant workspace.",
+      },
+      ipAddress,
+      userAgent,
+      reason: "Security Alert: Cross-tenant QR scan rejected.",
+    });
+
+    return {
+      valid: false,
+      statusCode: 403,
+      code: "FORGED_QR",
+      cheatingDetected: true,
+      cheatingType: "FORGED_QR",
+      error: "Kode QR ini bukan milik lokasi toko Anda.",
     };
   }
 
@@ -268,6 +303,7 @@ export async function validateAndConsumeQRToken(
 
     return {
       valid: false,
+      statusCode: 410,
       cheatingDetected: true,
       cheatingType: "EXPIRED_QR",
       error: `QR code expired ${delaySeconds}s ago. Tokens strictly expire after 15 seconds. Please scan the live workplace terminal directly.`,
@@ -290,8 +326,28 @@ export async function validateAndConsumeQRToken(
   });
 
   if (burnResult.count === 0) {
-    // Concurrency / Race Condition Defense: Another worker or scan consumed this token in the exact same sub-second
+    // Re-check consumedAt to honor 4-second physical queue grace window for simultaneous on-site scans
+    const freshChallenge = await prisma.qRChallenge.findUnique({
+      where: { id: challenge.id },
+      select: { consumedAt: true },
+    });
+    const msSinceBurn = freshChallenge?.consumedAt
+      ? now.getTime() - new Date(freshChallenge.consumedAt).getTime()
+      : Infinity;
+
+    if (msSinceBurn <= 4000 && (options?.isWithinGeofenceAndWifi ?? true)) {
+      return {
+        valid: false,
+        statusCode: 409,
+        code: "QR_QUEUE_ROTATING",
+        error: "QR baru saja digunakan oleh karyawan di depan Anda. Silakan scan ulang QR baru di layar.",
+        cheatingDetected: false,
+      };
+    }
+
+    // Concurrency / Race Condition Defense: Another worker or scan consumed this token
     await recordAuditLog({
+      organizationId: options?.organizationId ?? null,
       actorId: userId,
       actorRole: "EMPLOYEE",
       actorName: employeeName,
@@ -310,6 +366,8 @@ export async function validateAndConsumeQRToken(
 
     return {
       valid: false,
+      statusCode: 409,
+      code: "QR_ALREADY_USED",
       cheatingDetected: true,
       cheatingType: "REUSED_QR",
       error: "Security Alert: This QR code has already been scanned and consumed. Each QR code is single-use only.",

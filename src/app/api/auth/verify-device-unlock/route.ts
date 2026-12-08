@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { extractTrustedClientIp } from "@/lib/client-ip";
 
 const unlockSchema = z.object({
   requestCode: z.string().min(5, "Request ID (requestCode) is required to prevent IDOR attacks"),
@@ -34,7 +35,7 @@ export async function POST(req: NextRequest) {
     }
 
     const { requestCode, unlockCode, deviceFingerprint, deviceName } = result.data;
-    const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
+    const ip = extractTrustedClientIp(req);
     const userAgent = req.headers.get("user-agent") || "Unknown Device";
     const now = new Date();
 
@@ -140,6 +141,12 @@ export async function POST(req: NextRequest) {
     failedUnlockAttempts.delete(normalizedReqCode);
 
     const user = unlockReq.user;
+    if (user.status !== "ACTIVE") {
+      return NextResponse.json(
+        { error: "Akun tidak aktif. Hubungi Owner untuk mengaktifkan akun kembali." },
+        { status: 403 }
+      );
+    }
 
     // 3. Transaction: Atomically claim PENDING request, re-bind device, and REVOKE ALL PREVIOUS SESSIONS
     await prisma.$transaction(async (tx) => {
@@ -162,7 +169,7 @@ export async function POST(req: NextRequest) {
         where: { userId: user.id },
       });
 
-      // Step B: Upsert device registration atomically
+      // Step B: Upsert device registration atomically & clear stale WebAuthn credentials
       await tx.deviceRegistration.upsert({
         where: { userId: user.id },
         update: {
@@ -171,6 +178,9 @@ export async function POST(req: NextRequest) {
           platform: userAgent.includes("iPhone") ? "iOS" : userAgent.includes("Android") ? "Android" : "Web",
           isActive: true,
           status: "ACTIVE",
+          credentialId: null,
+          credentialPublicKey: null,
+          counter: 0,
           lastSeenAt: now,
         },
         create: {

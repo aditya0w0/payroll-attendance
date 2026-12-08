@@ -4,7 +4,7 @@ import { prisma } from "./db";
 import { recordAuditLog } from "./audit";
 
 export const SESSION_COOKIE_NAME = "payroll_auth_token";
-export const SESSION_TTL_DAYS = 7;
+export const SESSION_TTL_DAYS = 30;
 
 /**
  * Creates an authoritative server-side session and sets secure HTTP-only cookie.
@@ -25,19 +25,24 @@ export async function createSession(userId: string, deviceFingerprint?: string):
   const ttlMs = isEmployee ? 24 * 60 * 60 * 1000 : SESSION_TTL_DAYS * 24 * 60 * 60 * 1000;
   const expiresAt = new Date(Date.now() + ttlMs);
 
-  if (isEmployee) {
-    await prisma.session.deleteMany({
-      where: { userId },
-    });
-  }
+  await prisma.$transaction(async (tx) => {
+    if (isEmployee) {
+      if (typeof tx.$executeRaw === "function") {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`session:${userId}`}))`;
+      }
+      await tx.session.deleteMany({
+        where: { userId },
+      });
+    }
 
-  await prisma.session.create({
-    data: {
-      sessionToken: token,
-      userId,
-      deviceFingerprint: deviceFingerprint || null,
-      expiresAt,
-    },
+    await tx.session.create({
+      data: {
+        sessionToken: token,
+        userId,
+        deviceFingerprint: deviceFingerprint || null,
+        expiresAt,
+      },
+    });
   });
 
   try {
@@ -166,26 +171,47 @@ export async function getCurrentUser(req?: Request) {
  */
 export async function destroySession(req?: Request): Promise<boolean> {
   try {
-    const cookieStore = await cookies();
-    let token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-    if (!token && req) {
+    let token: string | undefined;
+
+    if (req) {
       const authHeader = req.headers.get("authorization");
       if (authHeader && authHeader.startsWith("Bearer ")) {
         token = authHeader.substring(7).trim();
       }
+      if (!token) {
+        const cookieHeader = req.headers.get("cookie");
+        if (cookieHeader) {
+          const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+          if (match) token = decodeURIComponent(match[1]);
+        }
+      }
     }
+
+    let cookieStore: Awaited<ReturnType<typeof cookies>> | null = null;
+    try {
+      cookieStore = await cookies();
+      if (!token) {
+        token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+      }
+    } catch {
+      // Outside Next.js cookie context
+    }
+
     if (token) {
       await prisma.session.deleteMany({
         where: { sessionToken: token },
       });
     }
-    cookieStore.set(SESSION_COOKIE_NAME, "", {
-      path: "/",
-      maxAge: 0,
-      httpOnly: true,
-      secure: process.env.NODE_ENV === "production" && process.env.SECURE_COOKIES !== "false",
-      sameSite: "lax",
-    });
+
+    if (cookieStore) {
+      cookieStore.set(SESSION_COOKIE_NAME, "", {
+        path: "/",
+        maxAge: 0,
+        httpOnly: true,
+        secure: process.env.NODE_ENV === "production" && process.env.SECURE_COOKIES !== "false",
+        sameSite: "lax",
+      });
+    }
     return true;
   } catch (error) {
     return false;

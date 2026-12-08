@@ -1,0 +1,227 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --hig-bg: #f5f5f7;
+  --hig-surface: #ffffff;
+  --hig-surface-alt: #f9f9fb;
+  --hig-sidebar: #ececf0;
+  --hig-border: rgba(0, 0, 0, 0.09);
+  --hig-separator: rgba(0, 0, 0, 0.06);
+  --hig-text: #1d1d1f;
+  --hig-text-secondary: #6e6e73;
+  --hig-text-tertiary: #98989d;
+  --hig-accent: #0071e3;
+  --hig-accent-hover: #0077ed;
+  --hig-accent-tint: rgba(0, 113, 227, 0.1);
+  --hig-green: #34c759;
+  --hig-green-tint: rgba(52, 199, 89, 0.14);
+  --hig-orange: #ff9500;
+  --hig-orange-tint: rgba(255, 149, 0, 0.14);
+  --hig-red: #ff3b30;
+  --hig-red-tint: rgba(255, 59, 48, 0.14);
+  --hig-pill: rgba(0, 0, 0, 0.06);
+}
+
+.dark {
+  --hig-bg: #000000;
+  --hig-surface: #1c1c1e;
+  --hig-surface-alt: #242426;
+  --hig-sidebar: #161618;
+  --hig-border: rgba(255, 255, 255, 0.12);
+  --hig-separator: rgba(255, 255, 255, 0.08);
+  --hig-text: #f5f5f7;
+  --hig-text-secondary: #a1a1a6;
+  --hig-text-tertiary: #636366;
+  --hig-accent: #0a84ff;
+  --hig-accent-hover: #3399ff;
+  --hig-accent-tint: rgba(10, 132, 255, 0.16);
+  --hig-green: #30d158;
+  --hig-green-tint: rgba(48, 209, 88, 0.18);
+  --hig-orange: #ff9f0a;
+  --hig-orange-tint: rgba(255, 159, 10, 0.18);
+  --hig-red: #ff453a;
+  --hig-red-tint: rgba(255, 69, 58, 0.18);
+  --hig-pill: rgba(255, 255, 255, 0.09);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background-color: var(--hig-bg);
+  color: var(--hig-text);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+    "Segoe UI Variable", "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@layer components {
+  .hig-input {
+    width: 100%;
+    height: 38px;
+    min-height: 38px;
+    padding: 0 12px;
+    font-size: 13px;
+    line-height: 1.25;
+    color: var(--hig-text);
+    background-color: var(--hig-surface);
+    border: 1px solid var(--hig-border);
+    border-radius: 10px;
+    outline: none;
+    transition: border-color 140ms ease, box-shadow 140ms ease;
+    box-sizing: border-box;
+  }
+
+  textarea.hig-input {
+    height: auto;
+    min-height: 84px;
+    padding: 9px 12px;
+  }
+
+  select.hig-input {
+    appearance: none;
+    -webkit-appearance: none;
+    padding-right: 34px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%236e6e73' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
+    background-size: 14px 14px;
+    cursor: pointer;
+  }
+
+  .dark select.hig-input {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23a1a1a6' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m7 15 5 5 5-5'/%3E%3Cpath d='m7 9 5-5 5 5'/%3E%3C/svg%3E");
+  }
+
+  .hig-input:focus {
+    border-color: var(--hig-accent);
+    box-shadow: 0 0 0 3px var(--hig-accent-tint);
+  }
+
+  .hig-input::placeholder {
+    color: var(--hig-text-tertiary);
+  }
+
+  /* Native Apple macOS Slider */
+  .hig-slider {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 100%;
+    height: 4px;
+    border-radius: 999px;
+    background: var(--hig-pill);
+    outline: none;
+    cursor: pointer;
+  }
+
+  .hig-slider::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    appearance: none;
+    width: 20px;
+    height: 20px;
+    border-radius: 999px;
+    background: #ffffff;
+    border: 1px solid rgba(0, 0, 0, 0.14);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.18);
+    cursor: pointer;
+    transition: transform 120ms ease;
+  }
+
+  .hig-slider::-webkit-slider-thumb:active {
+    transform: scale(1.06);
+  }
+
+  .dark .hig-slider::-webkit-slider-thumb {
+    background: #f5f5f7;
+    border-color: rgba(255, 255, 255, 0.25);
+  }
+}
+
+/* Clean Apple Maps feel on CARTO Positron / Dark Matter Leaflet tiles */
+.airapay-apple-map .leaflet-tile-pane {
+  filter: contrast(1.03) brightness(1.01);
+}
+
+.dark .airapay-apple-map .leaflet-tile-pane {
+  filter: saturate(0.85) contrast(1.02) brightness(0.95);
+}
+
+.airapay-apple-map .leaflet-control-attribution {
+  font-size: 9px !important;
+  background: transparent !important;
+  color: var(--hig-text-tertiary) !important;
+  opacity: 0.7;
+}
+
+/* Subtle desktop scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--hig-border);
+  border-radius: 999px;
+}
+
+@media (min-width: 1920px) {
+  html {
+    font-size: 17px;
+  }
+}
+
+@media (min-width: 2400px) {
+  html {
+    font-size: 18px;
+  }
+}
+
+/* Clean A4 white-paper printing when printing an employee payslip */
+@media print {
+  @page {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  body * {
+    visibility: hidden !important;
+  }
+
+  .airapay-print-slip,
+  .airapay-print-slip * {
+    visibility: visible !important;
+  }
+
+  .airapay-print-slip {
+    position: fixed !important;
+    inset: 0 !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 20px !important;
+    border: none !important;
+    box-shadow: none !important;
+    background: #ffffff !important;
+    color: #1d1d1f !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

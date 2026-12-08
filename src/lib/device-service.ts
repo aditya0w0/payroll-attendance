@@ -15,7 +15,7 @@ export async function executeRevokeDeviceAccess({
   ipAddress = "127.0.0.1",
   userAgent = "Owner Console",
 }: {
-  ownerUser: { id: string; username: string };
+  ownerUser: { id: string; username: string; organizationId?: string | null };
   deviceId?: string;
   userId?: string;
   reason?: string;
@@ -41,7 +41,12 @@ export async function executeRevokeDeviceAccess({
     },
   });
 
-  if (!targetDevice) {
+  if (
+    !targetDevice ||
+    !ownerUser.organizationId ||
+    targetDevice.user.organizationId !== ownerUser.organizationId ||
+    targetDevice.user.role !== "EMPLOYEE"
+  ) {
     throw new Error("Device registration not found for the specified target.");
   }
 
@@ -73,9 +78,9 @@ export async function executeRevokeDeviceAccess({
       where: { userId: targetUserId },
     });
 
-    // C. Expire any pending unlock requests
+    // C. Expire any pending or lingering approved unlock requests
     await tx.deviceUnlockRequest.updateMany({
-      where: { userId: targetUserId, status: "PENDING" },
+      where: { userId: targetUserId, status: { in: ["PENDING", "APPROVED"] } },
       data: { status: "EXPIRED" },
     });
 

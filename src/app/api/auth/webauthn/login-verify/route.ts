@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { verifyPasskeyAuthentication } from "@/lib/webauthn";
+import { extractTrustedClientIp } from "@/lib/client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -40,7 +41,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "userId or identifier is required" }, { status: 400 });
     }
 
-    const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
+    const ip = extractTrustedClientIp(req);
     const userAgent = req.headers.get("user-agent") || "Unknown Device";
     const hostHeader = req.headers.get("host");
 
@@ -88,11 +89,26 @@ export async function POST(req: Request) {
       userAgent
     );
 
-    // Update secondary telemetry fingerprint if provided
-    if (deviceFingerprint && verification.device.deviceFingerprint !== deviceFingerprint) {
-      await prisma.deviceRegistration.update({
-        where: { id: verification.device.id },
-        data: { deviceFingerprint },
+    // Update secondary telemetry fingerprint only if not actively bound to another employee
+    const cleanFp = deviceFingerprint?.trim();
+    if (cleanFp && verification.device.deviceFingerprint !== cleanFp) {
+      const otherOwner = await prisma.deviceRegistration.findFirst({
+        where: {
+          deviceFingerprint: cleanFp,
+          isActive: true,
+          userId: { not: user.id },
+        },
+        select: { userId: true },
+      });
+      if (otherOwner) {
+        return NextResponse.json(
+          { error: "Perangkat ini sudah terdaftar untuk akun karyawan lain." },
+          { status: 403 }
+        );
+      }
+      await prisma.deviceRegistration.updateMany({
+        where: { id: verification.device.id, isActive: true },
+        data: { deviceFingerprint: cleanFp },
       });
     }
 

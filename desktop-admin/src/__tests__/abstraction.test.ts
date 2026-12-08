@@ -1,0 +1,134 @@
+import { describe, expect, it, vi } from "vitest";
+import { DomainError } from "@/core/errors";
+import type { ITransport, ProxyRequest } from "@/core/transport";
+import { AuthService } from "@/services/authService";
+import { DashboardService } from "@/services/dashboardService";
+import { en } from "@/i18n/en";
+import { id } from "@/i18n/id";
+
+function createMockTransport(overrides: Partial<ITransport> = {}): ITransport {
+  return {
+    isNativeDesktop: true,
+    getConfig: vi.fn().mockResolvedValue({
+      apiBaseUrl: "http://localhost:3000",
+      auth0Domain: "tenant.us.auth0.com",
+      auth0ClientId: "client_123",
+      auth0Audience: null,
+      callbackPort: 17845,
+    }),
+    saveConfig: vi.fn().mockImplementation(async (cfg) => cfg),
+    restoreSession: vi.fn().mockResolvedValue({
+      authenticated: false,
+      user: null,
+      provider: null,
+    }),
+    loginWithGoogle: vi.fn().mockResolvedValue({
+      authenticated: true,
+      user: {
+        id: "owner_1",
+        email: "owner@company.com",
+        username: "owner",
+        role: "OWNER",
+        name: "Owner",
+        picture: null,
+      },
+      provider: "auth0_google",
+    }),
+    activateOwner: vi.fn().mockResolvedValue({
+      authenticated: true,
+      user: {
+        id: "owner_2",
+        email: "newowner@company.com",
+        username: "newowner",
+        role: "OWNER",
+        name: "New Owner",
+        picture: null,
+      },
+      provider: "auth0_google",
+    }),
+    loginWithCredentials: vi.fn(),
+    logout: vi.fn().mockResolvedValue(undefined),
+    request: vi.fn().mockResolvedValue({}),
+    detectPublicIp: vi.fn().mockResolvedValue("203.0.113.10"),
+    detectLocation: vi.fn().mockResolvedValue({ latitude: -6.2, longitude: 106.8, label: "Jakarta" }),
+    checkForUpdate: vi.fn().mockResolvedValue({ available: false, currentVersion: "1.0.0" }),
+    downloadAndInstallUpdate: vi.fn().mockResolvedValue(false),
+    relaunchApp: vi.fn().mockResolvedValue(undefined),
+    onUpdateProgress: vi.fn().mockResolvedValue(() => {}),
+    ...overrides,
+  };
+}
+
+function collectKeys(obj: Record<string, unknown>, prefix = ""): string[] {
+  const keys: string[] = [];
+  for (const [k, v] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (v && typeof v === "object" && !Array.isArray(v)) {
+      keys.push(...collectKeys(v as Record<string, unknown>, path));
+    } else {
+      keys.push(path);
+    }
+  }
+  return keys.sort();
+}
+
+describe("Desktop Admin Abstraction & i18n", () => {
+  it("delegates AuthService calls strictly through injected ITransport", async () => {
+    const transport = createMockTransport();
+    const service = new AuthService(transport);
+
+    const session = await service.loginWithGoogle();
+    expect(session.authenticated).toBe(true);
+    expect(session.user?.role).toBe("OWNER");
+    expect(transport.loginWithGoogle).toHaveBeenCalledTimes(1);
+  });
+
+  it("delegates DashboardService analytics query through ITransport", async () => {
+    const requestMock = vi.fn(async (_req: ProxyRequest) => ({
+      success: true,
+      range: "30d",
+      summary: {
+        totalActiveEmployees: 12,
+        presentToday: 10,
+        onTimeToday: 9,
+        lateToday: 1,
+        absentToday: 2,
+        averageAttendanceRate: 92,
+        totalLateMinutesInRange: 15,
+        totalDeductionsInRange: 7500,
+      },
+      dailySeries: [],
+    }));
+    const transport = createMockTransport({
+      request: requestMock as unknown as ITransport["request"],
+    });
+    const service = new DashboardService(transport);
+
+    const res = await service.getAnalytics("30d");
+    expect(res.summary.totalActiveEmployees).toBe(12);
+    expect(requestMock).toHaveBeenCalledWith({
+      method: "GET",
+      path: "/api/owner/analytics/attendance?range=30d",
+    });
+  });
+
+  it("normalizes serialized Rust AppError objects into DomainError", () => {
+    const err = DomainError.fromUnknown({
+      code: "API_ERROR",
+      message: "Unauthorized",
+      retryable: false,
+      status: 403,
+    });
+    expect(err).toBeInstanceOf(DomainError);
+    expect(err.code).toBe("API_ERROR");
+    expect(err.status).toBe(403);
+    expect(err.retryable).toBe(false);
+    expect(err.message).toBe("Unauthorized");
+  });
+
+  it("maintains full key parity between English and Indonesian dictionaries", () => {
+    const enKeys = collectKeys(en as unknown as Record<string, unknown>);
+    const idKeys = collectKeys(id as unknown as Record<string, unknown>);
+    expect(idKeys).toEqual(enKeys);
+  });
+});

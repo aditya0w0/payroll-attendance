@@ -1,0 +1,217 @@
+name: Release AiraPay Desktop (macOS + Windows)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      notes:
+        description: "Release notes shown on GitHub Release and AiraPay OTA notification"
+        required: false
+        default: "AiraPay Admin Desktop multi-platform release (macOS + Windows)"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-15-intel
+            target: x86_64-apple-darwin
+            tauri_platform: darwin-x86_64
+            bundles: app,dmg
+          - platform: macos-latest
+            target: aarch64-apple-darwin
+            tauri_platform: darwin-aarch64
+            bundles: app,dmg
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            tauri_platform: windows-x86_64
+            bundles: nsis
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: desktop-admin/package-lock.json
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Install desktop dependencies
+        working-directory: desktop-admin
+        run: npm ci
+
+      - name: Build & sign Tauri installers (macOS + Windows)
+        working-directory: desktop-admin
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          else
+            npx tauri build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          fi
+
+      - name: Collect installers and updater artifacts
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          VERSION=$(node -p "require('./desktop-admin/src-tauri/tauri.conf.json').version")
+          if [[ "${{ matrix.tauri_platform }}" == darwin-* ]]; then
+            ARCH="${{ matrix.tauri_platform == 'darwin-aarch64' && 'aarch64' || 'x64' }}"
+            DMG_SRC=$(ls desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg 2>/dev/null | head -n 1 || true)
+            if [ -n "$DMG_SRC" ] && [ -f "$DMG_SRC" ]; then
+              cp "$DMG_SRC" "release-artifacts/AiraPay-Admin_${VERSION}_${ARCH}.dmg"
+            fi
+            TAR_SRC="desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/macos/AiraPay Admin.app.tar.gz"
+            if [ -f "$TAR_SRC" ] && [ -f "${TAR_SRC}.sig" ]; then
+              NAME="AiraPay-Admin_${VERSION}_${ARCH}.app.tar.gz"
+              cp "$TAR_SRC" "release-artifacts/$NAME"
+              cp "${TAR_SRC}.sig" "release-artifacts/${NAME}.sig"
+              echo "${{ matrix.tauri_platform }}=$NAME" > "release-artifacts/meta-${{ matrix.tauri_platform }}.txt"
+            fi
+          else
+            SRC=$(ls desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe | head -n 1)
+            NAME="AiraPay-Admin_${VERSION}_x64-setup.exe"
+            cp "$SRC" "release-artifacts/$NAME"
+            if [ -f "${SRC}.sig" ]; then
+              cp "${SRC}.sig" "release-artifacts/${NAME}.sig"
+              echo "${{ matrix.tauri_platform }}=$NAME" > "release-artifacts/meta-${{ matrix.tauri_platform }}.txt"
+            fi
+          fi
+          ls -lh release-artifacts/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-${{ matrix.tauri_platform }}
+          path: release-artifacts/*
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: all-artifacts
+          merge-multiple: true
+
+      - name: Publish macOS + Windows installers to GitHub Releases
+        env:
+          CURRENT_REPO: ${{ github.repository }}
+          CURRENT_REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIRROR_REPO: aditya0w0/airapay-releases
+          MIRROR_TOKEN: ${{ secrets.RELEASES_PAT }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Admin Desktop multi-platform release (macOS Intel, macOS Apple Silicon, Windows x64)' }}
+        run: |
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          const version = require("./desktop-admin/src-tauri/tauri.conf.json").version;
+          const tag = `v${version}`;
+          const notes = process.env.RELEASE_NOTES;
+          const dir = "all-artifacts";
+
+          const allEntries = fs.readdirSync(dir);
+          const installerFiles = allEntries
+            .filter((f) => !f.startsWith("meta-") && !f.endsWith(".sig"))
+            .map((f) => ({ name: f, path: path.join(dir, f) }));
+
+          async function publishToRepo(repo, token, includeAllInstallers) {
+            const platforms = {};
+            for (const f of allEntries) {
+              if (!f.startsWith("meta-") || !f.endsWith(".txt")) continue;
+              const [plat, filename] = fs.readFileSync(path.join(dir, f), "utf8").trim().split("=");
+              const sigPath = path.join(dir, `${filename}.sig`);
+              if (!fs.existsSync(sigPath)) continue;
+              const sig = fs.readFileSync(sigPath, "utf8").trim();
+              platforms[plat] = {
+                signature: sig,
+                url: `https://github.com/${repo}/releases/download/${tag}/${filename}`,
+              };
+            }
+
+            async function gh(url, opts = {}) {
+              return fetch(url, {
+                ...opts,
+                headers: {
+                  Authorization: `Bearer ${token}`,
+                  "User-Agent": "airapay-ci-publisher",
+                  Accept: "application/vnd.github+json",
+                  ...(opts.headers || {}),
+                },
+              });
+            }
+
+            let relRes = await gh(`https://api.github.com/repos/${repo}/releases/tags/${tag}`);
+            let rel = relRes.ok ? await relRes.json() : null;
+            if (!rel) {
+              relRes = await gh(`https://api.github.com/repos/${repo}/releases`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ tag_name: tag, name: `AiraPay Admin ${tag}`, body: notes }),
+              });
+              if (!relRes.ok) throw new Error(`Create release failed for ${repo}: ` + await relRes.text());
+              rel = await relRes.json();
+            }
+
+            const uploadBase = rel.upload_url.replace(/\{.*$/, "");
+            const existing = await (await gh(`https://api.github.com/repos/${repo}/releases/${rel.id}/assets`)).json();
+
+            async function upload(name, buf, type) {
+              const dup = Array.isArray(existing) ? existing.find((a) => a.name === name) : null;
+              if (dup) await gh(`https://api.github.com/repos/${repo}/releases/assets/${dup.id}`, { method: "DELETE" });
+              const r = await gh(`${uploadBase}?name=${encodeURIComponent(name)}`, {
+                method: "POST",
+                headers: { "Content-Type": type, "Content-Length": String(buf.length) },
+                body: buf,
+              });
+              if (!r.ok) throw new Error(`Upload ${name} failed for ${repo}: ` + await r.text());
+            }
+
+            const toUpload = includeAllInstallers
+              ? installerFiles
+              : installerFiles.filter((f) => f.name.endsWith(".app.tar.gz") || f.name.endsWith(".exe") || f.name.endsWith(".dmg"));
+
+            for (const item of toUpload) {
+              console.log(`Uploading ${item.name} -> ${repo} (${tag})`);
+              await upload(item.name, fs.readFileSync(item.path), "application/octet-stream");
+            }
+
+            if (Object.keys(platforms).length > 0) {
+              const manifestJson = JSON.stringify({
+                version,
+                notes,
+                pub_date: new Date().toISOString(),
+                platforms,
+              }, null, 2) + "\n";
+              await upload("latest.json", Buffer.from(manifestJson, "utf8"), "application/json");
+            }
+            console.log(`Published ${tag} to ${repo} (${toUpload.length} assets, OTA platforms: ${Object.keys(platforms).join(", ") || "none"})`);
+          }
+
+          (async () => {
+            await publishToRepo(process.env.CURRENT_REPO, process.env.CURRENT_REPO_TOKEN, true);
+            if (process.env.MIRROR_TOKEN && process.env.MIRROR_REPO && process.env.MIRROR_REPO !== process.env.CURRENT_REPO) {
+              await publishToRepo(process.env.MIRROR_REPO, process.env.MIRROR_TOKEN, false);
+            }
+          })().catch((e) => { console.error(e); process.exit(1); });
+          '

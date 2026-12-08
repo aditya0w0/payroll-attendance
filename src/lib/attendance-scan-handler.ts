@@ -8,10 +8,12 @@ import {
   computeShiftTimestamps,
   formatJakartaDateTime,
   formatJakartaTime,
+  subtractCalendarDay,
 } from "@/lib/timezone";
-import { calculateLateDeduction } from "@/lib/payroll";
+import { calculateEarlyCheckOutDeduction, calculateLateDeduction } from "@/lib/payroll";
 import { recordAuditLog, recordTransactionalAuditLog } from "@/lib/audit";
 import { calculateHaversineDistance } from "@/lib/geo";
+import { extractTrustedClientIp } from "@/lib/client-ip";
 
 const scanPayloadSchema = z
   .object({
@@ -21,6 +23,7 @@ const scanPayloadSchema = z
     latitude: z.number().optional(),
     longitude: z.number().optional(),
     accuracy: z.number().optional(),
+    isMockLocation: z.boolean().optional(),
     forceEarlyCheckout: z.boolean().optional(),
     earlyCheckoutReason: z.string().optional(),
     earlyCheckoutApproved: z.boolean().optional(),
@@ -75,20 +78,18 @@ export async function handleAttendanceScan(req: Request) {
         }
       } catch {}
     }
-    const { deviceFingerprint, latitude, longitude, accuracy } = parseRes.data;
+    const { deviceFingerprint, latitude, longitude, accuracy, isMockLocation } = parseRes.data;
 
-    // 1. Extract Real Client Network IP
-    const clientIp = (
-      req.headers.get("x-forwarded-for")?.split(",")[0] ||
-      req.headers.get("x-real-ip") ||
-      "127.0.0.1"
-    ).trim();
+    // 1. Extract Trusted Client Network IP (defends against forged X-Forwarded-For headers)
+    const clientIp = extractTrustedClientIp(req);
     const userAgent = req.headers.get("user-agent") || "Unknown Device";
     const employee = user.employeeProfile;
+    const employeeOrgId = employee.organizationId ?? user.organizationId ?? null;
 
-    // 2. Fetch Active Office Physical & Network Configuration
+    // 2. Fetch Active Office Physical & Network Configuration scoped to the employee's tenant
     const officeConfig = await prisma.officeConfig.findFirst({
-      orderBy: { createdAt: "desc" },
+      where: employeeOrgId ? { organizationId: employeeOrgId } : undefined,
+      orderBy: { updatedAt: "desc" },
     });
 
     const activeConfig = officeConfig || {
@@ -122,14 +123,14 @@ export async function handleAttendanceScan(req: Request) {
       }
     }
 
-    // 4. Strict GPS Geofence Verification (if enforceGeofence == true)
+    // 4. Strict GPS Geofence & Anti-Fake-GPS Verification (if enforceGeofence == true)
     let distanceMeters: number | null = null;
     if (activeConfig.enforceGeofence) {
       if (
         typeof latitude !== "number" ||
         typeof longitude !== "number" ||
-        isNaN(latitude) ||
-        isNaN(longitude)
+        !Number.isFinite(latitude) ||
+        !Number.isFinite(longitude)
       ) {
         return NextResponse.json(
           {
@@ -137,6 +138,54 @@ export async function handleAttendanceScan(req: Request) {
             code: "GPS_REQUIRED",
           },
           { status: 400 }
+        );
+      }
+
+      const outOfRange = Math.abs(latitude) > 90 || Math.abs(longitude) > 180;
+      const isNullIsland = Math.abs(latitude) < 0.0001 && Math.abs(longitude) < 0.0001;
+      const isSyntheticAccuracy =
+        typeof accuracy !== "number" || !Number.isFinite(accuracy) || accuracy < 0.5;
+      const isExactPinCopy =
+        Math.abs(latitude - activeConfig.latitude) < 1e-6 &&
+        Math.abs(longitude - activeConfig.longitude) < 1e-6;
+
+      if (isMockLocation || outOfRange || isNullIsland || isSyntheticAccuracy || isExactPinCopy) {
+        const spoofReason = isMockLocation
+          ? "Client device reported Mock Location / Fake GPS provider active."
+          : outOfRange || isNullIsland
+          ? `Invalid or Null Island GPS coordinates submitted (${latitude}, ${longitude}).`
+          : isExactPinCopy
+          ? "Coordinates identically matched the stored office pin to 6+ decimals (synthetic pin-copy spoofing)."
+          : `Missing or synthetic sub-meter GPS accuracy (${accuracy ?? "omitted"}m) typical of Fake GPS tools.`;
+
+        await recordAuditLog({
+          organizationId: employeeOrgId,
+          actorId: user.id,
+          actorRole: "EMPLOYEE",
+          actorName: employee.fullName,
+          action: "CHEATING_ALERT_GPS_SPOOFING",
+          targetEntity: "ATTENDANCE_SECURITY",
+          targetId: user.id,
+          newValues: {
+            latitude,
+            longitude,
+            accuracy: accuracy ?? null,
+            isMockLocation: Boolean(isMockLocation),
+            reason: spoofReason,
+          },
+          ipAddress: clientIp,
+          userAgent,
+          reason: `Security Alert: Suspected Fake GPS / Mock Location blocked. ${spoofReason}`,
+        });
+
+        return NextResponse.json(
+          {
+            error:
+              "Lokasi GPS terdeteksi tidak valid atau menggunakan aplikasi Fake GPS. Matikan Mock Location lalu coba lagi.",
+            code: "GPS_SPOOFING_DETECTED",
+            cheatingDetected: true,
+          },
+          { status: 403 }
         );
       }
 
@@ -204,8 +253,10 @@ export async function handleAttendanceScan(req: Request) {
       }
 
       const regFp = user.deviceRegistration.deviceFingerprint;
-      if (regFp && deviceFingerprint && regFp !== deviceFingerprint) {
+      const cleanFp = deviceFingerprint?.trim() || "";
+      if (regFp && (!cleanFp || regFp !== cleanFp)) {
         await recordAuditLog({
+          organizationId: employeeOrgId,
           actorId: user.id,
           actorRole: "EMPLOYEE",
           actorName: employee.fullName,
@@ -215,8 +266,10 @@ export async function handleAttendanceScan(req: Request) {
           newValues: {
             registeredDevice: user.deviceRegistration.deviceName,
             registeredFingerprint: regFp,
-            attemptedFingerprint: deviceFingerprint,
-            incident: "Attempted to scan attendance from an unauthorized, unapproved device terminal.",
+            attemptedFingerprint: cleanFp || "[MISSING]",
+            incident: !cleanFp
+              ? "Submitted attendance scan without required device fingerprint (bypass attempt)."
+              : "Attempted to scan attendance from an unauthorized, unapproved device terminal.",
           },
           ipAddress: clientIp,
           userAgent,
@@ -233,11 +286,53 @@ export async function handleAttendanceScan(req: Request) {
         );
       }
 
+      // Buddy-Punching Defense: Reject if this device fingerprint is actively bound to another employee
+      if (cleanFp && typeof prisma.deviceRegistration?.findFirst === "function") {
+        const otherDeviceOwner = await prisma.deviceRegistration.findFirst({
+          where: {
+            deviceFingerprint: cleanFp,
+            isActive: true,
+            userId: { not: user.id },
+          },
+          select: { userId: true, deviceName: true },
+        });
+        if (otherDeviceOwner) {
+          await recordAuditLog({
+            organizationId: employeeOrgId,
+            actorId: user.id,
+            actorRole: "EMPLOYEE",
+            actorName: employee.fullName,
+            action: "CHEATING_ALERT_BUDDY_PUNCH",
+            targetEntity: "ATTENDANCE_SECURITY",
+            targetId: user.id,
+            newValues: {
+              attemptedFingerprint: cleanFp,
+              boundToOtherUserId: otherDeviceOwner.userId,
+              boundDeviceName: otherDeviceOwner.deviceName,
+              incident: "Attempted to scan attendance using another employee's bound mobile device.",
+            },
+            ipAddress: clientIp,
+            userAgent,
+            reason: "Security Alert: Suspected buddy-punching detected on a device already bound to another employee.",
+          });
+
+          return NextResponse.json(
+            {
+              error: "SHARED_DEVICE_BLOCKED",
+              message:
+                "Presensi ditolak: Perangkat ini sudah terdaftar untuk akun karyawan lain. Insiden ini telah dilaporkan ke Owner.",
+              cheatingDetected: true,
+            },
+            { status: 403 }
+          );
+        }
+      }
+
       // If registered device has no fingerprint stored yet (bound via passkey), bind it now
-      if (!regFp && deviceFingerprint) {
+      if (!regFp && cleanFp) {
         await prisma.deviceRegistration.update({
           where: { id: user.deviceRegistration.id },
-          data: { deviceFingerprint },
+          data: { deviceFingerprint: cleanFp },
         });
       }
     }
@@ -245,23 +340,16 @@ export async function handleAttendanceScan(req: Request) {
     const shift = employee.shift;
     const now = new Date();
 
-    // 6. Determine Active Shift Date
-    const shiftDate = determineActiveShiftDate(
+    // 6. Determine Active Shift Date (with past-midnight overtime checkout support)
+    let shiftDate = determineActiveShiftDate(
       now,
       shift.startTime,
       shift.endTime,
       shift.isOvernight
     );
 
-    const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
-      shiftDate,
-      shift.startTime,
-      shift.endTime,
-      shift.isOvernight
-    );
-
     // 7. Query for existing attendance record for this shift date
-    const existingRecord = await prisma.attendanceRecord.findUnique({
+    let existingRecord = await prisma.attendanceRecord.findUnique({
       where: {
         employeeId_shiftDate: {
           employeeId: employee.id,
@@ -270,15 +358,48 @@ export async function handleAttendanceScan(req: Request) {
       },
     });
 
-    // CASE C: Shift already completed -> Reject without burning QR token
+    // Past-midnight overtime guard: if no record today, check if yesterday still has an open CHECKED_IN shift within 18h
+    if (!existingRecord) {
+      const yesterdayShiftDate = subtractCalendarDay(shiftDate);
+      const openYesterday = await prisma.attendanceRecord.findUnique({
+        where: {
+          employeeId_shiftDate: {
+            employeeId: employee.id,
+            shiftDate: yesterdayShiftDate,
+          },
+        },
+      });
+      if (
+        openYesterday &&
+        openYesterday.status === "CHECKED_IN" &&
+        now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
+      ) {
+        existingRecord = openYesterday;
+        shiftDate = yesterdayShiftDate;
+      }
+    }
+
+    const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
+      shiftDate,
+      shift.startTime,
+      shift.endTime,
+      shift.isOvernight
+    );
+
+    // CASE C: Shift already completed or flagged EXCEPTION -> Reject without burning QR token
     if (
       existingRecord &&
-      (existingRecord.status === "COMPLETED" || existingRecord.status === "LATE_COMPLETED")
+      (existingRecord.status === "COMPLETED" ||
+        existingRecord.status === "LATE_COMPLETED" ||
+        existingRecord.status === "EXCEPTION")
     ) {
       return NextResponse.json(
         {
-          error: "Shift Anda hari ini sudah selesai (Check-In & Check-Out tercatat).",
-          code: "SHIFT_ALREADY_COMPLETED",
+          error:
+            existingRecord.status === "EXCEPTION"
+              ? "Shift hari ini berstatus Exception dan menunggu peninjauan Owner."
+              : "Shift Anda hari ini sudah selesai (Check-In & Check-Out tercatat).",
+          code: existingRecord.status === "EXCEPTION" ? "SHIFT_EXCEPTION_LOCKED" : "SHIFT_ALREADY_COMPLETED",
           shiftDate,
           checkInTime: existingRecord.checkInTime,
           checkOutTime: existingRecord.checkOutTime,
@@ -302,6 +423,52 @@ export async function handleAttendanceScan(req: Request) {
           },
           { status: 429 }
         );
+      }
+
+      // Impossible Travel / Teleportation Guard between Check-In & Check-Out GPS
+      if (
+        typeof latitude === "number" &&
+        typeof longitude === "number" &&
+        typeof existingRecord.checkInLatitude === "number" &&
+        typeof existingRecord.checkInLongitude === "number" &&
+        msSinceCheckIn >= 5_000
+      ) {
+        const jumpMeters = calculateHaversineDistance(
+          existingRecord.checkInLatitude,
+          existingRecord.checkInLongitude,
+          latitude,
+          longitude
+        );
+        const speedKmh = (jumpMeters / 1000) / (msSinceCheckIn / 3_600_000);
+        if (jumpMeters > 500 && speedKmh > 180) {
+          await recordAuditLog({
+            organizationId: employeeOrgId,
+            actorId: user.id,
+            actorRole: "EMPLOYEE",
+            actorName: employee.fullName,
+            action: "CHEATING_ALERT_GPS_SPOOFING",
+            targetEntity: "ATTENDANCE_SECURITY",
+            targetId: existingRecord.id,
+            newValues: {
+              jumpMeters,
+              speedKmh: Math.round(speedKmh),
+              checkInCoords: [existingRecord.checkInLatitude, existingRecord.checkInLongitude],
+              checkOutCoords: [latitude, longitude],
+            },
+            ipAddress: clientIp,
+            userAgent,
+            reason: `Security Alert: Impossible GPS travel detected (${jumpMeters}m at ~${Math.round(speedKmh)} km/h).`,
+          });
+
+          return NextResponse.json(
+            {
+              error: "Anomali perpindahan lokasi GPS terdeteksi. Presensi ditolak dan dilaporkan ke Owner.",
+              code: "IMPOSSIBLE_TRAVEL",
+              cheatingDetected: true,
+            },
+            { status: 403 }
+          );
+        }
       }
     }
 
@@ -348,7 +515,7 @@ export async function handleAttendanceScan(req: Request) {
       employee.fullName,
       clientIp,
       userAgent,
-      { isWithinGeofenceAndWifi: true }
+      { isWithinGeofenceAndWifi: true, organizationId: employeeOrgId }
     );
 
     if (!qrValidation.valid) {
@@ -375,6 +542,18 @@ export async function handleAttendanceScan(req: Request) {
         policyConfig,
         shift.gracePeriodMinutes
       );
+      const earlyCalc = isEarlyCheckOut
+        ? calculateEarlyCheckOutDeduction(
+            minutesEarly,
+            existingRecord.dailySalarySnapshot,
+            existingRecord.lateDeduction,
+            policyConfig
+          )
+        : {
+            earlyDeduction: 0,
+            totalDeduction: existingRecord.lateDeduction,
+            netDailyEarnings: existingRecord.netDailyEarnings,
+          };
 
       const finalStatus = existingRecord.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED";
 
@@ -385,6 +564,8 @@ export async function handleAttendanceScan(req: Request) {
           data: {
             checkOutTime: now,
             status: finalStatus,
+            lateDeduction: earlyCalc.totalDeduction,
+            netDailyEarnings: earlyCalc.netDailyEarnings,
             checkOutDeviceFingerprint: deviceFingerprint || null,
             checkOutLatitude: latitude ?? null,
             checkOutLongitude: longitude ?? null,
@@ -518,6 +699,7 @@ export async function handleAttendanceScan(req: Request) {
       hourlyRounding: policy.hourlyRounding,
       gracePeriodMinutes: policy.gracePeriodMinutes,
       maxDeductionPercent: policy.maxDeductionPercent,
+      enableEarlyCheckOutDeduction: (policy as { enableEarlyCheckOutDeduction?: boolean }).enableEarlyCheckOutDeduction ?? true,
     };
 
     const latePreview = calculateLateDeduction(
@@ -539,9 +721,10 @@ export async function handleAttendanceScan(req: Request) {
         },
       });
 
-      // Create attendance record with telemetry
+      // Create attendance record with telemetry & tenant isolation
       const record = await tx.attendanceRecord.create({
         data: {
+          organizationId: employeeOrgId,
           employeeId: employee.id,
           shiftId: shift.id,
           shiftDate,
@@ -625,7 +808,12 @@ export async function handleAttendanceScan(req: Request) {
       },
     });
   } catch (error: any) {
-    if (error?.message === "CONCURRENT_CHECKOUT" || error?.code === "P2002") {
+    const p2002Target = JSON.stringify(error?.meta?.target || "");
+    if (
+      error?.message === "CONCURRENT_CHECKOUT" ||
+      (error?.code === "P2002" &&
+        (p2002Target.includes("shiftDate") || p2002Target.includes("employeeId")))
+    ) {
       return NextResponse.json(
         {
           error: "Presensi untuk shift ini sudah tercatat. Permintaan ganda ditolak.",

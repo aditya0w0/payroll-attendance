@@ -130,7 +130,9 @@ export function isEmployeeScheduledOnDate(
 ): boolean {
   const joinedDateStr =
     typeof employee.joinedAt === "string"
-      ? employee.joinedAt.substring(0, 10)
+      ? /^\d{4}-\d{2}-\d{2}$/.test(employee.joinedAt)
+        ? employee.joinedAt
+        : getJakartaDateString(new Date(employee.joinedAt))
       : getJakartaDateString(employee.joinedAt);
 
   if (dateStr < joinedDateStr) {
@@ -216,6 +218,7 @@ export function computeAttendanceAnalytics(params: {
     let dayLate = 0;
 
     for (const rec of dayRecords) {
+      if (rec.status === "EXCEPTION") continue;
       if (rec.lateMinutes > 0) {
         dayLate++;
         totalPresentLate++;
@@ -225,7 +228,9 @@ export function computeAttendanceAnalytics(params: {
       }
       totalLateMinutes += rec.lateMinutes || 0;
       totalLateDeductions += rec.lateDeduction || 0;
-      totalAccumulatedWages += rec.netDailyEarnings || 0;
+      if (rec.status === "COMPLETED" || rec.status === "LATE_COMPLETED") {
+        totalAccumulatedWages += rec.netDailyEarnings || 0;
+      }
     }
 
     // Only count absence on dates with active recorded attendance to prevent false-alarm monolithic red bars
@@ -271,13 +276,17 @@ export function computeAttendanceAnalytics(params: {
 
     const formattedRecords = empRecords
       .map((r) => {
-        if (r.lateMinutes > 0) {
-          empLate++;
-        } else {
-          empOnTime++;
+        if (r.status !== "EXCEPTION") {
+          if (r.lateMinutes > 0) {
+            empLate++;
+          } else {
+            empOnTime++;
+          }
+          empTotalLateMins += r.lateMinutes || 0;
         }
-        empTotalLateMins += r.lateMinutes || 0;
-        empWages += r.netDailyEarnings || 0;
+        if (r.status === "COMPLETED" || r.status === "LATE_COMPLETED") {
+          empWages += r.netDailyEarnings || 0;
+        }
 
         return {
           id: r.id,

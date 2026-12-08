@@ -4,6 +4,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
 const createEmployeeSchema = z.object({
   fullName: z.string().min(2, "Full name must be at least 2 characters"),
@@ -11,9 +12,15 @@ const createEmployeeSchema = z.object({
   username: z.string().min(3, "Username must be at least 3 characters"),
   email: z.string().email("Valid email is required"),
   initialPassword: z.string().min(6, "Password must be at least 6 characters"),
-  dailySalary: z.number().int().positive("Daily salary must be a positive integer in IDR"),
+  dailySalary: z
+    .number()
+    .int()
+    .positive("Daily salary must be a positive integer in IDR")
+    .max(50_000_000, "Daily salary exceeds maximum allowed limit"),
   shiftId: z.string().min(1, "Shift must be selected"),
   employmentStatus: z.enum(["PERMANENT", "CONTRACT", "PROBATION"]).default("PERMANENT"),
+  position: z.string().trim().max(60).nullable().optional(),
+  bankAccount: z.string().trim().max(80).nullable().optional(),
 });
 
 export const dynamic = "force-dynamic";
@@ -24,7 +31,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }
 
+  const orgId = await requireOwnerOrgId(current.user);
   const employees = await prisma.employeeProfile.findMany({
+    where: { organizationId: orgId },
     include: {
       user: {
         select: {
@@ -81,20 +90,45 @@ export async function POST(req: NextRequest) {
       dailySalary,
       shiftId,
       employmentStatus,
+      position,
+      bankAccount,
     } = result.data;
 
-    // Check existing email or username or employeeId
-    const existing = await prisma.user.findFirst({
-      where: {
-        OR: [
-          { email: email.toLowerCase() },
-          { username: username.toLowerCase() },
-          { employeeProfile: { employeeId } },
-        ],
-      },
-    });
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
 
-    if (existing) {
+    // Verify shiftId belongs to caller's tenant (prevents cross-tenant FK binding)
+    const validShift = await prisma.shift.findFirst({
+      where: { id: shiftId, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!validShift) {
+      return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
+    }
+
+    // Check existing email or username globally, and employeeId scoped to this organization
+    const [existingAccount, existingTenantCode] = await Promise.all([
+      prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: email.toLowerCase() },
+            { username: username.toLowerCase() },
+          ],
+        },
+        select: { id: true },
+      }),
+      prisma.employeeProfile.findFirst({
+        where: {
+          organizationId: orgId,
+          employeeId,
+        },
+        select: { id: true },
+      }),
+    ]);
+
+    if (existingAccount || existingTenantCode) {
       return NextResponse.json(
         { error: "An employee with this email, username, or Employee ID already exists." },
         { status: 400 }
@@ -106,6 +140,7 @@ export async function POST(req: NextRequest) {
     const newEmployee = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
+          organizationId: orgId,
           email: email.toLowerCase(),
           username: username.toLowerCase(),
           passwordHash,
@@ -113,8 +148,11 @@ export async function POST(req: NextRequest) {
           status: "ACTIVE",
           employeeProfile: {
             create: {
+              organizationId: orgId,
               fullName,
               employeeId,
+              position: position || null,
+              bankAccount: bankAccount || null,
               dailySalary,
               shiftId,
               employmentStatus,

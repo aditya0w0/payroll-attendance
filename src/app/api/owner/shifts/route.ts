@@ -3,16 +3,34 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
-const shiftSchema = z.object({
-  name: z.string().min(2),
-  startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
-  endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
-  isOvernight: z.boolean().default(false),
-  gracePeriodMinutes: z.number().int().min(0).default(10),
-  applicableDays: z.string().default("1,2,3,4,5"),
-  deductionPolicyId: z.string().min(1),
-});
+function hhmmToMinutes(t: string): number {
+  const [h, m] = t.split(":").map(Number);
+  return h * 60 + m;
+}
+
+const shiftSchema = z
+  .object({
+    name: z.string().min(2).max(120),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
+    isOvernight: z.boolean().default(false),
+    gracePeriodMinutes: z.number().int().min(0).max(240).default(10),
+    applicableDays: z.string().default("1,2,3,4,5"),
+    deductionPolicyId: z.string().min(1),
+  })
+  .refine(
+    (s) => {
+      const start = hhmmToMinutes(s.startTime);
+      const end = hhmmToMinutes(s.endTime);
+      return s.isOvernight ? end <= start : end > start;
+    },
+    {
+      message: "Shift endTime must be after startTime unless isOvernight is enabled",
+      path: ["endTime"],
+    }
+  );
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +40,9 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }
 
+  const orgId = await requireOwnerOrgId(current.user);
   const shifts = await prisma.shift.findMany({
+    where: { organizationId: orgId },
     include: {
       deductionPolicy: true,
       _count: {
@@ -52,8 +72,25 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
+    // Verify deductionPolicyId belongs to caller's organization (prevents cross-tenant FK binding)
+    const policy = await prisma.deductionPolicy.findFirst({
+      where: { id: result.data.deductionPolicyId, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!policy) {
+      return NextResponse.json({ error: "Deduction policy not found in workspace" }, { status: 404 });
+    }
+
     const newShift = await prisma.shift.create({
-      data: result.data,
+      data: {
+        ...result.data,
+        organizationId: orgId,
+      },
       include: { deductionPolicy: true },
     });
 
@@ -94,9 +131,22 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
     const previous = await prisma.shift.findUnique({ where: { id } });
-    if (!previous) {
+    if (!previous || previous.organizationId !== orgId) {
       return NextResponse.json({ error: "Shift not found" }, { status: 404 });
+    }
+
+    const policy = await prisma.deductionPolicy.findFirst({
+      where: { id: result.data.deductionPolicyId, organizationId: orgId },
+      select: { id: true },
+    });
+    if (!policy) {
+      return NextResponse.json({ error: "Deduction policy not found in workspace" }, { status: 404 });
     }
 
     const updated = await prisma.shift.update({
@@ -137,6 +187,11 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Shift ID is required" }, { status: 400 });
     }
 
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
     const shift = await prisma.shift.findUnique({
       where: { id },
       include: {
@@ -144,7 +199,7 @@ export async function DELETE(req: NextRequest) {
       },
     });
 
-    if (!shift) {
+    if (!shift || shift.organizationId !== orgId) {
       return NextResponse.json({ error: "Shift not found" }, { status: 404 });
     }
 

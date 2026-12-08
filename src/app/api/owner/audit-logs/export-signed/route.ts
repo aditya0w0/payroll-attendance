@@ -3,6 +3,7 @@ import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
 import { computeEventHash, signEventHash, getExportedPublicKey } from "@/lib/audit-crypto";
 import { recordAuditLog } from "@/lib/audit";
+import { extractTrustedClientIp } from "@/lib/client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -21,11 +22,19 @@ export async function GET(req: NextRequest) {
   }
 
   try {
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
     const logs = await prisma.auditLog.findMany({
+      where: {
+        OR: [{ organizationId: orgId }, { user: { organizationId: orgId } }],
+      },
       orderBy: { sequenceNumber: "asc" },
     });
 
     const exportTimestamp = new Date().toISOString();
+    const exportTargetId = `EXPORT_${Date.now()}`;
     const totalRecords = logs.length;
     const latestLog = logs[logs.length - 1];
 
@@ -46,7 +55,7 @@ export async function GET(req: NextRequest) {
         actorRole: "OWNER",
         actorName: current.user.username,
         targetEntity: "AUDIT_LEDGER",
-        targetId: `EXPORT_${Date.now()}`,
+        targetId: exportTargetId,
         newValues: JSON.stringify(exportManifestData),
       },
       exportManifestData.latestHash
@@ -55,11 +64,12 @@ export async function GET(req: NextRequest) {
     const manifestSignature = signEventHash(manifestHash);
     const publicKey = getExportedPublicKey();
 
-    // Build JSONL payload
-    // Line 1: Export metadata manifest
+    // Build JSONL payload (include actorName + targetId so offline verification succeeds)
     const manifestLine = JSON.stringify({
       _type: "AUDIT_EXPORT_MANIFEST",
       ...exportManifestData,
+      actorName: current.user.username,
+      targetId: exportTargetId,
       manifestHash,
       manifestSignature,
       publicKey,
@@ -71,13 +81,14 @@ export async function GET(req: NextRequest) {
 
     // Record audit of this export action
     await recordAuditLog({
+      organizationId: orgId,
       action: "EXPORT_SIGNED_AUDIT_LEDGER",
       targetEntity: "AUDIT_LEDGER",
       targetId: `EXPORT_${totalRecords}_RECORDS`,
       actorId: current.user.id,
       actorName: current.user.username,
       actorRole: "OWNER",
-      ipAddress: req.headers.get("x-forwarded-for") || "127.0.0.1",
+      ipAddress: extractTrustedClientIp(req),
       userAgent: req.headers.get("user-agent") || undefined,
       newValues: JSON.stringify({
         totalRecords,

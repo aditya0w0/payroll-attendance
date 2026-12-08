@@ -1,3 +1,4 @@
+import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import { flushAuditOutbox } from "@/lib/audit-outbox";
 
@@ -17,10 +18,14 @@ export async function POST(req: NextRequest) {
 }
 
 async function handleFlush(req: NextRequest) {
-  const authHeader = req.headers.get("authorization");
+  const authHeader = req.headers.get("authorization") || "";
   const cronSecret = process.env.CRON_SECRET;
 
-  if (!cronSecret || authHeader !== `Bearer ${cronSecret}`) {
+  const expected = cronSecret ? `Bearer ${cronSecret}` : "";
+  const aHash = crypto.createHash("sha256").update(authHeader).digest();
+  const bHash = crypto.createHash("sha256").update(expected).digest();
+
+  if (!cronSecret || !crypto.timingSafeEqual(aHash, bHash)) {
     return NextResponse.json(
       { error: "Unauthorized cron invocation" },
       { status: 401 }

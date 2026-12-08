@@ -1,0 +1,409 @@
+import React, { useCallback, useEffect, useMemo, useState } from "react";
+import type { AttendanceRecordItem, AttendanceStatus } from "@/domain/models";
+import { attendanceService } from "@/services";
+import { DomainError } from "@/core/errors";
+import { usePreferences } from "@/state/PreferencesContext";
+import { useToast } from "@/state/ToastContext";
+import { formatIdr, formatTime } from "@/i18n";
+import { Button } from "@/components/hig/Button";
+import { Card } from "@/components/hig/Card";
+import { Badge, type BadgeTone } from "@/components/hig/Badge";
+import { Sheet } from "@/components/hig/Sheet";
+import { SegmentedControl } from "@/components/hig/SegmentedControl";
+import { ToggleSwitch } from "@/components/hig/ToggleSwitch";
+import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
+import { MacDatePicker } from "@/components/hig/MacDatePicker";
+
+const AVATAR_BG = [
+  "bg-[#0071E3]",
+  "bg-[#FF9500]",
+  "bg-[#34C759]",
+  "bg-[#5856D6]",
+  "bg-[#AF52DE]",
+  "bg-[#FF2D55]",
+  "bg-[#00C7BE]",
+];
+
+function avatarColor(name: string): string {
+  let hash = 0;
+  for (let i = 0; i < name.length; i++) hash = name.charCodeAt(i) + ((hash << 5) - hash);
+  return AVATAR_BG[Math.abs(hash) % AVATAR_BG.length];
+}
+
+function initialsOf(name: string): string {
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  return name.slice(0, 2).toUpperCase();
+}
+
+export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
+  const { t, locale } = usePreferences();
+  const { showToast } = useToast();
+  const isId = locale === "id";
+
+  const [tab, setTab] = useState<"daily" | "approvals">("daily");
+  const [records, setRecords] = useState<AttendanceRecordItem[]>([]);
+  const [shiftDate, setShiftDate] = useState("");
+  const [statusFilter, setStatusFilter] = useState<AttendanceStatus | "">("");
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const [correcting, setCorrecting] = useState<AttendanceRecordItem | null>(null);
+  const [checkInTime, setCheckInTime] = useState("");
+  const [checkOutTime, setCheckOutTime] = useState("");
+  const [status, setStatus] = useState<AttendanceStatus>("COMPLETED");
+  const [earlyApproved, setEarlyApproved] = useState(false);
+  const [reason, setReason] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const loadSeqRef = React.useRef(0);
+  const resolvingIdsRef = React.useRef<Set<string>>(new Set());
+
+  const load = useCallback(async () => {
+    const reqId = ++loadSeqRef.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const list = await attendanceService.list({
+        shiftDate: shiftDate || undefined,
+        status: statusFilter || undefined,
+      });
+      if (reqId !== loadSeqRef.current) return;
+      setRecords(list);
+    } catch (err) {
+      if (reqId !== loadSeqRef.current) return;
+      setError(DomainError.fromUnknown(err).message);
+    } finally {
+      if (reqId === loadSeqRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [shiftDate, statusFilter]);
+
+  useEffect(() => {
+    load();
+  }, [load, refreshSignal]);
+
+  const pendingApprovals = useMemo(
+    () =>
+      records.filter(
+        (r) => r.status === "EXCEPTION" || (r.status === "CHECKED_IN" && !r.checkOutTime)
+      ),
+    [records]
+  );
+
+  const openCorrect = (rec: AttendanceRecordItem) => {
+    setCorrecting(rec);
+    setCheckInTime(rec.checkInTime);
+    setCheckOutTime(rec.checkOutTime ?? "");
+    setStatus(rec.status);
+    setEarlyApproved(false);
+    setReason("");
+  };
+
+  const handleCorrect = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!correcting) return;
+    setSubmitting(true);
+    try {
+      await attendanceService.correct({
+        recordId: correcting.id,
+        checkInTime: checkInTime.trim() || undefined,
+        checkOutTime: checkOutTime.trim() || undefined,
+        status,
+        earlyCheckOutApproved: earlyApproved,
+        correctionReason: reason.trim(),
+      });
+      setCorrecting(null);
+      showToast(t.attendance.correctedSuccess, "success");
+      await load();
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const quickResolve = async (rec: AttendanceRecordItem, approve: boolean) => {
+    if (resolvingIdsRef.current.has(rec.id)) return;
+    resolvingIdsRef.current.add(rec.id);
+    try {
+      await attendanceService.correct({
+        recordId: rec.id,
+        status: approve ? "COMPLETED" : "EXCEPTION",
+        earlyCheckOutApproved: approve,
+        correctionReason: approve
+          ? "Owner approved attendance exception from desktop console"
+          : "Owner rejected attendance exception from desktop console",
+      });
+      showToast(t.attendance.correctedSuccess, "success");
+      await load();
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      resolvingIdsRef.current.delete(rec.id);
+    }
+  };
+
+  const getStatusPresentation = (rec: AttendanceRecordItem): { label: string; tone: BadgeTone } => {
+    if (rec.status === "COMPLETED") {
+      return { label: isId ? "Tepat Waktu" : "On Time", tone: "green" };
+    }
+    if (rec.status === "LATE_COMPLETED") {
+      return {
+        label: `${isId ? "Telat" : "Late"} ${rec.lateMinutes}m`,
+        tone: "orange",
+      };
+    }
+    if (rec.status === "CHECKED_IN" && !rec.checkOutTime) {
+      return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "purple" };
+    }
+    return { label: isId ? "Perlu Tinjauan" : "Exception", tone: "red" };
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <SegmentedControl
+          value={tab}
+          onChange={setTab}
+          options={[
+            { value: "daily", label: isId ? "Log Harian" : "Daily Log" },
+            {
+              value: "approvals",
+              label: isId ? "Perlu Persetujuan" : "Needs Approval",
+              count: pendingApprovals.length,
+            },
+          ]}
+        />
+
+        {tab === "daily" && (
+          <div className="flex items-center gap-2.5">
+            <MacDatePicker
+              value={shiftDate}
+              onChange={setShiftDate}
+              locale={locale}
+              placeholder={isId ? "Semua Tanggal" : "All Dates"}
+            />
+            <select
+              className="hig-input w-44 font-medium"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as AttendanceStatus | "")}
+            >
+              <option value="">{t.attendance.statusFilter}</option>
+              <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
+              <option value="LATE_COMPLETED">{isId ? "Terlambat" : "Late Completed"}</option>
+              <option value="CHECKED_IN">{isId ? "Belum Pulang" : "Checked In"}</option>
+              <option value="EXCEPTION">{isId ? "Pengecualian" : "Exception"}</option>
+            </select>
+          </div>
+        )}
+      </div>
+
+      {error && <ErrorBanner message={error} onRetry={load} retryLabel={t.app.retry} />}
+
+      {tab === "daily" ? (
+        <Card padding="none">
+          {loading && records.length === 0 ? (
+            <EmptyState title={t.app.loading} />
+          ) : records.length === 0 ? (
+            <EmptyState title={t.app.noData} />
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+                    <th className="py-3 px-5">{isId ? "Karyawan" : "Employee"}</th>
+                    <th className="py-3 px-4">{isId ? "Jam Masuk" : "Check In"}</th>
+                    <th className="py-3 px-4">{isId ? "Jam Pulang" : "Check Out"}</th>
+                    <th className="py-3 px-4">{t.app.status}</th>
+                    <th className="py-3 px-4">{isId ? "Potongan" : "Deduction"}</th>
+                    <th className="py-3 px-5 text-right">{t.app.actions}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
+                  {records.map((rec) => {
+                    const badge = getStatusPresentation(rec);
+                    return (
+                      <tr key={rec.id} className="hover:bg-[var(--hig-surface-alt)]">
+                        <td className="py-3.5 px-5">
+                          <div className="font-semibold">{rec.employee.fullName}</div>
+                          <div className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
+                            {rec.shift.name} · {rec.shiftDate}
+                          </div>
+                        </td>
+                        <td className="py-3.5 px-4 tabular-nums font-medium">
+                          {formatTime(rec.checkInTime, locale)}
+                        </td>
+                        <td className="py-3.5 px-4 tabular-nums font-medium">
+                          {rec.checkOutTime ? (
+                            formatTime(rec.checkOutTime, locale)
+                          ) : (
+                            <span className="text-[var(--hig-red)]">—</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <Badge tone={badge.tone}>{badge.label}</Badge>
+                        </td>
+                        <td className="py-3.5 px-4 tabular-nums font-semibold">
+                          {rec.lateDeduction > 0 ? (
+                            <span className="text-[var(--hig-red)]">
+                              -{formatIdr(rec.lateDeduction)}
+                            </span>
+                          ) : (
+                            <span className="text-[var(--hig-text-secondary)]">Rp0</span>
+                          )}
+                        </td>
+                        <td className="py-3.5 px-5 text-right">
+                          <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
+                            {t.attendance.correctButton}
+                          </Button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Card>
+      ) : pendingApprovals.length === 0 ? (
+        <Card>
+          <EmptyState
+            title={isId ? "Semua presensi sudah bersih" : "All attendance records are resolved"}
+            description={
+              isId
+                ? "Tidak ada pengecualian atau absen pulang tertunda yang perlu disetujui."
+                : "There are no pending exceptions or missing check-outs awaiting approval."
+            }
+          />
+        </Card>
+      ) : (
+        <div className="space-y-3">
+          {pendingApprovals.map((rec) => {
+            const badge = getStatusPresentation(rec);
+            return (
+              <Card
+                key={rec.id}
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div
+                    className={`w-10 h-10 rounded-full text-white text-[12px] font-bold flex items-center justify-center shrink-0 ${avatarColor(
+                      rec.employee.fullName
+                    )}`}
+                  >
+                    {initialsOf(rec.employee.fullName)}
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <span className="text-[14px] font-semibold">{rec.employee.fullName}</span>
+                      <Badge tone={badge.tone}>{badge.label}</Badge>
+                      <span className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
+                        {rec.shiftDate} · {formatTime(rec.checkInTime, locale)}
+                      </span>
+                    </div>
+                    <p className="text-[12px] text-[var(--hig-text-secondary)]">
+                      {rec.manualCorrectionNote ||
+                        (isId
+                          ? "Memerlukan verifikasi jam pulang atau pengecualian shift dari pemilik."
+                          : "Requires Owner review for shift exception or missing check-out.")}
+                    </p>
+                    <div className="text-[12px] font-semibold text-[var(--hig-accent)] tabular-nums">
+                      {isId ? "Dampak:" : "Impact:"} {formatIdr(rec.dailySalarySnapshot)}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    onClick={() => void quickResolve(rec, false)}
+                  >
+                    {isId ? "Tolak" : "Reject"}
+                  </Button>
+                  <button
+                    type="button"
+                    onClick={() => void quickResolve(rec, true)}
+                    className="h-8 px-3.5 rounded-[8px] bg-[var(--hig-green)] hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
+                  >
+                    {isId ? "Setujui" : "Approve"}
+                  </button>
+                </div>
+              </Card>
+            );
+          })}
+        </div>
+      )}
+
+      <Sheet
+        open={Boolean(correcting)}
+        onClose={() => setCorrecting(null)}
+        title={t.attendance.correctTitle}
+        subtitle={`${correcting?.employee.fullName ?? ""} · ${correcting?.shiftDate ?? ""}`}
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCorrecting(null)}>
+              {t.app.cancel}
+            </Button>
+            <Button type="submit" form="correct-att-form" variant="primary" loading={submitting}>
+              {t.app.save}
+            </Button>
+          </>
+        }
+      >
+        <form id="correct-att-form" onSubmit={handleCorrect} className="space-y-3">
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {t.attendance.checkInTime}
+            </label>
+            <input
+              className="hig-input font-mono text-[12px]"
+              value={checkInTime}
+              onChange={(e) => setCheckInTime(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {t.attendance.checkOutTime}
+            </label>
+            <input
+              className="hig-input font-mono text-[12px]"
+              value={checkOutTime}
+              onChange={(e) => setCheckOutTime(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium mb-1">{t.app.status}</label>
+            <select
+              className="hig-input"
+              value={status}
+              onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
+            >
+              <option value="CHECKED_IN">CHECKED_IN</option>
+              <option value="COMPLETED">COMPLETED</option>
+              <option value="LATE_COMPLETED">LATE_COMPLETED</option>
+              <option value="EXCEPTION">EXCEPTION</option>
+            </select>
+          </div>
+          <div className="flex items-center justify-between py-1">
+            <span className="text-[13px] font-medium">{t.attendance.earlyApproved}</span>
+            <ToggleSwitch checked={earlyApproved} onChange={setEarlyApproved} />
+          </div>
+          <div>
+            <label className="block text-[12px] font-medium mb-1">
+              {t.attendance.correctionReason}
+            </label>
+            <input
+              className="hig-input"
+              minLength={5}
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              required
+            />
+          </div>
+        </form>
+      </Sheet>
+    </div>
+  );
+}

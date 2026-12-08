@@ -27,6 +27,7 @@ const {
     createPasskeyAuthenticationOptionsMock: vi.fn(),
     prismaMock: {
       officeConfig: { findFirst: vi.fn(), update: vi.fn() },
+      deviceRegistration: { findFirst: vi.fn(), update: vi.fn() },
       payrollPeriod: { findUnique: vi.fn() },
       employeeProfile: { findMany: vi.fn() },
       attendanceRecord: { findUnique: vi.fn(), update: vi.fn() },
@@ -433,6 +434,127 @@ describe("API security & business-logic regression suite", () => {
       const body = await res.json();
       expect(res.status).toBe(409);
       expect(body.code).toBe("CONCURRENT_ATTENDANCE_CONFLICT");
+    });
+
+    it("blocks spoofed X-Forwarded-For leftmost header when real rightmost IP mismatches office WiFi", async () => {
+      getCurrentUserMock.mockResolvedValue(EMPLOYEE_SESSION);
+      prismaMock.officeConfig.findFirst.mockResolvedValue({
+        officeName: "HQ",
+        latitude: -6.2088,
+        longitude: 106.8456,
+        radiusMeters: 50,
+        officePublicIp: "203.0.113.42",
+        enforceWifiIp: true,
+        enforceGeofence: false,
+        maxGpsAccuracy: 80,
+      });
+
+      const req = new Request("http://localhost:3000/api/qr/scan", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          // Attacker injects office IP first; edge proxy appends attacker's true IP on the right
+          "x-forwarded-for": "203.0.113.42, 198.51.100.77",
+        },
+        body: JSON.stringify({ token: "qr_test", deviceFingerprint: "fp_budi" }),
+      });
+
+      const res = await handleAttendanceScan(req);
+      const body = await res.json();
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("WIFI_IP_MISMATCH");
+      expect(body.clientIp).toBe("198.51.100.77");
+    });
+
+    it("blocks Fake GPS with synthetic 0m accuracy or exact store pin copy with 403 GPS_SPOOFING_DETECTED", async () => {
+      getCurrentUserMock.mockResolvedValue(EMPLOYEE_SESSION);
+      prismaMock.officeConfig.findFirst.mockResolvedValue({
+        officeName: "HQ",
+        latitude: -6.2088,
+        longitude: 106.8456,
+        radiusMeters: 50,
+        officePublicIp: "127.0.0.1",
+        enforceWifiIp: false,
+        enforceGeofence: true,
+        maxGpsAccuracy: 80,
+      });
+
+      const req = new Request("http://localhost:3000/api/qr/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          token: "qr_test",
+          deviceFingerprint: "fp_budi",
+          latitude: -6.2088,
+          longitude: 106.8456,
+          accuracy: 0,
+        }),
+      });
+
+      const res = await handleAttendanceScan(req);
+      const body = await res.json();
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("GPS_SPOOFING_DETECTED");
+      expect(recordAuditLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "CHEATING_ALERT_GPS_SPOOFING" })
+      );
+    });
+
+    it("blocks missing deviceFingerprint when user has an active bound device (prevents omission bypass)", async () => {
+      getCurrentUserMock.mockResolvedValue(EMPLOYEE_SESSION);
+      prismaMock.officeConfig.findFirst.mockResolvedValue({
+        officeName: "HQ",
+        latitude: -6.2088,
+        longitude: 106.8456,
+        radiusMeters: 50,
+        officePublicIp: "127.0.0.1",
+        enforceWifiIp: false,
+        enforceGeofence: false,
+        maxGpsAccuracy: 80,
+      });
+
+      const req = new Request("http://localhost:3000/api/qr/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "qr_test" }), // attacker omits deviceFingerprint!
+      });
+
+      const res = await handleAttendanceScan(req);
+      const body = await res.json();
+      expect(res.status).toBe(403);
+      expect(body.error).toBe("DEVICE_MISMATCH");
+    });
+
+    it("blocks buddy-punching when deviceFingerprint is bound to another active employee", async () => {
+      getCurrentUserMock.mockResolvedValue(EMPLOYEE_SESSION);
+      prismaMock.officeConfig.findFirst.mockResolvedValue({
+        officeName: "HQ",
+        latitude: -6.2088,
+        longitude: 106.8456,
+        radiusMeters: 50,
+        officePublicIp: "127.0.0.1",
+        enforceWifiIp: false,
+        enforceGeofence: false,
+        maxGpsAccuracy: 80,
+      });
+      prismaMock.deviceRegistration.findFirst.mockResolvedValue({
+        userId: "emp_other_2",
+        deviceName: "Andi iPhone",
+      });
+
+      const req = new Request("http://localhost:3000/api/qr/scan", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ token: "qr_test", deviceFingerprint: "fp_budi" }),
+      });
+
+      const res = await handleAttendanceScan(req);
+      const body = await res.json();
+      expect(res.status).toBe(403);
+      expect(body.error).toBe("SHARED_DEVICE_BLOCKED");
+      expect(recordAuditLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "CHEATING_ALERT_BUDDY_PUNCH" })
+      );
     });
   });
 

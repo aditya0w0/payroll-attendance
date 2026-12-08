@@ -38,3 +38,9 @@ Thumbs.db
 *.pem
 .vercel
 .env*
+
+# Desktop Admin Client (Tauri + Vite)
+/desktop-admin/node_modules/
+/desktop-admin/dist/
+/desktop-admin/src-tauri/target/
+/public/updates/

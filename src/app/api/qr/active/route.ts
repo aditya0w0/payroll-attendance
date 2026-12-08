@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getOrCreateActiveQRChallenge } from "@/lib/qr";
 import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { extractTrustedClientIp } from "@/lib/client-ip";
 
 export const dynamic = "force-dynamic";
 
@@ -30,11 +31,7 @@ export async function GET(req: Request) {
     // When an authenticated OWNER session polls GET /api/qr/active from the workplace WiFi:
     try {
       if (current && current.user.role === "OWNER") {
-        const kioskIp = (
-          req.headers.get("x-forwarded-for")?.split(",")[0] ||
-          req.headers.get("x-real-ip") ||
-          ""
-        ).trim();
+        const kioskIp = extractTrustedClientIp(req);
 
         const isLoopback =
           !kioskIp ||
@@ -44,11 +41,13 @@ export async function GET(req: Request) {
           kioskIp.startsWith("fe80::");
 
         if (!isLoopback) {
+          const orgId = current.user.organizationId;
           const officeConfig = await prisma.officeConfig.findFirst({
-            orderBy: { createdAt: "desc" },
+            where: orgId ? { organizationId: orgId } : undefined,
+            orderBy: { updatedAt: "desc" },
           });
 
-          if (officeConfig && officeConfig.officePublicIp !== kioskIp) {
+          if (officeConfig && officeConfig.autoSyncIp && officeConfig.officePublicIp !== kioskIp) {
             await prisma.officeConfig.update({
               where: { id: officeConfig.id },
               data: { officePublicIp: kioskIp },
@@ -60,7 +59,7 @@ export async function GET(req: Request) {
       console.warn("Kiosk WAN IP auto-sync error:", ipSyncErr);
     }
 
-    const challenge = await getOrCreateActiveQRChallenge();
+    const challenge = await getOrCreateActiveQRChallenge(current.user.organizationId);
 
     return NextResponse.json(
       {

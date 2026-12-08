@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { requireOwnerOrgId } from "@/lib/tenant";
 import {
   getDateRangeList,
   computeAttendanceAnalytics,
@@ -24,9 +25,11 @@ export async function GET(req: Request) {
 
     const targetDates = getDateRangeList(range);
 
+    const orgId = await requireOwnerOrgId(current.user);
     const [employees, attendanceRecords] = await Promise.all([
       prisma.employeeProfile.findMany({
         where: {
+          organizationId: orgId,
           user: { status: "ACTIVE" },
           ...(employeeId ? { id: employeeId } : {}),
         },
@@ -36,6 +39,7 @@ export async function GET(req: Request) {
       }),
       prisma.attendanceRecord.findMany({
         where: {
+          organizationId: orgId,
           shiftDate: { in: targetDates },
           ...(employeeId ? { employeeId } : {}),
         },

@@ -23,9 +23,10 @@ export async function GET(req: Request) {
     take: 60,
   });
 
-  const totalEarned = records.reduce((sum, r) => sum + r.netDailyEarnings, 0);
-  const totalDeducted = records.reduce((sum, r) => sum + r.lateDeduction, 0);
-  const totalDays = records.filter((r) => r.status === "COMPLETED" || r.status === "LATE_COMPLETED").length;
+  const completed = records.filter((r) => r.status === "COMPLETED" || r.status === "LATE_COMPLETED");
+  const totalEarned = completed.reduce((sum, r) => sum + r.netDailyEarnings, 0);
+  const totalDeducted = completed.reduce((sum, r) => sum + r.lateDeduction, 0);
+  const totalDays = completed.length;
 
   return NextResponse.json({
     summary: {

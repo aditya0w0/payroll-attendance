@@ -22,19 +22,31 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const [chainIntegrity, pendingCount, deliveredCount, failedCount] = await Promise.all([
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
+    const orgOutboxFilter = { auditLog: { organizationId: orgId } };
+    const [chainIntegrity, pendingCount, deliveredCount, failedCount, tenantLogCount] = await Promise.all([
       verifyAuditChainIntegrity(),
-      prisma.auditOutbox.count({ where: { status: "PENDING" } }),
-      prisma.auditOutbox.count({ where: { status: "DELIVERED" } }),
-      prisma.auditOutbox.count({ where: { status: "FAILED" } }),
+      prisma.auditOutbox.count({ where: { ...orgOutboxFilter, status: "PENDING" } }),
+      prisma.auditOutbox.count({ where: { ...orgOutboxFilter, status: "DELIVERED" } }),
+      prisma.auditOutbox.count({ where: { ...orgOutboxFilter, status: "FAILED" } }),
+      prisma.auditLog.count({ where: { organizationId: orgId } }),
     ]);
 
-    const { provider, type } = getArchiveProvider();
+    const { type } = getArchiveProvider();
     const isWormConfigured = type === "S3_R2_WORM";
 
     return NextResponse.json({
       success: true,
-      chainIntegrity,
+      chainIntegrity: {
+        valid: chainIntegrity.valid,
+        totalRecordsChecked: tenantLogCount,
+        checkedAt: chainIntegrity.checkedAt,
+        error: chainIntegrity.valid ? undefined : "Audit chain verification flagged an anomaly.",
+      },
       outbox: {
         pendingCount,
         deliveredCount,
@@ -44,7 +56,7 @@ export async function GET(req: NextRequest) {
       sink: {
         providerType: type,
         isWormConfigured,
-        bucket: process.env.S3_ARCHIVE_BUCKET || (isWormConfigured ? "configured" : "none"),
+        bucket: isWormConfigured ? "configured" : "none",
         objectLockEnabled: process.env.S3_ARCHIVE_OBJECT_LOCK === "true",
       },
       security: {

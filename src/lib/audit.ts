@@ -9,6 +9,7 @@ import { computeEventHash, signEventHash } from "./audit-crypto";
 import { dispatchOutboxFlush } from "./audit-outbox";
 
 export interface AuditLogParams {
+  organizationId?: string | null;
   actorId?: string | null;
   actorRole: "OWNER" | "EMPLOYEE" | "SYSTEM" | string;
   actorName: string;
@@ -81,12 +82,8 @@ export async function recordTransactionalAuditLog(tx: any, params: AuditLogParam
   const now = new Date();
 
   // 0. Serialize audit log sequence allocation across concurrent transactions on PostgreSQL
-  try {
-    if (typeof tx.$executeRawUnsafe === "function") {
-      await tx.$executeRawUnsafe("SELECT pg_advisory_xact_lock(74839201);");
-    }
-  } catch {
-    // Non-PostgreSQL database or advisory lock unsupported
+  if (typeof tx.$executeRaw === "function") {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(74839201)`;
   }
 
   // 1. Fetch latest audit log to establish hash-chain continuity
@@ -122,9 +119,20 @@ export async function recordTransactionalAuditLog(tx: any, params: AuditLogParam
   // 3. Generate Ed25519 digital signature
   const signature = signEventHash(currentHash);
 
+  // 3.5 Resolve organizationId directly for airtight multi-tenant audit indexing
+  let resolvedOrgId = params.organizationId ?? null;
+  if (!resolvedOrgId && params.actorId) {
+    const actor = await tx.user.findUnique({
+      where: { id: params.actorId },
+      select: { organizationId: true },
+    });
+    resolvedOrgId = actor?.organizationId ?? null;
+  }
+
   // 4. Insert AuditLog inside transaction
   const auditLog = await tx.auditLog.create({
     data: {
+      organizationId: resolvedOrgId,
       sequenceNumber,
       schemaVersion: 2,
       timestamp: now,

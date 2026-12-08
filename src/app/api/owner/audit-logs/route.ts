@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
+import { requireOwnerOrgId } from "@/lib/tenant";
 
 export const dynamic = "force-dynamic";
 
@@ -17,7 +18,14 @@ export async function GET(req: NextRequest) {
   const rawLimit = parseInt(searchParams.get("limit") || "100", 10);
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(rawLimit, 1), 500) : 100;
 
-  const where: any = {};
+  const orgId = await requireOwnerOrgId(current.user);
+  const where: any = {
+    AND: [
+      {
+        OR: [{ organizationId: orgId }, { user: { organizationId: orgId } }],
+      },
+    ],
+  };
   if (action === "CHEATING_ALERTS") {
     where.action = { startsWith: "CHEATING_ALERT_" };
   } else if (action) {
@@ -25,13 +33,15 @@ export async function GET(req: NextRequest) {
   }
   if (targetEntity) where.targetEntity = targetEntity;
   if (query) {
-    where.OR = [
-      { action: { contains: query } },
-      { actorName: { contains: query } },
-      { targetEntity: { contains: query } },
-      { reason: { contains: query } },
-      { newValues: { contains: query } },
-    ];
+    where.AND.push({
+      OR: [
+        { action: { contains: query } },
+        { actorName: { contains: query } },
+        { targetEntity: { contains: query } },
+        { reason: { contains: query } },
+        { newValues: { contains: query } },
+      ],
+    });
   }
 
   const logs = await prisma.auditLog.findMany({

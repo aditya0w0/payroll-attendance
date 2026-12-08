@@ -4,6 +4,8 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { createSession, enforceSingleDevicePolicy } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { extractTrustedClientIp } from "@/lib/client-ip";
+import { ensureOwnerOrganization } from "@/lib/tenant";
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or username is required"),
@@ -13,10 +15,19 @@ const loginSchema = z.object({
   publicKey: z.string().optional().nullable(),
 });
 
-// In-memory rate limiting map for login attempts (IP + identifier)
+// In-memory rate limiting map for login attempts (IP + identifier), bounded to prevent OOM
 const failedLoginAttempts = new Map<string, { attempts: number; lockoutUntil: number }>();
 const MAX_LOGIN_FAILURES = 10;
 const LOCKOUT_DURATION_MS = 5 * 60 * 1000; // 5 minutes lockout
+const MAX_RATE_LIMIT_ENTRIES = 5000;
+
+function recordFailedAttempt(key: string, attempts: number, lockoutUntil: number) {
+  if (failedLoginAttempts.size >= MAX_RATE_LIMIT_ENTRIES) {
+    const firstKey = failedLoginAttempts.keys().next().value;
+    if (firstKey) failedLoginAttempts.delete(firstKey);
+  }
+  failedLoginAttempts.set(key, { attempts, lockoutUntil });
+}
 
 export const dynamic = "force-dynamic";
 
@@ -36,7 +47,7 @@ export async function POST(req: Request) {
     }
 
     const { identifier, password, deviceFingerprint, deviceName, publicKey } = result.data;
-    const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
+    const ip = extractTrustedClientIp(req);
     const userAgent = req.headers.get("user-agent") || "Unknown Device";
     const rateLimitKey = `${ip}:${identifier.toLowerCase()}`;
     const nowMs = Date.now();
@@ -67,7 +78,7 @@ export async function POST(req: Request) {
     if (!user) {
       const currentFailures = (failureRecord?.attempts || 0) + 1;
       const lockoutUntil = currentFailures >= MAX_LOGIN_FAILURES ? nowMs + LOCKOUT_DURATION_MS : 0;
-      failedLoginAttempts.set(rateLimitKey, { attempts: currentFailures, lockoutUntil });
+      recordFailedAttempt(rateLimitKey, currentFailures, lockoutUntil);
 
       return NextResponse.json(
         { error: "Invalid credentials. Please check your username/email and password." },
@@ -80,7 +91,7 @@ export async function POST(req: Request) {
     if (!isPasswordValid) {
       const currentFailures = (failureRecord?.attempts || 0) + 1;
       const lockoutUntil = currentFailures >= MAX_LOGIN_FAILURES ? nowMs + LOCKOUT_DURATION_MS : 0;
-      failedLoginAttempts.set(rateLimitKey, { attempts: currentFailures, lockoutUntil });
+      recordFailedAttempt(rateLimitKey, currentFailures, lockoutUntil);
 
       await recordAuditLog({
         actorId: user.id,
@@ -110,12 +121,39 @@ export async function POST(req: Request) {
       );
     }
 
+    // 2.5 Ensure OWNER accounts are always bound to an isolated tenant organization
+    if (user.role === "OWNER" && !user.organizationId) {
+      await ensureOwnerOrganization(user.id, user.username);
+    }
+
     // 3. Enforce Single-Device Policy for Employee accounts
     if (user.role === "EMPLOYEE") {
       const existingDevice = user.deviceRegistration;
 
-      // Strict Single-Device Auto-Binding on First Login or Post-Admin Reset
-      if (!existingDevice || !existingDevice.isActive) {
+      // Block password auto-rebinding when Owner explicitly REVOKED the employee's device
+      if (existingDevice && existingDevice.status === "REVOKED" && !existingDevice.isActive) {
+        const approvedUnlock = await prisma.deviceUnlockRequest.findFirst({
+          where: {
+            userId: user.id,
+            status: "APPROVED",
+            expiresAt: { gt: new Date() },
+          },
+          orderBy: { resolvedAt: "desc" },
+        });
+        if (!approvedUnlock) {
+          return NextResponse.json(
+            {
+              error: "DEVICE_ACCESS_REVOKED",
+              message:
+                "Akses perangkat Anda telah dicabut oleh Owner. Hubungi Owner untuk persetujuan aktivasi ulang perangkat.",
+            },
+            { status: 403 }
+          );
+        }
+      }
+
+      // Strict Single-Device Auto-Binding ONLY on genuine First Login or Owner-Approved Replacement
+      if (!existingDevice || (!existingDevice.isActive && existingDevice.status !== "REVOKED")) {
         const platform = userAgent.includes("iPhone") ? "iOS" : userAgent.includes("Android") ? "Android" : "Web";
         const cleanDeviceName =
           deviceName && deviceName !== "Web Browser"
@@ -130,62 +168,73 @@ export async function POST(req: Request) {
             ? deviceFingerprint
             : `fp_${user.id.substring(0, 8)}_${Date.now()}`;
 
-        // Bind device immediately as the single authorized terminal
-        await prisma.deviceRegistration.upsert({
-          where: { userId: user.id },
-          create: {
-            userId: user.id,
-            deviceFingerprint: boundFp,
-            deviceName: cleanDeviceName,
-            platform,
-            isActive: true,
-            status: "ACTIVE",
-            lastSeenAt: new Date(),
-          },
-          update: {
-            deviceFingerprint: boundFp,
-            deviceName: cleanDeviceName,
-            platform,
-            isActive: true,
-            status: "ACTIVE",
-            lastSeenAt: new Date(),
-          },
+        // Atomically bind first device inside a transaction (prevents dual first-login overwrite race)
+        let boundAtomically = false;
+        await prisma.$transaction(async (tx) => {
+          if (typeof tx.$executeRaw === "function") {
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`dev_bind:${user.id}`}))`;
+          }
+          const liveDev = await tx.deviceRegistration.findUnique({ where: { userId: user.id } });
+          if (liveDev && liveDev.isActive) {
+            return; // Another concurrent login already bound a device
+          }
+          if (liveDev && liveDev.status === "REVOKED") {
+            return;
+          }
+          await tx.deviceRegistration.upsert({
+            where: { userId: user.id },
+            create: {
+              userId: user.id,
+              deviceFingerprint: boundFp,
+              deviceName: cleanDeviceName,
+              platform,
+              isActive: true,
+              status: "ACTIVE",
+              lastSeenAt: new Date(),
+            },
+            update: {
+              deviceFingerprint: boundFp,
+              deviceName: cleanDeviceName,
+              platform,
+              isActive: true,
+              status: "ACTIVE",
+              lastSeenAt: new Date(),
+            },
+          });
+          boundAtomically = true;
         });
 
-        // Invalidate any other active sessions
-        await prisma.session.deleteMany({
-          where: { userId: user.id },
-        });
+        if (boundAtomically) {
+          await createSession(user.id, boundFp);
 
-        // Authenticate credentials and establish single session bound to this device
-        await createSession(user.id, boundFp);
+          await recordAuditLog({
+            organizationId: user.organizationId,
+            actorId: user.id,
+            actorRole: user.role,
+            actorName: user.employeeProfile?.fullName || user.username,
+            action: "DEVICE_BOUND_ON_FIRST_LOGIN",
+            targetEntity: "DEVICE_SECURITY",
+            targetId: user.id,
+            newValues: { deviceFingerprint: boundFp, deviceName: cleanDeviceName, platform },
+            ipAddress: ip,
+            userAgent,
+            reason: "Employee single device registration bound upon login. Multi-login strictly locked to this physical terminal.",
+          });
 
-        await recordAuditLog({
-          actorId: user.id,
-          actorRole: user.role,
-          actorName: user.employeeProfile?.fullName || user.username,
-          action: "DEVICE_BOUND_ON_FIRST_LOGIN",
-          targetEntity: "DEVICE_SECURITY",
-          targetId: user.id,
-          newValues: { deviceFingerprint: boundFp, deviceName: cleanDeviceName, platform },
-          ipAddress: ip,
-          userAgent,
-          reason: "Employee single device registration bound upon login. Multi-login strictly locked to this physical terminal.",
-        });
-
-        return NextResponse.json({
-          success: true,
-          role: user.role,
-          redirectUrl: "/employee",
-          message: "Login berhasil. Perangkat ini telah terdaftar sebagai satu-satunya perangkat resmi akun Anda.",
-          user: {
-            id: user.id,
-            email: user.email,
-            username: user.username,
+          return NextResponse.json({
+            success: true,
             role: user.role,
-            name: user.employeeProfile?.fullName || user.username,
-          },
-        });
+            redirectUrl: "/employee",
+            message: "Login berhasil. Perangkat ini telah terdaftar sebagai satu-satunya perangkat resmi akun Anda.",
+            user: {
+              id: user.id,
+              email: user.email,
+              username: user.username,
+              role: user.role,
+              name: user.employeeProfile?.fullName || user.username,
+            },
+          });
+        }
       }
 
       const deviceCheck = await enforceSingleDevicePolicy(
