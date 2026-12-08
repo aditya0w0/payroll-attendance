@@ -103,8 +103,10 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
   const [editStatus, setEditStatus] = useState<AccountStatus>("ACTIVE");
   const [editReason, setEditReason] = useState("");
 
-  const joinCode = org?.joinCode || "AIRA-000";
-  const portalUrl = `${config.apiBaseUrl.replace(/\/+$/, "")}/join?code=${encodeURIComponent(joinCode)}`;
+  const joinCode = org?.joinCode || "";
+  const portalUrl = joinCode
+    ? `${config.apiBaseUrl.replace(/\/+$/, "")}/join?code=${encodeURIComponent(joinCode)}`
+    : `${config.apiBaseUrl.replace(/\/+$/, "")}/join`;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -253,11 +255,20 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     if (!editing) return;
     setSubmitting(true);
     try {
+      const parsedSalary = parseInt(editSalary, 10);
+      if (!Number.isFinite(parsedSalary) || parsedSalary <= 0) {
+        showToast(
+          isId ? "Gaji harian harus lebih besar dari Rp 0." : "Daily salary must be greater than Rp 0.",
+          "error"
+        );
+        setSubmitting(false);
+        return;
+      }
       await employeeService.update(editing.id, {
         fullName: editName.trim(),
         position: editPosition.trim() || null,
         bankAccount: editBankAccount.trim() || null,
-        dailySalary: parseInt(editSalary, 10) || editing.dailySalary,
+        dailySalary: parsedSalary,
         shiftId: editShiftId,
         employmentStatus: editEmployment,
         status: editStatus,

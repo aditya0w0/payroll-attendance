@@ -82,6 +82,12 @@ export default function EmployeeScanPage() {
   const [earlyApproved, setEarlyApproved] = useState<boolean>(false);
   const [earlyCountdown, setEarlyCountdown] = useState<number>(5);
   const [earlySubmitting, setEarlySubmitting] = useState(false);
+  const pendingEarlyCheckoutRef = useRef<{
+    forceEarlyCheckout: boolean;
+    earlyCheckoutReason: string;
+    earlyCheckoutApproved: boolean;
+  } | null>(null);
+  const gpsLoadingRef = useRef(false);
 
   // Timezone Synchronization Metadata
   const getTimezoneMetadata = async (): Promise<{
@@ -207,18 +213,30 @@ export default function EmployeeScanPage() {
     }
 
     setGpsLoading(true);
+    gpsLoadingRef.current = true;
     setGpsError(null);
 
     window.navigator.geolocation.getCurrentPosition(
       (position) => {
+        gpsLoadingRef.current = false;
         commitGpsCoordinates({
           latitude: position.coords.latitude,
           longitude: position.coords.longitude,
-          accuracy: Math.round(position.coords.accuracy),
+          // Preserve sub-meter precision (0.1m) so high-accuracy GNSS is never rounded down to 0m
+          accuracy: Math.max(0.5, Math.round(position.coords.accuracy * 10) / 10),
         });
       },
       (geoErr) => {
         setGpsLoading(false);
+        gpsLoadingRef.current = false;
+        // Release any queued scan lock so the scanner never deadlocks after a GPS error
+        if (pendingTokenRef.current) {
+          pendingTokenRef.current = null;
+          isSubmittingRef.current = false;
+          setLoading(false);
+          setScanningPulse(false);
+          setScanStatusHint(null);
+        }
         if (geoErr.code === 1) {
           if (typeof window !== "undefined" && !window.isSecureContext) {
             setGpsError(
@@ -573,7 +591,7 @@ export default function EmployeeScanPage() {
 
     if (!currentGps) {
       // If GPS is currently acquiring, store token as pending and display soft hint
-      if (gpsLoading) {
+      if (gpsLoadingRef.current) {
         pendingTokenRef.current = cleanToken;
         setScanStatusHint("QR terbaca. Menunggu sinyal GPS satelit mengunci...");
         return;
@@ -607,10 +625,11 @@ export default function EmployeeScanPage() {
         clientTimezone: tzMeta.clientTimezone,
       };
 
-      if (earlyOptions?.forceEarlyCheckout) {
+      const effectiveEarly = earlyOptions || pendingEarlyCheckoutRef.current;
+      if (effectiveEarly?.forceEarlyCheckout) {
         payload.forceEarlyCheckout = true;
-        payload.earlyCheckoutReason = earlyOptions.earlyCheckoutReason;
-        payload.earlyCheckoutApproved = earlyOptions.earlyCheckoutApproved;
+        payload.earlyCheckoutReason = effectiveEarly.earlyCheckoutReason;
+        payload.earlyCheckoutApproved = effectiveEarly.earlyCheckoutApproved;
       }
 
       const res = await fetch("/api/qr/scan", {
@@ -618,6 +637,17 @@ export default function EmployeeScanPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+
+      if (res.status === 401) {
+        if (typeof window !== "undefined") {
+          try {
+            sessionStorage.removeItem("cg_employee_dashboard_cache");
+            sessionStorage.removeItem("cg_employee_history_cache");
+          } catch {}
+          window.location.href = "/login";
+        }
+        return;
+      }
 
       const data = await res.json();
       if (!res.ok) {
@@ -644,15 +674,20 @@ export default function EmployeeScanPage() {
           errorMsg = "Shift hari ini sudah selesai (Check-In dan Check-Out sudah lengkap).";
         } else if (data.code === "GEO_OUT_OF_BOUNDS") {
           errorMsg = "Posisi GPS Anda berada di luar area kantor.";
-        } else if (data.code === "FORGED_QR") {
+        } else if (data.code === "FORGED_QR" || data.code === "EXPIRED_QR") {
           errorMsg = "QR code sudah berganti atau kedaluwarsa. Arahkan kamera ke QR baru di layar.";
         } else if (data.code === "QR_QUEUE_ROTATING") {
           errorMsg = "QR baru saja digunakan karyawan lain. Arahkan kamera ke QR berikutnya di layar.";
         } else if (data.code === "EARLY_CHECKOUT_REASON_REQUIRED") {
           errorMsg = "Alasan kepulangan lebih awal wajib diisi.";
+        } else if (data.code === "PAYROLL_PERIOD_FINALIZED") {
+          errorMsg = "Periode penggajian untuk tanggal shift ini sudah difinalisasi dan terkunci.";
         }
         throw new Error(errorMsg);
       }
+
+      // Clear armed early-checkout reason after successful punch
+      pendingEarlyCheckoutRef.current = null;
 
       // Success: Double haptic confirmation and stop camera
       if (typeof navigator !== "undefined" && navigator.vibrate) {
@@ -870,30 +905,37 @@ export default function EmployeeScanPage() {
               <div className="rounded-xl border border-neutral-200 dark:border-neutral-800 bg-neutral-50/90 dark:bg-neutral-900/90 p-2.5 space-y-2 text-xs text-left divide-y divide-neutral-200 dark:divide-neutral-800">
                 {/* GPS Permission Row */}
                 {!gpsCoords && (
-                  <div className="flex items-center justify-between gap-2 pt-1.5 first:pt-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                      <span className="text-[11px] text-[var(--text-primary)] truncate">
-                        {gpsLoading ? "Mengunci koordinat..." : "Izin lokasi diperlukan"}
-                      </span>
+                  <div className="space-y-1 pt-1.5 first:pt-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <MapPin className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                        <span className="text-[11px] text-[var(--text-primary)]">
+                          {gpsLoading ? "Mengunci koordinat..." : "Izin lokasi diperlukan"}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => triggerNativeGpsPrompt()}
+                        disabled={gpsLoading}
+                        className="hig-button-compact-primary shrink-0"
+                      >
+                        {gpsLoading ? "Mencari..." : "Aktifkan"}
+                      </button>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => triggerNativeGpsPrompt()}
-                      disabled={gpsLoading}
-                      className="hig-button-compact-primary shrink-0"
-                    >
-                      {gpsLoading ? "Mencari..." : "Aktifkan"}
-                    </button>
+                    {gpsError && (
+                      <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-snug pl-5">
+                        {gpsError}
+                      </p>
+                    )}
                   </div>
                 )}
 
                 {/* Camera Error Row */}
                 {cameraError && (
                   <div className="flex items-center justify-between gap-2 pt-2 first:pt-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 text-[var(--system-red)] shrink-0" />
-                      <span className="text-[11px] text-[var(--text-primary)] truncate" title={cameraError}>
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="w-3.5 h-3.5 text-[var(--system-red)] shrink-0 mt-0.5" />
+                      <span className="text-[11px] text-[var(--text-primary)] leading-snug break-words">
                         Kamera: {cameraError}
                       </span>
                     </div>
@@ -910,9 +952,9 @@ export default function EmployeeScanPage() {
                 {/* Live Scan Error Row */}
                 {error && (
                   <div className="flex items-center justify-between gap-2 pt-2 first:pt-0">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" />
-                      <span className="text-[11px] text-red-700 dark:text-red-300 truncate" title={error}>
+                    <div className="flex items-start gap-2 min-w-0">
+                      <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0 mt-0.5" />
+                      <span className="text-[11px] text-red-700 dark:text-red-300 leading-snug break-words">
                         {error}
                       </span>
                     </div>
@@ -1045,16 +1087,23 @@ export default function EmployeeScanPage() {
                   </button>
                   <button
                     type="button"
-                    onClick={async () => {
+                    onClick={() => {
                       if (earlyCountdown > 0 || !earlyReason.trim()) return;
-                      setEarlySubmitting(true);
-                      setEarlyModalOpen(false);
-                      await submitToken(earlyToken, {
+                      // Arm early-checkout reason for the NEXT fresh QR scan so the 15s kiosk token never expires while typing
+                      pendingEarlyCheckoutRef.current = {
                         forceEarlyCheckout: true,
                         earlyCheckoutReason: earlyReason.trim(),
                         earlyCheckoutApproved: earlyApproved,
-                      });
-                      setEarlySubmitting(false);
+                      };
+                      setEarlyModalOpen(false);
+                      setEarlyToken("");
+                      lastScannedTokenRef.current = null;
+                      isSubmittingRef.current = false;
+                      setLoading(false);
+                      setError(null);
+                      setScanStatusHint(
+                        "Alasan tersimpan — arahkan kamera ke QR terbaru di layar untuk menyelesaikan Check-Out."
+                      );
                     }}
                     disabled={earlyCountdown > 0 || !earlyReason.trim() || earlySubmitting}
                     className="hig-button-primary flex-1 py-2 text-xs disabled:opacity-50 disabled:cursor-not-allowed"

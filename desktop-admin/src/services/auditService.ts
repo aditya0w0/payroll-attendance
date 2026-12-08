@@ -23,11 +23,22 @@ export class AuditService {
     return res.logs;
   }
 
-  getHealth(): Promise<AuditHealthResponse> {
-    return this.transport.request<AuditHealthResponse>({
+  async getHealth(): Promise<AuditHealthResponse> {
+    const raw = await this.transport.request<Record<string, any>>({
       method: "GET",
       path: "/api/owner/audit-logs/health",
     });
+    if (typeof raw?.healthy === "boolean") {
+      return raw as AuditHealthResponse;
+    }
+    const chainValid = raw?.chainIntegrity?.valid !== false;
+    const pendingCount = Number(raw?.outbox?.pendingCount ?? 0);
+    const failedCount = Number(raw?.outbox?.failedCount ?? 0);
+    return {
+      healthy: chainValid && pendingCount === 0 && failedCount === 0,
+      pendingOutboxCount: pendingCount + failedCount,
+      lastFlushedAt: raw?.outbox?.lastFlushedAt ?? null,
+    };
   }
 
   flushOutbox(): Promise<{ flushed?: number; success?: boolean }> {

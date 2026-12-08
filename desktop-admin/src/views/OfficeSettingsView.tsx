@@ -65,7 +65,10 @@ export function OfficeSettingsView({
     async (next: OfficeFormDraft) => {
       const lat = parseFloat(next.latitude);
       const lng = parseFloat(next.longitude);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        setSaveState("idle");
+        return;
+      }
 
       const cleanTenant = next.tenantName.trim() || (isId ? "Kantor Utama" : "Main Office");
       const cleanLoc = next.locationLabel.trim() || null;
@@ -225,8 +228,8 @@ export function OfficeSettingsView({
       {/* Interactive Apple-style Map + Geofence Slider Card */}
       <Card className="space-y-5">
         <MapLocationPicker
-          latitude={parseFloat(draft.latitude) || -6.9338}
-          longitude={parseFloat(draft.longitude) || 109.6541}
+          latitude={Number.isFinite(parseFloat(draft.latitude)) ? parseFloat(draft.latitude) : -6.9338}
+          longitude={Number.isFinite(parseFloat(draft.longitude)) ? parseFloat(draft.longitude) : 109.6541}
           radiusMeters={parsedRadius}
           officeName={storeLabel}
           searchPlaceholder={

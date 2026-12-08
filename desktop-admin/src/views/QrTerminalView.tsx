@@ -44,6 +44,9 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const [clockText, setClockText] = useState<string>("--:--:--");
   const [error, setError] = useState<string | null>(null);
   const [kioskMode, setKioskMode] = useState(false);
+  const kioskModeRef = useRef(false);
+  kioskModeRef.current = kioskMode;
+  const lastRetryAtRef = useRef(0);
 
   const isId = locale === "id";
 
@@ -164,20 +167,41 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     updateClock();
     const timer = setInterval(() => {
       updateClock();
-      if (!challenge) return;
-      const syncedNow = Date.now() + clockOffsetMsRef.current;
+      const nowMs = Date.now();
+      if (!challenge) {
+        // Auto-retry with 5s backoff when offline/disconnected on initial load
+        if (!fetchInFlightRef.current && nowMs - lastRetryAtRef.current >= 5000) {
+          lastRetryAtRef.current = nowMs;
+          void fetchToken();
+        }
+        return;
+      }
+      const syncedNow = nowMs + clockOffsetMsRef.current;
       const remaining = Math.max(
         0,
         Math.ceil((new Date(challenge.expiresAt).getTime() - syncedNow) / 1000)
       );
       setSecondsLeft(remaining);
       if (remaining <= 1 && !fetchInFlightRef.current) {
-        void fetchToken();
-        void fetchMeta();
+        const minGap = error ? 5000 : 1200;
+        if (nowMs - lastRetryAtRef.current >= minGap) {
+          lastRetryAtRef.current = nowMs;
+          void fetchToken();
+          void fetchMeta();
+        }
       }
     }, 1000);
-    return () => clearInterval(timer);
-  }, [challenge, fetchToken, fetchMeta, orgTimezone]);
+    const onOnline = () => {
+      lastRetryAtRef.current = Date.now();
+      void fetchToken();
+      void fetchMeta();
+    };
+    window.addEventListener("online", onOnline);
+    return () => {
+      clearInterval(timer);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [challenge, error, fetchToken, fetchMeta, orgTimezone]);
 
   const enterKioskMode = useCallback(async () => {
     setKioskMode(true);
@@ -213,7 +237,9 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
 
   useEffect(() => {
     return () => {
-      void setAppFullscreen(false);
+      if (kioskModeRef.current) {
+        void setAppFullscreen(false);
+      }
     };
   }, []);
 
@@ -258,6 +284,22 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                 <Shield className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.2]" />
               </div>
             </div>
+            {(error || (challenge && secondsLeft === 0)) && (
+              <div className="absolute inset-0 rounded-[28px] bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-6 text-center text-white">
+                <span className="text-[15px] font-semibold">
+                  {error
+                    ? isId
+                      ? "Koneksi Terputus — Menyambungkan Ulang..."
+                      : "Connection Lost — Reconnecting..."
+                    : isId
+                    ? "Memperbarui Kode QR..."
+                    : "Refreshing QR Code..."}
+                </span>
+                <span className="text-[12px] text-white/70 max-w-xs">
+                  {error || (isId ? "Mohon tunggu sebentar." : "Please wait a moment.")}
+                </span>
+              </div>
+            )}
           </div>
 
           {/* Minimal status strip beneath the QR */}

@@ -31,10 +31,18 @@ impl ConfigStore for FileConfigStore {
         let mut loaded: AppConfig = if !self.config_path.exists() {
             AppConfig::default()
         } else {
-            let raw = fs::read_to_string(&self.config_path)
-                .map_err(|e| AppError::Io(format!("Unable to read config file: {e}")))?;
-            serde_json::from_str(&raw)
-                .map_err(|e| AppError::Config(format!("Invalid config.json format: {e}")))?
+            match fs::read_to_string(&self.config_path)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<AppConfig>(&raw).ok())
+            {
+                Some(parsed) => parsed,
+                None => {
+                    // Self-heal corrupted config.json cleanly back to defaults
+                    let fallback = AppConfig::default();
+                    let _ = self.save(&fallback);
+                    fallback
+                }
+            }
         };
 
         // In production release builds, auto-migrate stale local dev URLs to the cloud backend

@@ -341,7 +341,10 @@ export function LoginView() {
                         <input
                           className="hig-input font-mono uppercase tracking-widest text-center text-[14px] font-semibold"
                           value={activationCode}
-                          onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
+                          onChange={(e) => {
+                            if (error) clearError();
+                            setActivationCode(e.target.value.toUpperCase());
+                          }}
                           placeholder="AIRA-XXXX-XXXX"
                           autoFocus
                           required

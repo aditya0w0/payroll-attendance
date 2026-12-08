@@ -94,6 +94,10 @@ export async function POST(req: Request) {
         orderBy: { updatedAt: "desc" },
       });
 
+      const normalizedOfficeIp = officePublicIp
+        ? officePublicIp.trim().replace(/^::ffff:/i, "").toLowerCase()
+        : null;
+
       const cfg = prev
         ? await tx.officeConfig.update({
             where: { id: prev.id },
@@ -102,7 +106,7 @@ export async function POST(req: Request) {
               latitude,
               longitude,
               radiusMeters,
-              officePublicIp: officePublicIp ? officePublicIp.trim() : null,
+              officePublicIp: normalizedOfficeIp,
               autoSyncIp,
               enforceWifiIp,
               enforceGeofence,
@@ -116,20 +120,13 @@ export async function POST(req: Request) {
               latitude,
               longitude,
               radiusMeters,
-              officePublicIp: officePublicIp ? officePublicIp.trim() : null,
+              officePublicIp: normalizedOfficeIp,
               autoSyncIp,
               enforceWifiIp,
               enforceGeofence,
               maxGpsAccuracy,
             },
           });
-
-      if (prev?.officeName !== trimmedName) {
-        await tx.organization.update({
-          where: { id: orgId },
-          data: { name: trimmedName },
-        });
-      }
 
       return { updatedConfig: cfg, previousConfig: prev };
     });

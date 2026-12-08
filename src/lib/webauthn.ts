@@ -377,10 +377,12 @@ export async function verifyPasskeyRegistration(
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`webauthn_reg:${user.id}`}))`;
     }
 
+    const existingLockedDevice = await tx.deviceRegistration.findUnique({
+      where: { userId: user.id },
+    });
+
     if (user.role === "EMPLOYEE") {
-      const lockedDevice = await tx.deviceRegistration.findUnique({
-        where: { userId: user.id },
-      });
+      const lockedDevice = existingLockedDevice;
 
       const needsApproval = Boolean(
         lockedDevice &&
@@ -414,6 +416,10 @@ export async function verifyPasskeyRegistration(
       }
     }
 
+    // Preserve existing browser fingerprint so passkey enrollment never diverges from session identity
+    const resolvedFingerprint =
+      deviceFingerprint || existingLockedDevice?.deviceFingerprint || credIdBase64;
+
     // Invalidate competing active sessions while preserving current session if provided
     if (currentSessionToken) {
       await tx.session.deleteMany({
@@ -426,7 +432,7 @@ export async function verifyPasskeyRegistration(
       // Update existing active session record with newly registered hardware identity
       await tx.session.updateMany({
         where: { sessionToken: currentSessionToken },
-        data: { deviceFingerprint: deviceFingerprint || credIdBase64 },
+        data: { deviceFingerprint: resolvedFingerprint },
       });
     } else {
       await tx.session.deleteMany({
@@ -454,7 +460,7 @@ export async function verifyPasskeyRegistration(
         assuranceTier,
         aaguid: aaguid || null,
         deviceName: resolvedDeviceName,
-        deviceFingerprint: deviceFingerprint || null,
+        deviceFingerprint: resolvedFingerprint,
         platform: resolvedPlatform,
         isActive: true,
         status: "ACTIVE",
@@ -472,7 +478,7 @@ export async function verifyPasskeyRegistration(
         assuranceTier,
         aaguid: aaguid || null,
         deviceName: resolvedDeviceName,
-        deviceFingerprint: deviceFingerprint || null,
+        deviceFingerprint: resolvedFingerprint,
         platform: resolvedPlatform,
         isActive: true,
         status: "ACTIVE",

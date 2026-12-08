@@ -101,12 +101,17 @@ export async function PATCH(
         },
       });
 
-      // 2. Update user status if provided
+      // 2. Update user status if provided and revoke active sessions when deactivated
       if (status) {
         await tx.user.update({
           where: { id: currentProfile.userId },
           data: { status },
         });
+        if (status === "INACTIVE" || status === "SUSPENDED") {
+          await tx.session.deleteMany({
+            where: { userId: currentProfile.userId },
+          });
+        }
       }
 
       // 3. If salary changed, record historical snapshot!

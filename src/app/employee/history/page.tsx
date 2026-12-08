@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect } from "react";
 import { formatIDR } from "@/lib/utils";
-import { formatJakartaDateTime } from "@/lib/timezone";
+import { formatJakartaTime } from "@/lib/timezone";
 import { History, Calendar, CheckCircle2, AlertCircle, ArrowLeft } from "lucide-react";
 import Link from "next/link";
 
@@ -62,9 +62,20 @@ export default function EmployeeHistoryPage() {
   });
 
   useEffect(() => {
-    fetch("/api/employee/history")
-      .then((r) => r.json())
-      .then((data) => {
+    fetch("/api/employee/history", { cache: "no-store" })
+      .then(async (r) => {
+        if (r.status === 401 || r.status === 403) {
+          if (typeof window !== "undefined") {
+            try {
+              sessionStorage.removeItem("cg_employee_history_cache");
+              sessionStorage.removeItem("cg_employee_dashboard_cache");
+            } catch {}
+            window.location.href = "/login";
+          }
+          return;
+        }
+        if (!r.ok) return;
+        const data = await r.json();
         setRecords(data.records || []);
         if (data.summary) setSummary(data.summary);
         if (typeof window !== "undefined") {
@@ -150,10 +161,10 @@ export default function EmployeeHistoryPage() {
 
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/40 dark:border-white/10 text-neutral-600 dark:text-neutral-400 text-[11px]">
                   <div>
-                    Check-In: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{r.checkInTime.split("T")[1]?.substring(0, 5) || "--"}</span>
+                    Check-In: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{formatJakartaTime(r.checkInTime).slice(0, 5)} WIB</span>
                   </div>
                   <div>
-                    Check-Out: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{r.checkOutTime ? r.checkOutTime.split("T")[1]?.substring(0, 5) : "--"}</span>
+                    Check-Out: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{r.checkOutTime ? `${formatJakartaTime(r.checkOutTime).slice(0, 5)} WIB` : "--"}</span>
                   </div>
                 </div>
 

@@ -176,6 +176,12 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
+    if (error?.code === "P2003") {
+      return NextResponse.json(
+        { error: "Tidak dapat menghapus kebijakan karena masih digunakan oleh shift aktif." },
+        { status: 409 }
+      );
+    }
     console.error("Delete policy error:", error);
     return NextResponse.json({ error: "Failed to delete policy" }, { status: 500 });
   }

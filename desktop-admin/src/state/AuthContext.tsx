@@ -1,7 +1,8 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import type { AdminUser, AppConfig, PendingActivation } from "@/domain/models";
 import { authService } from "@/services";
 import { DomainError } from "@/core/errors";
+import { subscribeSessionExpired } from "@/core/transport";
 
 interface AuthContextValue {
   booting: boolean;
@@ -39,6 +40,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [provider, setProvider] = useState<string | null>(null);
   const [config, setConfig] = useState<AppConfig>(DEFAULT_CONFIG);
   const [error, setError] = useState<string | null>(null);
+  const authInFlightRef = useRef(false);
+  const userRef = useRef<AdminUser | null>(null);
+  userRef.current = user;
+
+  // Automatically sign out cleanly if the backend reports 401/expired session during active use
+  useEffect(() => {
+    return subscribeSessionExpired(() => {
+      if (!userRef.current) return;
+      userRef.current = null;
+      setUser(null);
+      setProvider(null);
+      setPendingActivation(null);
+      setError("Sesi Anda telah berakhir. Silakan masuk kembali dengan Google.");
+      void authService.logout().catch(() => {});
+    });
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -66,6 +83,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const clearError = useCallback(() => setError(null), []);
 
   const loginWithGoogle = useCallback(async () => {
+    if (authInFlightRef.current) return false;
+    authInFlightRef.current = true;
     setBusy(true);
     setError(null);
     try {
@@ -83,13 +102,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setError(DomainError.fromUnknown(err).message);
       return false;
     } finally {
+      authInFlightRef.current = false;
       setBusy(false);
     }
   }, []);
 
   const activateWithCode = useCallback(
     async (activationCode: string) => {
-      if (!pendingActivation) return false;
+      if (!pendingActivation || authInFlightRef.current) return false;
+      authInFlightRef.current = true;
       setBusy(true);
       setError(null);
       try {
@@ -102,9 +123,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setProvider(session.provider ?? "auth0_google");
         return Boolean(session.authenticated && session.user);
       } catch (err) {
-        setError(DomainError.fromUnknown(err).message);
+        const domainErr = DomainError.fromUnknown(err);
+        // If the short-lived activation token expired (401) or email already exists (409), return to Google sign-in cleanly
+        if (domainErr.status === 401 || domainErr.status === 409) {
+          setPendingActivation(null);
+        }
+        setError(domainErr.message);
         return false;
       } finally {
+        authInFlightRef.current = false;
         setBusy(false);
       }
     },

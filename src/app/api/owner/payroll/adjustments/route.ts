@@ -171,7 +171,7 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (err: any) {
-    if (err?.message === "NOT_FOUND") {
+    if (err?.message === "NOT_FOUND" || err?.code === "P2025") {
       return NextResponse.json({ error: "Adjustment not found" }, { status: 404 });
     }
     if (err?.message === "PERIOD_FINALIZED") {

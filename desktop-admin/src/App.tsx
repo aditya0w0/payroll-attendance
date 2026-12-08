@@ -45,7 +45,15 @@ function WorkspaceRouter() {
   const [navBadges, setNavBadges] = useState<Partial<Record<NavSectionId, number>>>({});
 
   useEffect(() => {
-    if (!user || showGuide) return;
+    if (!user) {
+      setOfficeSubtitle(undefined);
+      setNavBadges({});
+      setActiveSection("overview");
+      setVisitedSections(new Set(["overview"]));
+      setShowGuide(false);
+      return;
+    }
+    if (showGuide) return;
     let active = true;
     Promise.all([
       organizationService.get().catch(() => null),

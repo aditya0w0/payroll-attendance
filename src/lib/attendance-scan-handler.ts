@@ -20,9 +20,9 @@ const scanPayloadSchema = z
     token: z.string().optional(),
     qrToken: z.string().optional(),
     deviceFingerprint: z.string().optional(),
-    latitude: z.number().optional(),
-    longitude: z.number().optional(),
-    accuracy: z.number().optional(),
+    latitude: z.number().nullable().optional(),
+    longitude: z.number().nullable().optional(),
+    accuracy: z.number().nullable().optional(),
     isMockLocation: z.boolean().optional(),
     forceEarlyCheckout: z.boolean().optional(),
     earlyCheckoutReason: z.string().optional(),
@@ -87,10 +87,12 @@ export async function handleAttendanceScan(req: Request) {
     const employeeOrgId = employee.organizationId ?? user.organizationId ?? null;
 
     // 2. Fetch Active Office Physical & Network Configuration scoped to the employee's tenant
-    const officeConfig = await prisma.officeConfig.findFirst({
-      where: employeeOrgId ? { organizationId: employeeOrgId } : undefined,
-      orderBy: { updatedAt: "desc" },
-    });
+    const officeConfig = employeeOrgId
+      ? await prisma.officeConfig.findFirst({
+          where: { organizationId: employeeOrgId },
+          orderBy: { updatedAt: "desc" },
+        })
+      : null;
 
     const activeConfig = officeConfig || {
       officeName: "Kantor Utama",
@@ -103,14 +105,25 @@ export async function handleAttendanceScan(req: Request) {
       maxGpsAccuracy: 80,
     };
 
-    // 3. Office WiFi WAN IP Verification (if enforceWifiIp == true)
+    // 3. Office WiFi WAN IP Verification (fail-closed when enforceWifiIp == true)
+    const normalizeIp = (raw: string | null | undefined) =>
+      (raw || "").trim().replace(/^::ffff:/i, "").toLowerCase();
+    const normalizedOfficeIp = normalizeIp(activeConfig.officePublicIp);
+    const normalizedClientIp = normalizeIp(clientIp);
     const isWifiMatched = Boolean(
-      activeConfig.officePublicIp &&
-      clientIp &&
-      clientIp.trim() === activeConfig.officePublicIp.trim()
+      normalizedOfficeIp && normalizedClientIp && normalizedClientIp === normalizedOfficeIp
     );
 
-    if (activeConfig.enforceWifiIp && activeConfig.officePublicIp) {
+    if (activeConfig.enforceWifiIp) {
+      if (!normalizedOfficeIp) {
+        return NextResponse.json(
+          {
+            error: "IP WiFi kantor belum dikonfigurasi oleh Owner. Hubungi atasan untuk mengaktifkan WiFi kantor.",
+            code: "WIFI_NOT_CONFIGURED",
+          },
+          { status: 403 }
+        );
+      }
       if (!isWifiMatched) {
         return NextResponse.json(
           {
@@ -328,11 +341,19 @@ export async function handleAttendanceScan(req: Request) {
         }
       }
 
-      // If registered device has no fingerprint stored yet (bound via passkey), bind it now
+      // If registered device has no fingerprint stored yet (bound via passkey), bind it and keep session in sync
       if (!regFp && cleanFp) {
-        await prisma.deviceRegistration.update({
-          where: { id: user.deviceRegistration.id },
-          data: { deviceFingerprint: cleanFp },
+        await prisma.$transaction(async (tx) => {
+          await tx.deviceRegistration.update({
+            where: { id: user.deviceRegistration!.id },
+            data: { deviceFingerprint: cleanFp },
+          });
+          if (current.sessionToken) {
+            await tx.session.updateMany({
+              where: { sessionToken: current.sessionToken },
+              data: { deviceFingerprint: cleanFp },
+            });
+          }
         });
       }
     }
@@ -558,6 +579,25 @@ export async function handleAttendanceScan(req: Request) {
       const finalStatus = existingRecord.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED";
 
       const updatedRecord = await prisma.$transaction(async (tx) => {
+        // Lock payroll period for this shiftDate to prevent racing with payroll finalization
+        const [coYearStr, coMonthStr] = shiftDate.split("-");
+        const coYear = parseInt(coYearStr, 10);
+        const coMonth = parseInt(coMonthStr, 10);
+        if (employeeOrgId && !isNaN(coYear) && !isNaN(coMonth)) {
+          if (typeof tx.$executeRaw === "function") {
+            const lockKey = `payroll:${employeeOrgId}:${coYear}:${coMonth}`;
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+          }
+          if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
+            const finalizedPeriod = await tx.payrollPeriod.findFirst({
+              where: { organizationId: employeeOrgId, year: coYear, month: coMonth },
+            });
+            if (finalizedPeriod?.status === "FINALIZED") {
+              throw new Error("PAYROLL_PERIOD_FINALIZED");
+            }
+          }
+        }
+
         // Concurrency Guard: Atomic transition CHECKED_IN -> COMPLETED/LATE_COMPLETED
         const updateRes = await tx.attendanceRecord.updateMany({
           where: { id: existingRecord.id, status: "CHECKED_IN" },
@@ -627,7 +667,7 @@ export async function handleAttendanceScan(req: Request) {
             checkOutDistanceMeters: distanceMeters,
             checkOutClientIp: clientIp,
             gpsAccuracy: accuracy ?? null,
-            wifiMatched: Boolean(activeConfig.enforceWifiIp),
+            wifiMatched: isWifiMatched,
             geofenceMatched: Boolean(activeConfig.enforceGeofence),
             timezoneSource: parseRes.data.timezoneSource || "INTERNET",
             clientTimezone: parseRes.data.clientTimezone || null,
@@ -684,7 +724,7 @@ export async function handleAttendanceScan(req: Request) {
           checkOutClientIp: clientIp,
           checkOutDistanceMeters: distanceMeters,
           geofenceMatched: Boolean(activeConfig.enforceGeofence),
-          wifiMatched: Boolean(activeConfig.enforceWifiIp),
+          wifiMatched: isWifiMatched,
         },
       });
     }
@@ -711,6 +751,25 @@ export async function handleAttendanceScan(req: Request) {
     );
 
     const newRecord = await prisma.$transaction(async (tx) => {
+      // Lock payroll period for this shiftDate to prevent check-ins into an already finalized month
+      const [ciYearStr, ciMonthStr] = shiftDate.split("-");
+      const ciYear = parseInt(ciYearStr, 10);
+      const ciMonth = parseInt(ciMonthStr, 10);
+      if (employeeOrgId && !isNaN(ciYear) && !isNaN(ciMonth)) {
+        if (typeof tx.$executeRaw === "function") {
+          const lockKey = `payroll:${employeeOrgId}:${ciYear}:${ciMonth}`;
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+        }
+        if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
+          const finalizedPeriod = await tx.payrollPeriod.findFirst({
+            where: { organizationId: employeeOrgId, year: ciYear, month: ciMonth },
+          });
+          if (finalizedPeriod?.status === "FINALIZED") {
+            throw new Error("PAYROLL_PERIOD_FINALIZED");
+          }
+        }
+      }
+
       // Record scan log
       await tx.qRScanLog.create({
         data: {
@@ -766,7 +825,7 @@ export async function handleAttendanceScan(req: Request) {
           clientIp,
           distanceMeters,
           gpsAccuracy: accuracy ?? null,
-          wifiMatched: Boolean(activeConfig.enforceWifiIp),
+          wifiMatched: isWifiMatched,
           geofenceMatched: Boolean(activeConfig.enforceGeofence),
         },
         ipAddress: clientIp,
@@ -804,10 +863,19 @@ export async function handleAttendanceScan(req: Request) {
         checkInClientIp: clientIp,
         checkInDistanceMeters: distanceMeters,
         geofenceMatched: Boolean(activeConfig.enforceGeofence),
-        wifiMatched: Boolean(activeConfig.enforceWifiIp),
+        wifiMatched: isWifiMatched,
       },
     });
   } catch (error: any) {
+    if (error?.message === "PAYROLL_PERIOD_FINALIZED") {
+      return NextResponse.json(
+        {
+          error: "Periode penggajian untuk tanggal shift ini sudah difinalisasi dan terkunci.",
+          code: "PAYROLL_PERIOD_FINALIZED",
+        },
+        { status: 409 }
+      );
+    }
     const p2002Target = JSON.stringify(error?.meta?.target || "");
     if (
       error?.message === "CONCURRENT_CHECKOUT" ||

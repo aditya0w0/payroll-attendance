@@ -67,6 +67,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
 
   const initialPeriod = useMemo(() => getDefaultJakartaYearMonth(), []);
   const [year, setYear] = useState(initialPeriod.year);
+  const [yearInput, setYearInput] = useState(String(initialPeriod.year));
   const [month, setMonth] = useState(initialPeriod.month);
   const [data, setData] = useState<PayrollResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -292,9 +293,19 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
           </select>
           <input
             type="number"
+            min={2000}
+            max={2100}
             className="hig-input w-24 tabular-nums font-medium"
-            value={year}
-            onChange={(e) => setYear(Number(e.target.value))}
+            value={yearInput}
+            onChange={(e) => {
+              const raw = e.target.value;
+              setYearInput(raw);
+              const parsed = Number(raw);
+              if (Number.isInteger(parsed) && parsed >= 2000 && parsed <= 2100) {
+                setYear(parsed);
+              }
+            }}
+            onBlur={() => setYearInput(String(year))}
           />
           {data && (
             <Badge tone={data.isFinalized ? "green" : "blue"}>
@@ -325,7 +336,11 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
             <span>{isId ? "Export CSV Bank" : t.payroll.exportCsv}</span>
           </Button>
           {!data?.isFinalized && (
-            <Button variant="primary" onClick={() => setConfirmOpen(true)}>
+            <Button
+              variant="primary"
+              onClick={() => setConfirmOpen(true)}
+              disabled={!data?.summaries.length || loading}
+            >
               <Lock className="w-3.5 h-3.5" />
               <span>{t.payroll.finalizeButton}</span>
             </Button>

@@ -120,6 +120,16 @@ export default function EmployeeDashboardPage() {
   const loadDashboard = async () => {
     try {
       const res = await fetch("/api/employee/dashboard", { cache: "no-store" });
+      if (res.status === 401 || res.status === 403) {
+        if (typeof window !== "undefined") {
+          try {
+            sessionStorage.removeItem("cg_employee_dashboard_cache");
+            sessionStorage.removeItem("cg_employee_history_cache");
+          } catch {}
+          window.location.href = "/login";
+        }
+        return;
+      }
       if (res.ok) {
         const d = await res.json();
         setData(d);
@@ -261,9 +271,20 @@ export default function EmployeeDashboardPage() {
               type="button"
               onClick={() => {
                 if (typeof window !== "undefined") {
-                  navigator.clipboard.writeText(window.location.href);
-                  setLinkCopied(true);
-                  setTimeout(() => setLinkCopied(false), 2500);
+                  const href = window.location.href;
+                  if (navigator.clipboard?.writeText) {
+                    navigator.clipboard.writeText(href).then(
+                      () => {
+                        setLinkCopied(true);
+                        setTimeout(() => setLinkCopied(false), 2500);
+                      },
+                      () => {
+                        window.prompt("Salin tautan ini ke Safari / Chrome:", href);
+                      }
+                    );
+                  } else {
+                    window.prompt("Salin tautan ini ke Safari / Chrome:", href);
+                  }
                 }
               }}
               className="apple-btn-secondary px-2.5 py-1 text-[11px] font-medium flex items-center gap-1.5"

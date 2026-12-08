@@ -79,7 +79,11 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
         if (policies[0]) {
           setDefaultPolicy(policies[0]);
           setGraceMinutes(policies[0].gracePeriodMinutes);
-          setRatePerMinute(policies[0].rate);
+          setRatePerMinute(
+            policies[0].mode === "PER_HOUR"
+              ? Math.max(1, Math.round(policies[0].rate / 60))
+              : Math.max(1, policies[0].rate)
+          );
           setEarlyOutEnabled(policies[0].enableEarlyCheckOutDeduction ?? true);
         }
         if (shifts[0]) {
@@ -149,9 +153,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
         const cleanLoc = locationLabel.trim() || null;
         const formattedDisplay = formatTenantDisplay(cleanName, cleanLoc);
         const [updatedOrg] = await Promise.all([
-          organizationService
-            .update({ name: cleanName, locationLabel: cleanLoc })
-            .catch(() => null),
+          organizationService.update({ name: cleanName, locationLabel: cleanLoc }),
           officeConfigService.save({
             officeName: formattedDisplay,
             latitude,
@@ -159,30 +161,33 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
             radiusMeters,
             officePublicIp: publicIp,
             autoSyncIp,
-            enforceWifiIp: autoSyncIp,
+            // Only enforce Wi-Fi IP lock when a public IP was actually detected
+            enforceWifiIp: Boolean(autoSyncIp && publicIp),
             enforceGeofence: true,
             maxGpsAccuracy: 80,
           }),
         ]);
         if (updatedOrg) setOrg(updatedOrg);
+        setStep(2);
       } catch (err) {
         showToast(DomainError.fromUnknown(err).message, "error");
       } finally {
         setSaving(false);
       }
-      setStep(2);
       return;
     }
 
     if (step === 2) {
       setSaving(true);
       try {
+        const safeRatePerMinute = Math.max(1, Math.round(ratePerMinute || 500));
         if (defaultPolicy) {
+          const preservedMode = defaultPolicy.mode === "PER_HOUR" ? "PER_HOUR" : "PER_MINUTE";
           await shiftPolicyService.updatePolicy({
             id: defaultPolicy.id,
             name: defaultPolicy.name,
-            mode: "PER_MINUTE",
-            rate: ratePerMinute,
+            mode: preservedMode,
+            rate: preservedMode === "PER_HOUR" ? safeRatePerMinute * 60 : safeRatePerMinute,
             hourlyRounding: defaultPolicy.hourlyRounding,
             gracePeriodMinutes: graceMinutes,
             maxDeductionPercent: defaultPolicy.maxDeductionPercent,
@@ -201,12 +206,12 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
             deductionPolicyId: defaultShift.deductionPolicyId,
           });
         }
+        setStep(3);
       } catch (err) {
         showToast(DomainError.fromUnknown(err).message, "error");
       } finally {
         setSaving(false);
       }
-      setStep(3);
       return;
     }
 

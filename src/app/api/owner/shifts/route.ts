@@ -195,7 +195,7 @@ export async function DELETE(req: NextRequest) {
     const shift = await prisma.shift.findUnique({
       where: { id },
       include: {
-        _count: { select: { employees: true } },
+        _count: { select: { employees: true, attendanceRecords: true } },
       },
     });
 
@@ -207,6 +207,13 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json(
         { error: `Tidak dapat menghapus shift yang masih memiliki ${shift._count.employees} karyawan aktif` },
         { status: 400 }
+      );
+    }
+
+    if (shift._count.attendanceRecords > 0) {
+      return NextResponse.json(
+        { error: `Tidak dapat menghapus shift yang memiliki ${shift._count.attendanceRecords} riwayat presensi historis` },
+        { status: 409 }
       );
     }
 
@@ -225,6 +232,12 @@ export async function DELETE(req: NextRequest) {
 
     return NextResponse.json({ success: true });
   } catch (error: any) {
+    if (error?.code === "P2003") {
+      return NextResponse.json(
+        { error: "Tidak dapat menghapus shift karena masih terhubung dengan data presensi atau karyawan." },
+        { status: 409 }
+      );
+    }
     console.error("Delete shift error:", error);
     return NextResponse.json({ error: "Failed to delete shift" }, { status: 500 });
   }

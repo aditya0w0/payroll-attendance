@@ -39,6 +39,27 @@ export function isTauriEnvironment(): boolean {
   return typeof window !== "undefined" && Boolean(window.__TAURI_INTERNALS__);
 }
 
+type SessionExpiredListener = (reason?: string) => void;
+const sessionExpiredListeners = new Set<SessionExpiredListener>();
+
+export function subscribeSessionExpired(listener: SessionExpiredListener): () => void {
+  sessionExpiredListeners.add(listener);
+  return () => {
+    sessionExpiredListeners.delete(listener);
+  };
+}
+
+function maybeEmitSessionExpired(err: DomainError): void {
+  const isAuthExpired =
+    err.status === 401 ||
+    (err.status === 403 && /owner authorization required|unauthorized|session/i.test(err.message));
+  if (isAuthExpired) {
+    for (const listener of sessionExpiredListeners) {
+      listener(err.message);
+    }
+  }
+}
+
 export class TauriTransport implements ITransport {
   public readonly isNativeDesktop = true;
 
@@ -108,7 +129,9 @@ export class TauriTransport implements ITransport {
       });
       return response.data;
     } catch (err) {
-      throw DomainError.fromUnknown(err);
+      const domainErr = DomainError.fromUnknown(err);
+      maybeEmitSessionExpired(domainErr);
+      throw domainErr;
     }
   }
 
@@ -336,12 +359,14 @@ export class BrowserPreviewTransport implements ITransport {
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-      throw new DomainError(
+      const domainErr = new DomainError(
         data.error || data.message || `Request failed (${res.status})`,
         res.status === 401 || res.status === 403 ? "AUTH_ERROR" : "API_ERROR",
         res.status >= 500,
         res.status
       );
+      maybeEmitSessionExpired(domainErr);
+      throw domainErr;
     }
     return data as T;
   }

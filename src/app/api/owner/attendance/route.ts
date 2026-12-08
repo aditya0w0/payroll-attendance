@@ -3,7 +3,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { calculateLateDeduction } from "@/lib/payroll";
+import { calculateEarlyCheckOutDeduction, calculateLateDeduction } from "@/lib/payroll";
 import { requireOwnerOrgId } from "@/lib/tenant";
 
 const correctionSchema = z.object({
@@ -158,6 +158,19 @@ export async function PATCH(req: NextRequest) {
     const resolvedEarlyApproved =
       earlyCheckOutApproved !== undefined ? earlyCheckOutApproved : existing.earlyCheckOutApproved;
 
+    const earlyCalc =
+      recalculatedEarly && !resolvedEarlyApproved && newCheckOut
+        ? calculateEarlyCheckOutDeduction(
+            recalculatedEarlyMinutes,
+            existing.dailySalarySnapshot,
+            lateCalc.lateDeduction,
+            policyConfig
+          )
+        : {
+            totalDeduction: lateCalc.lateDeduction,
+            netDailyEarnings: lateCalc.netDailyEarnings,
+          };
+
     // Atomic transaction with per-period advisory lock prevents TOCTOU against concurrent payroll finalization
     const updated = await prisma.$transaction(async (tx) => {
       if (!isNaN(shiftYear) && !isNaN(shiftMonth)) {
@@ -184,8 +197,8 @@ export async function PATCH(req: NextRequest) {
           checkOutTime: newCheckOut,
           status: finalStatus,
           lateMinutes: lateCalc.lateMinutes,
-          lateDeduction: lateCalc.lateDeduction,
-          netDailyEarnings: lateCalc.netDailyEarnings,
+          lateDeduction: earlyCalc.totalDeduction,
+          netDailyEarnings: earlyCalc.netDailyEarnings,
           isEarlyCheckOut: recalculatedEarly,
           earlyCheckOutMinutes: recalculatedEarlyMinutes,
           earlyCheckOutApproved: resolvedEarlyApproved,
@@ -210,8 +223,8 @@ export async function PATCH(req: NextRequest) {
         checkOutTime: newCheckOut,
         status: updated.status,
         lateMinutes: lateCalc.lateMinutes,
-        lateDeduction: lateCalc.lateDeduction,
-        netDailyEarnings: lateCalc.netDailyEarnings,
+        lateDeduction: earlyCalc.totalDeduction,
+        netDailyEarnings: earlyCalc.netDailyEarnings,
         earlyCheckOutApproved: resolvedEarlyApproved,
         reason: correctionReason,
       },
