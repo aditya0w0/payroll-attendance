@@ -2,6 +2,7 @@
   "name": "payroll-qr-attendance",
   "version": "1.0.0",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE",
   "scripts": {
     "dev": "next dev",
     "dev:https": "next dev --experimental-https",

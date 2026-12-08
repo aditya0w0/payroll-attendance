@@ -1,0 +1,41 @@
+AiraPay Source-Available License
+Copyright (c) 2026 Aditya Galang (AiraPay). All rights reserved.
+
+1. Scope and Purpose
+This software and its associated source code, documentation, and assets
+("the Software") are made available for public inspection, security auditing,
+and personal or non-commercial evaluation only. This is NOT an open-source
+license.
+
+2. Permitted Uses
+You may:
+- View, clone, and read the source code for educational, auditing, or
+  evaluation purposes.
+- Run the Software locally in a non-production environment strictly to
+  evaluate its functionality.
+- Submit bug reports, security disclosures, or pull requests to the
+  repository maintainer.
+
+3. Prohibited Uses
+Without a separate written commercial license agreement signed by the
+copyright holder, you may NOT:
+- Use the Software in production for any business, commercial, or
+  revenue-generating operation.
+- Offer the Software, or any derivative or hosted version of it, as a
+  managed service, SaaS, payroll/attendance platform, or third-party product.
+- Redistribute, sublicense, sell, rent, lease, or rebrand the Software or
+  compiled binaries derived from it.
+- Remove or alter any copyright, trademark, licensing, or attribution notices
+  in the Software.
+
+4. Commercial Licensing
+Authorized clients who have purchased a valid AiraPay license or activation
+agreement are granted usage rights strictly as defined in their commercial
+agreement with the copyright holder.
+
+5. No Warranty and Limitation of Liability
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE, AND NON-INFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM THE USE OF THE SOFTWARE.
