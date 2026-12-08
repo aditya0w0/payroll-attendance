@@ -52,7 +52,7 @@ class _ScanScreenState extends State<ScanScreen> {
 
   Future<void> _handleBarcode(BarcodeCapture capture) async {
     if (_submitting) return;
-    final raw = capture.barcodes.firstOrNull?.rawValue;
+    final raw = capture.barcodes.isEmpty ? null : capture.barcodes.first.rawValue;
     if (raw == null || raw.trim().isEmpty) return;
 
     // 3.5s anti-spam cooldown so 30fps camera frames never loop biometric/error prompts
