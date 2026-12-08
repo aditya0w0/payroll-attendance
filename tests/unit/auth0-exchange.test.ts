@@ -142,6 +142,7 @@ describe("POST /api/auth/auth0/exchange", () => {
       username: "owner",
       role: "OWNER",
       status: "ACTIVE",
+      organizationId: "org_owner",
       employeeProfile: null,
     });
     createSessionMock.mockResolvedValue("sess_token_xyz");
