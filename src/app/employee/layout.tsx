@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { getCurrentUser, destroySession } from "@/lib/auth";
-import { QrCode, Home, History, LogOut, User } from "lucide-react";
+import { getCurrentUser } from "@/lib/auth";
+import { QrCode, Home, History, User } from "lucide-react";
+import { EmployeeSignOutButton } from "@/components/EmployeeSignOutButton";
 
 export default async function EmployeeLayout({
   children,
@@ -11,12 +12,6 @@ export default async function EmployeeLayout({
   const current = await getCurrentUser();
 
   if (!current || current.user.role !== "EMPLOYEE") {
-    redirect("/login");
-  }
-
-  async function handleLogout() {
-    "use server";
-    await destroySession();
     redirect("/login");
   }
 
@@ -40,15 +35,7 @@ export default async function EmployeeLayout({
           </div>
         </div>
 
-        <form action={handleLogout}>
-          <button
-            type="submit"
-            className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 min-h-[44px] min-w-[44px] flex items-center justify-center p-2 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 transition-colors text-xs"
-            title="Sign Out"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </form>
+        <EmployeeSignOutButton />
       </header>
 
       {/* Main Content View */}

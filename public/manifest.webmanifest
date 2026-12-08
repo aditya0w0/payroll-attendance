@@ -1,0 +1,25 @@
+{
+  "name": "AiraPay Presensi & Penggajian",
+  "short_name": "AiraPay",
+  "description": "Presensi QR anti-spoofing, biometrik Passkey, dan rekap gaji harian karyawan.",
+  "start_url": "/employee",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0b0f19",
+  "theme_color": "#0071e3",
+  "icons": [
+    {
+      "src": "/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

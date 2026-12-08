@@ -44,3 +44,8 @@ Thumbs.db
 /desktop-admin/dist/
 /desktop-admin/src-tauri/target/
 /public/updates/
+
+# Flutter Mobile Client
+/mobile-flutter/build/
+/mobile-flutter/.dart_tool/
+/mobile-flutter/.flutter-plugins*

@@ -1,0 +1,175 @@
+import 'package:flutter/material.dart';
+import '../services/auth_service.dart';
+
+class LoginScreen extends StatefulWidget {
+  final AuthService auth;
+  final VoidCallback onAuthenticated;
+
+  const LoginScreen({
+    super.key,
+    required this.auth,
+    required this.onAuthenticated,
+  });
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  bool _joinMode = false;
+  bool _busy = false;
+  String? _error;
+
+  final _idCtrl = TextEditingController();
+  final _passCtrl = TextEditingController();
+  final _joinCodeCtrl = TextEditingController();
+  final _nameCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _idCtrl.dispose();
+    _passCtrl.dispose();
+    _joinCodeCtrl.dispose();
+    _nameCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (_joinMode) {
+        await widget.auth.joinWithStoreCode(
+          joinCode: _joinCodeCtrl.text,
+          fullName: _nameCtrl.text,
+          email: _idCtrl.text,
+          password: _passCtrl.text,
+        );
+      } else {
+        await widget.auth.login(
+          identifier: _idCtrl.text,
+          password: _passCtrl.text,
+        );
+      }
+      if (mounted) widget.onAuthenticated();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 400),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: cs.primary,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 30),
+                  ),
+                  const SizedBox(height: 18),
+                  Text(
+                    'AiraPay Presensi',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _joinMode
+                        ? 'Daftar karyawan baru dengan Kode Toko dari Owner.'
+                        : 'Masuk untuk presensi QR & melihat rekap upah harian.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 20),
+                  SegmentedButton<bool>(
+                    segments: const [
+                      ButtonSegment(value: false, label: Text('Masuk')),
+                      ButtonSegment(value: true, label: Text('Kode Toko')),
+                    ],
+                    selected: {_joinMode},
+                    onSelectionChanged: (s) => setState(() {
+                      _joinMode = s.first;
+                      _error = null;
+                    }),
+                  ),
+                  const SizedBox(height: 18),
+                  if (_error != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 14),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: cs.errorContainer,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(_error!, style: TextStyle(color: cs.onErrorContainer, fontSize: 13)),
+                    ),
+                  if (_joinMode) ...[
+                    TextField(
+                      controller: _joinCodeCtrl,
+                      textCapitalization: TextCapitalization.characters,
+                      decoration: const InputDecoration(
+                        labelText: 'Kode Toko',
+                        hintText: 'Contoh: AIRA-1234',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Nama Lengkap',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                  TextField(
+                    controller: _idCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: InputDecoration(
+                      labelText: _joinMode ? 'Email' : 'Email atau Username',
+                      border: const OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _passCtrl,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Password',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  FilledButton(
+                    onPressed: _busy ? null : _submit,
+                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
+                    child: _busy
+                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Text(_joinMode ? 'Gabung & Masuk' : 'Masuk'),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

@@ -2,9 +2,11 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import {
+  BUSINESS_TIMEZONE,
   determineActiveShiftDate,
   computeShiftTimestamps,
   formatJakartaDateTime,
+  subtractCalendarDay,
 } from "@/lib/timezone";
 
 export const dynamic = "force-dynamic";
@@ -18,24 +20,26 @@ export async function GET(req: Request) {
   const employee = current.user.employeeProfile;
   const shift = employee.shift;
   const now = new Date();
+  const orgId = employee.organizationId ?? current.user.organizationId ?? null;
+  const org = orgId
+    ? await prisma.organization.findUnique({
+        where: { id: orgId },
+        select: { timezone: true, name: true },
+      })
+    : null;
+  const orgTimeZone = org?.timezone || BUSINESS_TIMEZONE;
 
-  // Determine active shift date
-  const shiftDate = determineActiveShiftDate(
+  // Determine active shift date in the organization's configured timezone
+  let shiftDate = determineActiveShiftDate(
     now,
     shift.startTime,
     shift.endTime,
-    shift.isOvernight
-  );
-
-  const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
-    shiftDate,
-    shift.startTime,
-    shift.endTime,
-    shift.isOvernight
+    shift.isOvernight,
+    orgTimeZone
   );
 
   // Find attendance for this active shift session
-  const activeRecord = await prisma.attendanceRecord.findUnique({
+  let activeRecord = await prisma.attendanceRecord.findUnique({
     where: {
       employeeId_shiftDate: {
         employeeId: employee.id,
@@ -43,6 +47,35 @@ export async function GET(req: Request) {
       },
     },
   });
+
+  // Past-midnight overtime guard: match scan handler so open shifts from yesterday show CHECKED_IN
+  if (!activeRecord) {
+    const yesterdayShiftDate = subtractCalendarDay(shiftDate);
+    const openYesterday = await prisma.attendanceRecord.findUnique({
+      where: {
+        employeeId_shiftDate: {
+          employeeId: employee.id,
+          shiftDate: yesterdayShiftDate,
+        },
+      },
+    });
+    if (
+      openYesterday &&
+      openYesterday.status === "CHECKED_IN" &&
+      now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
+    ) {
+      activeRecord = openYesterday;
+      shiftDate = yesterdayShiftDate;
+    }
+  }
+
+  const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
+    shiftDate,
+    shift.startTime,
+    shift.endTime,
+    shift.isOvernight,
+    orgTimeZone
+  );
 
   let attendanceState: "NOT_CHECKED_IN" | "CHECKED_IN" | "COMPLETED" = "NOT_CHECKED_IN";
   if (activeRecord) {
@@ -82,14 +115,15 @@ export async function GET(req: Request) {
     },
     today: {
       shiftDate,
-      scheduledStart: formatJakartaDateTime(scheduledStart),
-      scheduledEnd: formatJakartaDateTime(scheduledEnd),
+      timezone: orgTimeZone,
+      scheduledStart: formatJakartaDateTime(scheduledStart, orgTimeZone),
+      scheduledEnd: formatJakartaDateTime(scheduledEnd, orgTimeZone),
       state: attendanceState,
       activeRecord: activeRecord
         ? {
             id: activeRecord.id,
-            checkInTime: formatJakartaDateTime(activeRecord.checkInTime),
-            checkOutTime: formatJakartaDateTime(activeRecord.checkOutTime),
+            checkInTime: formatJakartaDateTime(activeRecord.checkInTime, orgTimeZone),
+            checkOutTime: formatJakartaDateTime(activeRecord.checkOutTime, orgTimeZone),
             status: activeRecord.status,
             lateMinutes: activeRecord.lateMinutes,
             lateDeduction: activeRecord.lateDeduction,
@@ -103,10 +137,10 @@ export async function GET(req: Request) {
           shiftDate: latestCompleted.shiftDate,
           shiftName: latestCompleted.shift.name,
           dailySalary: latestCompleted.dailySalarySnapshot,
-          scheduledCheckIn: formatJakartaDateTime(latestCompleted.scheduledStartTime),
-          actualCheckIn: formatJakartaDateTime(latestCompleted.checkInTime),
-          scheduledCheckOut: formatJakartaDateTime(latestCompleted.scheduledEndTime),
-          actualCheckOut: formatJakartaDateTime(latestCompleted.checkOutTime),
+          scheduledCheckIn: formatJakartaDateTime(latestCompleted.scheduledStartTime, orgTimeZone),
+          actualCheckIn: formatJakartaDateTime(latestCompleted.checkInTime, orgTimeZone),
+          scheduledCheckOut: formatJakartaDateTime(latestCompleted.scheduledEndTime, orgTimeZone),
+          actualCheckOut: formatJakartaDateTime(latestCompleted.checkOutTime, orgTimeZone),
           lateDurationMinutes: latestCompleted.lateMinutes,
           lateDeduction: latestCompleted.lateDeduction,
           netDailyEarnings: latestCompleted.netDailyEarnings,

@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 import { startRegistration } from "@simplewebauthn/browser";
 import { detectInAppWebView, type WebViewDetectionResult } from "@/lib/webview-detect";
+import { PwaInstallBanner } from "@/components/PwaInstallBanner";
 
 interface DashboardData {
   employee: {
@@ -243,6 +244,9 @@ export default function EmployeeDashboardPage() {
 
   return (
     <div className="space-y-4">
+      {/* Installable PWA Home-Screen Prompt (hidden when already installed or inside WebView) */}
+      {(!webViewInfo || !webViewInfo.isInApp) && <PwaInstallBanner />}
+
       {/* In-App Browser (WebView) Warning Banner */}
       {webViewInfo && webViewInfo.isInApp && (
         <div className="apple-card p-3.5 bg-amber-500/10 border border-amber-500/30 text-xs space-y-2.5 animate-in fade-in duration-200">

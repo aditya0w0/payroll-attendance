@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { validateAndConsumeQRToken } from "@/lib/qr";
 import {
+  BUSINESS_TIMEZONE,
   determineActiveShiftDate,
   computeShiftTimestamps,
   formatJakartaDateTime,
@@ -360,13 +361,22 @@ export async function handleAttendanceScan(req: Request) {
 
     const shift = employee.shift;
     const now = new Date();
+    const orgRecord =
+      employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
+        ? await prisma.organization.findUnique({
+            where: { id: employeeOrgId },
+            select: { timezone: true },
+          })
+        : null;
+    const orgTimeZone = orgRecord?.timezone || BUSINESS_TIMEZONE;
 
-    // 6. Determine Active Shift Date (with past-midnight overtime checkout support)
+    // 6. Determine Active Shift Date in the organization's timezone (with past-midnight overtime checkout support)
     let shiftDate = determineActiveShiftDate(
       now,
       shift.startTime,
       shift.endTime,
-      shift.isOvernight
+      shift.isOvernight,
+      orgTimeZone
     );
 
     // 7. Query for existing attendance record for this shift date
@@ -404,7 +414,8 @@ export async function handleAttendanceScan(req: Request) {
       shiftDate,
       shift.startTime,
       shift.endTime,
-      shift.isOvernight
+      shift.isOvernight,
+      orgTimeZone
     );
 
     // CASE C: Shift already completed or flagged EXCEPTION -> Reject without burning QR token

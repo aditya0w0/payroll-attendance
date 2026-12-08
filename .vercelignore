@@ -1,5 +1,6 @@
-# Exclude Tauri desktop app & Rust build artifacts from Vercel backend deployments
+# Exclude Tauri desktop app, Flutter mobile app & build artifacts from Vercel backend deployments
 desktop-admin/
+mobile-flutter/
 public/updates/
 .git/
 .env
