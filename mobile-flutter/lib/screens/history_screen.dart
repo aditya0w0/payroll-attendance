@@ -15,6 +15,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
   List<dynamic> _records = [];
   Map<String, dynamic> _summary = {};
   bool _loading = true;
+  String? _error;
   final _idr = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
   @override
@@ -24,7 +25,10 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _load() async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
     try {
       final res = await widget.attendance.getHistory();
       if (mounted) {
@@ -33,6 +37,8 @@ class _HistoryScreenState extends State<HistoryScreen> {
           _summary = (res['summary'] as Map<String, dynamic>?) ?? {};
         });
       }
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -41,6 +47,21 @@ class _HistoryScreenState extends State<HistoryScreen> {
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(_error!, textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              FilledButton(onPressed: _load, child: const Text('Coba Lagi')),
+            ],
+          ),
+        ),
+      );
+    }
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView(
@@ -81,11 +102,17 @@ class _HistoryScreenState extends State<HistoryScreen> {
           else
             ..._records.map((raw) {
               final r = raw as Map<String, dynamic>;
+              final lateMins = (r['lateMinutes'] as num?)?.toInt() ?? 0;
+              final lateDed = (r['lateDeduction'] as num?)?.toInt() ?? 0;
+              final subtitleParts = <String>[
+                '${r['shift']?['name'] ?? ''}',
+                if (lateMins > 0) 'Terlambat ${lateMins}m (-${_idr.format(lateDed)})' else 'Tepat Waktu',
+              ];
               return Card(
                 margin: const EdgeInsets.only(bottom: 10),
                 child: ListTile(
                   title: Text('${r['shiftDate'] ?? '--'} • ${r['status'] ?? ''}'),
-                  subtitle: Text('${r['shift']?['name'] ?? ''}'),
+                  subtitle: Text(subtitleParts.join(' • ')),
                   trailing: Text(
                     _idr.format(r['netDailyEarnings'] ?? 0),
                     style: const TextStyle(fontWeight: FontWeight.w700),

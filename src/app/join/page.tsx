@@ -142,7 +142,7 @@ function JoinWorkspaceForm() {
             value={joinCode}
             onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
             placeholder="SENJA-492"
-            className="flex-1 h-10 px-3.5 rounded-xl border border-black/15 text-sm font-mono font-semibold uppercase tracking-wider focus:outline-none focus:border-[#0071e3]"
+            className="flex-1 h-10 px-3.5 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm font-mono font-semibold uppercase tracking-wider focus:outline-none focus:border-[#0071e3]"
           />
           <button
             type="button"
@@ -180,7 +180,7 @@ function JoinWorkspaceForm() {
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="Reza Mahendra"
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm"
                 />
               </div>
               <div>
@@ -189,7 +189,7 @@ function JoinWorkspaceForm() {
                   value={position}
                   onChange={(e) => setPosition(e.target.value)}
                   placeholder="Barista"
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm"
                 />
               </div>
             </div>
@@ -203,7 +203,7 @@ function JoinWorkspaceForm() {
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
                   placeholder="reza.barista"
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm"
                 />
               </div>
               <div>
@@ -214,7 +214,7 @@ function JoinWorkspaceForm() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="reza@email.com"
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm"
                 />
               </div>
             </div>
@@ -229,7 +229,7 @@ function JoinWorkspaceForm() {
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="Min. 6 karakter"
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm"
                 />
               </div>
               <div>
@@ -238,7 +238,7 @@ function JoinWorkspaceForm() {
                   value={bankAccount}
                   onChange={(e) => setBankAccount(e.target.value)}
                   placeholder="BCA 1234567890"
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 bg-white text-[#1d1d1f] placeholder:text-[#86868b] text-sm"
                 />
               </div>
             </div>
@@ -249,7 +249,7 @@ function JoinWorkspaceForm() {
                 <select
                   value={shiftId}
                   onChange={(e) => setShiftId(e.target.value)}
-                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm bg-white"
+                  className="w-full h-10 px-3 rounded-xl border border-black/15 text-sm bg-white text-[#1d1d1f]"
                 >
                   {shifts.map((s) => (
                     <option key={s.id} value={s.id}>

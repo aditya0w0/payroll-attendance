@@ -25,6 +25,8 @@ class _ScanScreenState extends State<ScanScreen> {
   bool _submitting = false;
   String? _statusMessage;
   String? _pendingEarlyReason;
+  DateTime? _lastAttemptAt;
+  String? _lastAttemptToken;
 
   @override
   void dispose() {
@@ -36,6 +38,16 @@ class _ScanScreenState extends State<ScanScreen> {
     if (_submitting) return;
     final raw = capture.barcodes.firstOrNull?.rawValue;
     if (raw == null || raw.trim().isEmpty) return;
+
+    // 3.5s anti-spam cooldown so 30fps camera frames never loop biometric/error prompts
+    final now = DateTime.now();
+    if (_lastAttemptAt != null &&
+        now.difference(_lastAttemptAt!) < const Duration(milliseconds: 3500) &&
+        (_lastAttemptToken == raw.trim() || _pendingEarlyReason == null)) {
+      return;
+    }
+    _lastAttemptAt = now;
+    _lastAttemptToken = raw.trim();
 
     setState(() {
       _submitting = true;
@@ -68,6 +80,8 @@ class _ScanScreenState extends State<ScanScreen> {
         if (reason != null && reason.trim().isNotEmpty && mounted) {
           setState(() {
             _pendingEarlyReason = reason.trim();
+            _lastAttemptToken = null;
+            _lastAttemptAt = null;
             _statusMessage = 'Alasan tersimpan — arahkan kamera ke QR terbaru untuk Check-Out.';
           });
         }

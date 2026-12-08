@@ -36,6 +36,18 @@ export default function EmployeeHistoryPage() {
     }
     return [];
   });
+  const [orgTimezone, setOrgTimezone] = useState<string>(() => {
+    if (typeof window !== "undefined") {
+      try {
+        const cached = sessionStorage.getItem("cg_employee_history_cache");
+        if (cached) {
+          const parsed = JSON.parse(cached);
+          if (parsed?.timezone) return parsed.timezone;
+        }
+      } catch {}
+    }
+    return "Asia/Jakarta";
+  });
   const [summary, setSummary] = useState(() => {
     if (typeof window !== "undefined") {
       try {
@@ -77,6 +89,7 @@ export default function EmployeeHistoryPage() {
         if (!r.ok) return;
         const data = await r.json();
         setRecords(data.records || []);
+        if (data.timezone) setOrgTimezone(data.timezone);
         if (data.summary) setSummary(data.summary);
         if (typeof window !== "undefined") {
           try {
@@ -161,10 +174,10 @@ export default function EmployeeHistoryPage() {
 
                 <div className="grid grid-cols-2 gap-2 pt-2 border-t border-white/40 dark:border-white/10 text-neutral-600 dark:text-neutral-400 text-[11px]">
                   <div>
-                    Check-In: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{formatJakartaTime(r.checkInTime).slice(0, 5)} WIB</span>
+                    Check-In: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{formatJakartaTime(r.checkInTime, false, orgTimezone)}</span>
                   </div>
                   <div>
-                    Check-Out: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{r.checkOutTime ? `${formatJakartaTime(r.checkOutTime).slice(0, 5)} WIB` : "--"}</span>
+                    Check-Out: <span className="font-mono font-medium text-neutral-800 dark:text-neutral-200">{r.checkOutTime ? formatJakartaTime(r.checkOutTime, false, orgTimezone) : "--"}</span>
                   </div>
                 </div>
 

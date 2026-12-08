@@ -11,17 +11,26 @@ export async function GET(req: Request) {
   }
 
   const employee = current.user.employeeProfile;
+  const orgId = employee.organizationId ?? current.user.organizationId ?? null;
 
-  const records = await prisma.attendanceRecord.findMany({
-    where: { employeeId: employee.id },
-    include: {
-      shift: {
-        select: { name: true, startTime: true, endTime: true },
+  const [records, org] = await Promise.all([
+    prisma.attendanceRecord.findMany({
+      where: { employeeId: employee.id },
+      include: {
+        shift: {
+          select: { name: true, startTime: true, endTime: true },
+        },
       },
-    },
-    orderBy: { checkInTime: "desc" },
-    take: 60,
-  });
+      orderBy: { checkInTime: "desc" },
+      take: 60,
+    }),
+    orgId
+      ? prisma.organization.findUnique({
+          where: { id: orgId },
+          select: { timezone: true },
+        })
+      : Promise.resolve(null),
+  ]);
 
   const completed = records.filter((r) => r.status === "COMPLETED" || r.status === "LATE_COMPLETED");
   const totalEarned = completed.reduce((sum, r) => sum + r.netDailyEarnings, 0);
@@ -29,6 +38,7 @@ export async function GET(req: Request) {
   const totalDays = completed.length;
 
   return NextResponse.json({
+    timezone: org?.timezone || "Asia/Jakarta",
     summary: {
       totalCompletedDays: totalDays,
       totalEarned,

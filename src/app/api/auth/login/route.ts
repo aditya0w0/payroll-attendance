@@ -205,7 +205,10 @@ export async function POST(req: Request) {
         });
 
         if (boundAtomically) {
-          await createSession(user.id, boundFp);
+          const sessionToken = await createSession(user.id, boundFp);
+          const wantsBearer =
+            req.headers.get("x-client-auth")?.toLowerCase() === "bearer" ||
+            /^AiraPay(AdminDesktop|EmployeeFlutter)\//i.test(userAgent);
 
           await recordAuditLog({
             organizationId: user.organizationId,
@@ -223,6 +226,7 @@ export async function POST(req: Request) {
 
           return NextResponse.json({
             success: true,
+            ...(wantsBearer ? { token: sessionToken } : {}),
             role: user.role,
             redirectUrl: "/employee",
             message: "Login berhasil. Perangkat ini telah terdaftar sebagai satu-satunya perangkat resmi akun Anda.",
@@ -274,7 +278,10 @@ export async function POST(req: Request) {
     }
 
     // 4. Create authoritative server session
-    await createSession(user.id, deviceFingerprint);
+    const sessionToken = await createSession(user.id, deviceFingerprint);
+    const wantsBearer =
+      req.headers.get("x-client-auth")?.toLowerCase() === "bearer" ||
+      /^AiraPay(AdminDesktop|EmployeeFlutter)\//i.test(userAgent);
 
     await recordAuditLog({
       actorId: user.id,
@@ -291,6 +298,7 @@ export async function POST(req: Request) {
 
     return NextResponse.json({
       success: true,
+      ...(wantsBearer ? { token: sessionToken } : {}),
       role: user.role,
       redirectUrl: user.role === "OWNER" ? "/owner" : "/employee",
       user: {
@@ -304,7 +312,7 @@ export async function POST(req: Request) {
   } catch (error: any) {
     console.error("Login API error:", error);
     return NextResponse.json(
-      { error: "Internal server error", details: error?.message || "Internal server error" },
+      { error: "Internal server error" },
       { status: 500 }
     );
   }

@@ -15,6 +15,7 @@ import {
 import Link from "next/link";
 import { formatIDR } from "@/lib/utils";
 import { getClientDeviceIdentity } from "@/lib/device-client";
+import { detectInAppWebView, type WebViewDetectionResult } from "@/lib/webview-detect";
 import jsQR from "jsqr";
 
 interface DashboardShiftInfo {
@@ -72,6 +73,7 @@ export default function EmployeeScanPage() {
   } | null>(null);
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState<string | null>(null);
+  const [webViewInfo, setWebViewInfo] = useState<WebViewDetectionResult | null>(null);
 
   // Early Clock-Out Warning Popup State & Mandatory Countdown
   const [earlyModalOpen, setEarlyModalOpen] = useState(false);
@@ -265,6 +267,7 @@ export default function EmployeeScanPage() {
 
   // Mount initialization: Load Shift Status, GPS, and Start Camera
   useEffect(() => {
+    setWebViewInfo(detectInAppWebView());
     loadShiftStatus();
     triggerNativeGpsPrompt();
     startCamera("environment");
@@ -782,6 +785,18 @@ export default function EmployeeScanPage() {
               </span>
             )}
           </div>
+
+          {/* In-App Browser (WebView) Warning Banner */}
+          {webViewInfo?.isInApp && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-1.5">
+              <div className="font-semibold text-amber-800 dark:text-amber-200">
+                Terdeteksi Browser Internal ({webViewInfo.appName || "WebView"})
+              </div>
+              <p className="text-[11px] text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                Kamera dan GPS sering diblokir di dalam {webViewInfo.appName || "aplikasi ini"}. Buka tautan ini di Safari atau Chrome agar presensi QR berjalan lancar.
+              </p>
+            </div>
+          )}
 
           {/* Viewfinder Card */}
           <div className="hig-card p-4 rounded-2xl text-center space-y-3">

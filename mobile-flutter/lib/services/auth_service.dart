@@ -53,9 +53,17 @@ class AuthService {
         'deviceName': deviceName,
       },
     );
+    if (res['requiresWebAuthn'] == true) {
+      throw ApiException(
+        statusCode: 403,
+        code: 'REQUIRES_WEBAUTHN',
+        message:
+            'Akun ini terikat Passkey web (${res['boundDeviceName'] ?? 'Perangkat Resmi'}). Masuk melalui PWA browser atau minta Owner mereset pengikatan perangkat.',
+      );
+    }
     final token = res['token']?.toString();
     if (token == null || token.isEmpty) {
-      throw ApiException(statusCode: 500, message: 'Server did not return a session token.');
+      throw ApiException(statusCode: 500, message: 'Server tidak mengembalikan token sesi.');
     }
     await api.saveToken(token);
     return res;
@@ -64,29 +72,28 @@ class AuthService {
   Future<Map<String, dynamic>> joinWithStoreCode({
     required String joinCode,
     required String fullName,
+    required String username,
     required String email,
     required String password,
   }) async {
-    final fp = await api.getOrCreateDeviceFingerprint();
-    final deviceName = await _resolveDeviceName();
-    final res = await api.request(
+    final cleanEmail = email.trim().toLowerCase();
+    final cleanUsername = username.trim().isNotEmpty
+        ? username.trim().toLowerCase()
+        : cleanEmail.split('@').first.replaceAll(RegExp(r'[^a-z0-9._-]'), '').padRight(3, '0');
+    await api.request(
       'POST',
       '/api/join',
       authenticated: false,
       body: {
         'joinCode': joinCode.trim().toUpperCase(),
         'fullName': fullName.trim(),
-        'email': email.trim().toLowerCase(),
+        'username': cleanUsername,
+        'email': cleanEmail,
         'password': password,
-        'deviceFingerprint': fp,
-        'deviceName': deviceName,
       },
     );
-    final token = res['token']?.toString();
-    if (token != null && token.isNotEmpty) {
-      await api.saveToken(token);
-    }
-    return res;
+    // Automatically sign in to bind this physical device and obtain a Bearer token
+    return login(identifier: cleanEmail, password: password);
   }
 
   Future<bool> verifyLocalBiometric() async {

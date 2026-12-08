@@ -24,6 +24,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passCtrl = TextEditingController();
   final _joinCodeCtrl = TextEditingController();
   final _nameCtrl = TextEditingController();
+  final _usernameCtrl = TextEditingController();
 
   @override
   void dispose() {
@@ -31,10 +32,24 @@ class _LoginScreenState extends State<LoginScreen> {
     _passCtrl.dispose();
     _joinCodeCtrl.dispose();
     _nameCtrl.dispose();
+    _usernameCtrl.dispose();
     super.dispose();
   }
 
   Future<void> _submit() async {
+    if (_joinMode) {
+      if (_joinCodeCtrl.text.trim().length < 3 ||
+          _nameCtrl.text.trim().length < 2 ||
+          _usernameCtrl.text.trim().length < 3 ||
+          !_idCtrl.text.contains('@') ||
+          _passCtrl.text.length < 6) {
+        setState(() => _error = 'Lengkapi Kode Toko, Nama, Username (min. 3 karakter), Email, dan Password (min. 6 karakter).');
+        return;
+      }
+    } else if (_idCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
+      setState(() => _error = 'Masukkan email/username dan password.');
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -44,6 +59,7 @@ class _LoginScreenState extends State<LoginScreen> {
         await widget.auth.joinWithStoreCode(
           joinCode: _joinCodeCtrl.text,
           fullName: _nameCtrl.text,
+          username: _usernameCtrl.text,
           email: _idCtrl.text,
           password: _passCtrl.text,
         );
@@ -134,6 +150,15 @@ class _LoginScreenState extends State<LoginScreen> {
                       controller: _nameCtrl,
                       decoration: const InputDecoration(
                         labelText: 'Nama Lengkap',
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: _usernameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Username',
+                        hintText: 'Contoh: budi.barista',
                         border: OutlineInputBorder(),
                       ),
                     ),

@@ -59,6 +59,7 @@ class ApiClient {
     final headers = <String, String>{
       'Accept': 'application/json',
       'Content-Type': 'application/json',
+      'X-Client-Auth': 'bearer',
       'User-Agent': 'AiraPayEmployeeFlutter/1.0',
     };
 
