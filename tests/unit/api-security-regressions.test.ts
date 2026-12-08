@@ -12,9 +12,9 @@ const {
   prismaMock,
 } = vi.hoisted(() => {
   const txMock = {
-    payrollPeriod: { findUnique: vi.fn(), upsert: vi.fn() },
+    payrollPeriod: { findFirst: vi.fn(), findUnique: vi.fn(), upsert: vi.fn(), updateMany: vi.fn(), create: vi.fn() },
     payrollRecord: { upsert: vi.fn() },
-    attendanceRecord: { updateMany: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
+    attendanceRecord: { updateMany: vi.fn(), update: vi.fn(), findUnique: vi.fn(), create: vi.fn() },
     qRScanLog: { create: vi.fn() },
   };
   return {
@@ -28,11 +28,11 @@ const {
     prismaMock: {
       officeConfig: { findFirst: vi.fn(), update: vi.fn() },
       deviceRegistration: { findFirst: vi.fn(), update: vi.fn() },
-      payrollPeriod: { findUnique: vi.fn() },
+      payrollPeriod: { findFirst: vi.fn(), findUnique: vi.fn() },
       employeeProfile: { findMany: vi.fn() },
       attendanceRecord: { findUnique: vi.fn(), update: vi.fn() },
       auditLog: { findMany: vi.fn() },
-      user: { findFirst: vi.fn() },
+      user: { findFirst: vi.fn(), findUnique: vi.fn() },
       $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
       __tx: txMock,
     },
@@ -72,7 +72,7 @@ import { handleAttendanceScan } from "@/lib/attendance-scan-handler";
 
 const OWNER_SESSION = {
   sessionToken: "tok_owner",
-  user: { id: "owner_1", username: "owner", role: "OWNER" },
+  user: { id: "owner_1", username: "owner", role: "OWNER", organizationId: "org_1" },
 };
 
 const EMPLOYEE_SESSION = {
@@ -81,6 +81,7 @@ const EMPLOYEE_SESSION = {
     id: "emp_user_1",
     username: "budi",
     role: "EMPLOYEE",
+    organizationId: "org_1",
     deviceRegistration: {
       id: "dev_1",
       deviceFingerprint: "fp_budi",
@@ -165,7 +166,7 @@ describe("API security & business-logic regression suite", () => {
 
     it("rejects re-finalizing an already FINALIZED payroll period with 409 without touching snapshots", async () => {
       getCurrentUserMock.mockResolvedValue(OWNER_SESSION);
-      prismaMock.payrollPeriod.findUnique.mockResolvedValue({ id: "pp_1", status: "FINALIZED" });
+      prismaMock.payrollPeriod.findFirst.mockResolvedValue({ id: "pp_1", status: "FINALIZED" });
 
       const req = new NextRequest("http://localhost:3000/api/owner/payroll", {
         method: "POST",
@@ -182,15 +183,19 @@ describe("API security & business-logic regression suite", () => {
   describe("PATCH /api/owner/attendance immutability, date validation & early-checkout approval", () => {
     const existingAttendance = {
       id: "att_1",
+      organizationId: "org_1",
       shiftDate: "2026-11-23",
       checkInTime: new Date("2026-11-23T01:00:00.000Z"),
       checkOutTime: new Date("2026-11-23T08:00:00.000Z"),
       scheduledStartTime: new Date("2026-11-23T01:00:00.000Z"),
+      scheduledEndTime: new Date("2026-11-23T10:00:00.000Z"),
       status: "COMPLETED",
       lateMinutes: 0,
       lateDeduction: 0,
       netDailyEarnings: 150_000,
       dailySalarySnapshot: 150_000,
+      isEarlyCheckOut: true,
+      earlyCheckOutMinutes: 120,
       earlyCheckOutApproved: false,
       deductionPolicySnapshot: JSON.stringify({ mode: "PER_MINUTE", rate: 500, gracePeriodMinutes: 10 }),
       employee: { fullName: "Budi Santoso" },
@@ -200,7 +205,7 @@ describe("API security & business-logic regression suite", () => {
     it("blocks manual correction with 409 if month payroll is already FINALIZED", async () => {
       getCurrentUserMock.mockResolvedValue(OWNER_SESSION);
       prismaMock.attendanceRecord.findUnique.mockResolvedValue(existingAttendance);
-      prismaMock.payrollPeriod.findUnique.mockResolvedValue({ id: "pp_1", status: "FINALIZED" });
+      prismaMock.__tx.payrollPeriod.findFirst.mockResolvedValue({ id: "pp_1", status: "FINALIZED" });
 
       const req = new NextRequest("http://localhost:3000/api/owner/attendance", {
         method: "PATCH",
@@ -214,13 +219,13 @@ describe("API security & business-logic regression suite", () => {
 
       const res = await patchOwnerAttendance(req);
       expect(res.status).toBe(409);
-      expect(prismaMock.attendanceRecord.update).not.toHaveBeenCalled();
+      expect(prismaMock.__tx.attendanceRecord.update).not.toHaveBeenCalled();
     });
 
     it("rejects malformed checkInTime date string with 400", async () => {
       getCurrentUserMock.mockResolvedValue(OWNER_SESSION);
       prismaMock.attendanceRecord.findUnique.mockResolvedValue(existingAttendance);
-      prismaMock.payrollPeriod.findUnique.mockResolvedValue(null);
+      prismaMock.__tx.payrollPeriod.findFirst.mockResolvedValue(null);
 
       const req = new NextRequest("http://localhost:3000/api/owner/attendance", {
         method: "PATCH",
@@ -234,14 +239,14 @@ describe("API security & business-logic regression suite", () => {
 
       const res = await patchOwnerAttendance(req);
       expect(res.status).toBe(400);
-      expect(prismaMock.attendanceRecord.update).not.toHaveBeenCalled();
+      expect(prismaMock.__tx.attendanceRecord.update).not.toHaveBeenCalled();
     });
 
     it("allows OWNER to explicitly approve earlyCheckOutApproved", async () => {
       getCurrentUserMock.mockResolvedValue(OWNER_SESSION);
       prismaMock.attendanceRecord.findUnique.mockResolvedValue(existingAttendance);
-      prismaMock.payrollPeriod.findUnique.mockResolvedValue(null);
-      prismaMock.attendanceRecord.update.mockResolvedValue({
+      prismaMock.__tx.payrollPeriod.findFirst.mockResolvedValue(null);
+      prismaMock.__tx.attendanceRecord.update.mockResolvedValue({
         ...existingAttendance,
         earlyCheckOutApproved: true,
       });
@@ -259,7 +264,7 @@ describe("API security & business-logic regression suite", () => {
 
       const res = await patchOwnerAttendance(req);
       expect(res.status).toBe(200);
-      expect(prismaMock.attendanceRecord.update).toHaveBeenCalledWith(
+      expect(prismaMock.__tx.attendanceRecord.update).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ earlyCheckOutApproved: true }),
         })

@@ -97,6 +97,9 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
   });
 
   describe("verifyAuditChainIntegrity tamper detection", () => {
+    const GENESIS_HASH =
+      "GENESIS_ANCHOR_0000000000000000000000000000000000000000000000000000000000000000";
+
     function buildSignedRecord(seq: number, previousHash: string, overrides: Record<string, unknown> = {}) {
       const base = {
         id: `log_${seq}`,
@@ -122,7 +125,7 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
     }
 
     it("passes verification for an unbroken signed hash chain", async () => {
-      const rec1 = buildSignedRecord(1, "GENESIS");
+      const rec1 = buildSignedRecord(1, GENESIS_HASH);
       const rec2 = buildSignedRecord(2, rec1.currentHash);
       findManyMock.mockResolvedValue([rec1, rec2]);
 
@@ -133,8 +136,18 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
       expect(result.latestSequence).toBe(2);
     });
 
-    it("detects deleted record / sequence number gap", async () => {
+    it("detects leading-record truncation / genesis anchor mismatch", async () => {
       const rec1 = buildSignedRecord(1, "GENESIS");
+      findManyMock.mockResolvedValue([rec1]);
+
+      const result = await verifyAuditChainIntegrity();
+      expect(result.valid).toBe(false);
+      expect(result.brokenSequence).toBe(1);
+      expect(result.error).toContain("Genesis anchor mismatch");
+    });
+
+    it("detects deleted record / sequence number gap", async () => {
+      const rec1 = buildSignedRecord(1, GENESIS_HASH);
       const rec3 = buildSignedRecord(3, rec1.currentHash);
       findManyMock.mockResolvedValue([rec1, rec3]);
 
@@ -145,7 +158,7 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
     });
 
     it("detects broken hash-chain link between consecutive records", async () => {
-      const rec1 = buildSignedRecord(1, "GENESIS");
+      const rec1 = buildSignedRecord(1, GENESIS_HASH);
       const rec2 = buildSignedRecord(2, "0".repeat(64));
       findManyMock.mockResolvedValue([rec1, rec2]);
 
@@ -156,7 +169,7 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
     });
 
     it("detects direct DB payload tampering even if chain links appear intact", async () => {
-      const rec1 = buildSignedRecord(1, "GENESIS");
+      const rec1 = buildSignedRecord(1, GENESIS_HASH);
       const tampered = { ...rec1, newValues: JSON.stringify({ dailySalary: 9999999 }) };
       findManyMock.mockResolvedValue([tampered]);
 
@@ -167,7 +180,7 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
     });
 
     it("detects forged signature when hash is recomputed by an attacker without private key", async () => {
-      const rec1 = buildSignedRecord(1, "GENESIS", { signature: "Zm9yZ2VkX3NpZ25hdHVyZQ==" });
+      const rec1 = buildSignedRecord(1, GENESIS_HASH, { signature: "Zm9yZ2VkX3NpZ25hdHVyZQ==" });
       findManyMock.mockResolvedValue([rec1]);
 
       const result = await verifyAuditChainIntegrity();
