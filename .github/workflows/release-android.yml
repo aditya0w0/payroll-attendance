@@ -49,9 +49,11 @@ jobs:
           node scripts/configure-android.mjs
           flutter pub get
 
-      - name: Run Flutter static analysis
+      - name: Run Flutter static analysis & unit tests
         working-directory: mobile-flutter
-        run: flutter analyze --no-fatal-infos
+        run: |
+          flutter analyze --no-fatal-infos
+          flutter test
 
       - name: Build release Android APK
         working-directory: mobile-flutter
