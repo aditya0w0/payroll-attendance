@@ -2,17 +2,22 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
+import '../services/update_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   final AuthService auth;
   final AttendanceService attendance;
+  final MobileUpdateInfo? updateInfo;
   final VoidCallback onOpenScan;
+  final VoidCallback? onOpenSettings;
 
   const DashboardScreen({
     super.key,
     required this.auth,
     required this.attendance,
+    this.updateInfo,
     required this.onOpenScan,
+    this.onOpenSettings,
   });
 
   @override
@@ -107,6 +112,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (widget.updateInfo?.hasUpdate == true && widget.onOpenSettings != null) ...[
+            Card(
+              color: Theme.of(context).colorScheme.primaryContainer,
+              child: ListTile(
+                leading: const Icon(Icons.system_update_rounded),
+                title: Text(
+                  'Pembaruan AiraPay v${widget.updateInfo!.latestVersion} Tersedia',
+                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
+                ),
+                subtitle: const Text('Ketuk untuk mengunduh & memasang update otomatis.'),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: widget.onOpenSettings,
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
           Card(
             child: Padding(
               padding: const EdgeInsets.all(18),

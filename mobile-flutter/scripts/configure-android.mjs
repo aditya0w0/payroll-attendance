@@ -26,6 +26,7 @@ const permissions = [
   "android.permission.ACCESS_NETWORK_STATE",
   "android.permission.USE_BIOMETRIC",
   "android.permission.USE_FINGERPRINT",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
 ];
 
 const missingPermissions = permissions
@@ -44,8 +45,30 @@ if (missingPermissions.length > 0) {
 }
 
 manifest = manifest.replace(/android:label="[^"]*"/, 'android:label="AiraPay"');
+
+// Add Digital Asset Links meta-data inside <application> for Android Credential Manager Passkeys across all OEMs
+if (!manifest.includes('android:name="asset_statements"')) {
+  manifest = manifest.replace(
+    "</application>",
+    '        <meta-data android:name="asset_statements" android:resource="@string/asset_statements" />\n    </application>'
+  );
+}
+
 fs.writeFileSync(manifestPath, manifest, "utf8");
-console.log("Patched AndroidManifest.xml permissions & app label.");
+console.log("Patched AndroidManifest.xml permissions, asset_statements & app label.");
+
+// Write res/values/strings.xml with Digital Asset Links include statement
+const valuesDir = path.join(androidRoot, "app", "src", "main", "res", "values");
+fs.mkdirSync(valuesDir, { recursive: true });
+const stringsXmlPath = path.join(valuesDir, "strings.xml");
+const assetStatementValue = `[{"include": "https://airapay-app.vercel.app/.well-known/assetlinks.json"}]`;
+const stringsXml = `<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="asset_statements" translatable="false">${assetStatementValue.replaceAll('"', '\\"')}</string>
+</resources>
+`;
+fs.writeFileSync(stringsXmlPath, stringsXml, "utf8");
+console.log("Wrote res/values/strings.xml with Digital Asset Links statement.");
 
 // 2. Patch MainActivity.kt (or .java) to extend FlutterFragmentActivity (required by local_auth BiometricPrompt)
 function walkFiles(dir) {

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'core/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/attendance_service.dart';
+import 'services/update_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_shell.dart';
 
@@ -21,6 +22,7 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
   final ApiClient _api = ApiClient();
   late final AuthService _auth = AuthService(_api);
   late final AttendanceService _attendance = AttendanceService(_api);
+  late final UpdateService _updater = UpdateService(_api);
 
   bool _booting = true;
   bool _authenticated = false;
@@ -70,6 +72,7 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
               ? HomeShell(
                   auth: _auth,
                   attendance: _attendance,
+                  updater: _updater,
                   onSignedOut: () => setState(() => _authenticated = false),
                 )
               : LoginScreen(
