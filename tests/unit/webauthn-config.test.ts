@@ -43,7 +43,10 @@ describe("WebAuthn RP ID & Origin Security Policy (src/lib/webauthn.ts)", () => 
     const origins = Array.isArray(cfg.expectedOrigin) ? cfg.expectedOrigin : [cfg.expectedOrigin];
 
     expect(cfg.rpId).toBe("attendance.umkm.id");
-    expect(origins).toEqual(["https://attendance.umkm.id"]);
+    expect(origins).toEqual([
+      "https://attendance.umkm.id",
+      "android:apk-key-hash:inunoxrHoMY535cazKY6gJjJa0gB3u51S3iKrRLgwdc",
+    ]);
     expect(origins).not.toContain("http://localhost:3000");
     expect(origins).not.toContain("http://127.0.0.1:3000");
     expect(origins).not.toContain("https://evil-attacker.example.com");
@@ -56,7 +59,10 @@ describe("WebAuthn RP ID & Origin Security Policy (src/lib/webauthn.ts)", () => 
     const origins = Array.isArray(cfg.expectedOrigin) ? cfg.expectedOrigin : [cfg.expectedOrigin];
 
     expect(cfg.rpId).toBe("preview-branch.vercel.app");
-    expect(origins).toEqual(["https://preview-branch.vercel.app"]);
+    expect(origins).toEqual([
+      "https://preview-branch.vercel.app",
+      "android:apk-key-hash:inunoxrHoMY535cazKY6gJjJa0gB3u51S3iKrRLgwdc",
+    ]);
   });
 
   it("includes localhost origins only in non-production environments", () => {

@@ -148,7 +148,7 @@ class AuthService {
       ),
     );
 
-    final passkeyCred = credentials.passKey;
+    final passkeyCred = credentials.publicKeyCredential;
     if (passkeyCred == null) {
       throw ApiException(
         statusCode: 404,
