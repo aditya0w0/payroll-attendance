@@ -213,10 +213,12 @@ export async function createPasskeyRegistrationOptions(
     userName: user.email,
     userDisplayName: displayName,
     attestationType: "none",
+    supportedAlgorithmIDs: [-7, -257], // ES256 & RS256 (universally required by Android Credential Manager & iOS Passkeys)
     excludeCredentials,
     authenticatorSelection: {
       authenticatorAttachment: "platform", // Enforce platform biometric authenticator
       userVerification: "required",       // Enforce PIN/Biometric verification
+      requireResidentKey: true,           // Required by Android Credential Manager JSON parser
       residentKey: "required",            // Discoverable Passkey (enables 1-tap recovery after app reinstall)
     },
   });

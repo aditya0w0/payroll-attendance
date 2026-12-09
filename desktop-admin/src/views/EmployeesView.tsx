@@ -117,25 +117,46 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     ? `${config.apiBaseUrl.replace(/\/+$/, "")}/join?code=${encodeURIComponent(joinCode)}`
     : `${config.apiBaseUrl.replace(/\/+$/, "")}/join`;
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const [empList, shiftList, orgInfo] = await Promise.all([
         employeeService.list(),
         shiftPolicyService.listShifts(),
         organizationService.get().catch(() => null),
       ]);
-      setEmployees(empList);
+      setEmployees((prev) => {
+        if (silent && prev.length > 0 && empList.length > prev.length) {
+          const prevIds = new Set(prev.map((e) => e.id));
+          const newcomers = empList.filter((e) => !prevIds.has(e.id));
+          if (newcomers.length > 0) {
+            showToast(
+              isId
+                ? `Karyawan baru bergabung: ${newcomers.map((n) => n.fullName).join(", ")}`
+                : `New employee joined: ${newcomers.map((n) => n.fullName).join(", ")}`,
+              "success"
+            );
+          }
+        }
+        return empList;
+      });
       setShifts(shiftList);
       if (orgInfo) setOrg(orgInfo);
       setShiftId((prev) => prev || shiftList[0]?.id || "");
     } catch (err) {
-      setError(DomainError.fromUnknown(err).message);
+      if (!silent) {
+        setError(DomainError.fromUnknown(err).message);
+      }
     } finally {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+      }
     }
-  }, []);
+  }, [isId, showToast]);
 
   const handleRegenerateJoinCode = async () => {
     setRegeneratingCode(true);
@@ -156,6 +177,21 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
   useEffect(() => {
     load();
   }, [load, refreshSignal]);
+
+  // Live auto-refresh: poll every 4s while Invite/Pairing QR sheet is open (catches new sign-ups immediately!)
+  // and every 20s in the background, plus whenever the Desktop window regains focus.
+  useEffect(() => {
+    const intervalMs = (createOpen && createTab === "invite") || pairingModal ? 4000 : 20000;
+    const timer = window.setInterval(() => {
+      void load({ silent: true });
+    }, intervalMs);
+    const onFocus = () => void load({ silent: true });
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [load, createOpen, createTab, pairingModal]);
 
   useEffect(() => {
     if (!createOpen || createTab !== "invite" || !inviteCanvasRef.current) return;
@@ -345,18 +381,29 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             }
           />
         </div>
-        <Button
-          variant="primary"
-          size="md"
-          onClick={() => {
-            setCreateTab("invite");
-            setShowLoginFields(false);
-            setCreateOpen(true);
-          }}
-        >
-          <Plus className="w-4 h-4" />
-          <span>{isId ? "Tambah / Invite Karyawan" : "Add / Invite Employee"}</span>
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            variant="secondary"
+            size="md"
+            loading={loading}
+            onClick={() => void load()}
+            title={isId ? "Segarkan daftar karyawan" : "Refresh employee list"}
+          >
+            <RefreshCw className="w-4 h-4" />
+          </Button>
+          <Button
+            variant="primary"
+            size="md"
+            onClick={() => {
+              setCreateTab("invite");
+              setShowLoginFields(false);
+              setCreateOpen(true);
+            }}
+          >
+            <Plus className="w-4 h-4" />
+            <span>{isId ? "Tambah / Invite Karyawan" : "Add / Invite Employee"}</span>
+          </Button>
+        </div>
       </div>
 
       {error && <ErrorBanner message={error} onRetry={load} retryLabel={t.app.retry} />}

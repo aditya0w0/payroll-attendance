@@ -1,6 +1,6 @@
 [package]
 name = "airapay-admin"
-version = "1.0.19"
+version = "1.0.20"
 description = "AiraPay Admin Desktop Client"
 authors = ["AiraPay"]
 edition = "2021"

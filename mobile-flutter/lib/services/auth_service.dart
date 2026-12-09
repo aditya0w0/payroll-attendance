@@ -105,12 +105,44 @@ class AuthService {
       throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
     }
 
-    final options = await api.request('GET', '/api/auth/webauthn/register-options');
-    final creationOptions = CredentialCreationOptions.fromJson(options);
-
-    final publicKeyCredential = await _credentialManager.savePasskeyCredentials(
-      request: creationOptions,
+    final rawOptions = await api.request('GET', '/api/auth/webauthn/register-options');
+    final authSel = Map<String, dynamic>.from(
+      (rawOptions['authenticatorSelection'] as Map<String, dynamic>?) ?? {},
     );
+    authSel['authenticatorAttachment'] = authSel['authenticatorAttachment'] ?? 'platform';
+    authSel['requireResidentKey'] = true;
+    authSel['residentKey'] = 'required';
+    authSel['userVerification'] = 'required';
+
+    final normalizedOptions = <String, dynamic>{
+      ...rawOptions,
+      'timeout': rawOptions['timeout'] ?? 60000,
+      'attestation': rawOptions['attestation'] ?? 'none',
+      'pubKeyCredParams': const [
+        {'type': 'public-key', 'alg': -7},
+        {'type': 'public-key', 'alg': -257},
+      ],
+      'excludeCredentials': rawOptions['excludeCredentials'] ?? const [],
+      'authenticatorSelection': authSel,
+    };
+
+    final creationOptions = CredentialCreationOptions.fromJson(normalizedOptions);
+
+    late final PublicKeyCredential publicKeyCredential;
+    try {
+      publicKeyCredential = await _credentialManager.savePasskeyCredentials(
+        request: creationOptions,
+      );
+    } on CredentialException catch (e) {
+      if (e.code == 601 || e.code == 301) {
+        throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
+      }
+      final detail = e.details?.toString();
+      throw ApiException(
+        statusCode: 400,
+        message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
+      );
+    }
 
     final fp = await api.getOrCreateDeviceFingerprint();
     final deviceName = await _resolveDeviceName();
@@ -149,19 +181,37 @@ class AuthService {
       throw ApiException(statusCode: 500, message: 'Gagal memuat tantangan Passkey dari server.');
     }
 
-    final credentials = await _credentialManager.getCredentials(
-      passKeyOption: CredentialLoginOptions(
-        challenge: challenge,
-        rpId: rpId,
-        userVerification: 'required',
-        conditionalUI: false,
-      ),
-      fetchOptions: FetchOptionsAndroid(
-        passKey: true,
-        passwordCredential: false,
-        googleCredential: false,
-      ),
-    );
+    late final Credentials credentials;
+    try {
+      credentials = await _credentialManager.getCredentials(
+        passKeyOption: CredentialLoginOptions(
+          challenge: challenge,
+          rpId: rpId,
+          userVerification: 'required',
+          conditionalUI: false,
+        ),
+        fetchOptions: FetchOptionsAndroid(
+          passKey: true,
+          passwordCredential: false,
+          googleCredential: false,
+        ),
+      );
+    } on CredentialException catch (e) {
+      if (e.code == 201 || e.code == 601) {
+        throw ApiException(statusCode: 400, message: 'Login Passkey dibatalkan.');
+      }
+      if (e.code == 202) {
+        throw ApiException(
+          statusCode: 404,
+          message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+        );
+      }
+      final detail = e.details?.toString();
+      throw ApiException(
+        statusCode: 400,
+        message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
+      );
+    }
 
     final passkeyCred = credentials.publicKeyCredential;
     if (passkeyCred == null) {

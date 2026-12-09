@@ -26,14 +26,13 @@ class ScanScreen extends StatefulWidget {
 }
 
 class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
-  late final MobileScannerController _scanner;
-  bool _cameraReady = false;
+  MobileScannerController? _scanner;
+  int _scannerInstanceKey = 0;
   bool _checkingPermission = true;
-  bool _permissionDenied = false;
+  bool _permissionGranted = false;
   bool _permissionPermanentlyDenied = false;
   bool _torchOn = false;
   bool _submitting = false;
-  String? _cameraError;
   String? _statusMessage;
   String? _pendingEarlyReason;
   DateTime? _lastAttemptAt;
@@ -44,20 +43,21 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _scanner = MobileScannerController(
-      autoStart: false,
+    _initPermissionsAndMountScanner();
+  }
+
+  MobileScannerController _createController() {
+    return MobileScannerController(
+      autoStart: true,
       formats: const [BarcodeFormat.qrCode],
       detectionSpeed: DetectionSpeed.normal,
     );
-    _initCameraAndPermissions();
   }
 
-  Future<void> _initCameraAndPermissions() async {
+  Future<void> _initPermissionsAndMountScanner() async {
     if (mounted) {
       setState(() {
         _checkingPermission = true;
-        _cameraError = null;
-        _permissionDenied = false;
         _permissionPermanentlyDenied = false;
       });
     }
@@ -72,9 +72,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       if (!camStatus.isGranted) {
         setState(() {
           _checkingPermission = false;
-          _permissionDenied = true;
+          _permissionGranted = false;
           _permissionPermanentlyDenied = camStatus.isPermanentlyDenied;
-          _cameraReady = false;
         });
         return;
       }
@@ -82,13 +81,27 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       // Request location permission asynchronously so Android 8+ unlocks Wi-Fi BSSID immediately
       unawaited(_ensureLocationAndRefreshWifi());
 
-      await _startScannerSafe();
+      // Dispose any prior controller and mount a fresh autoStart: true controller.
+      // MobileScanner automatically calls start() AFTER attaching to the native camera view!
+      final prev = _scanner;
+      _scanner = _createController();
+      if (prev != null) {
+        unawaited(prev.dispose());
+      }
+
+      if (!mounted) return;
+      setState(() {
+        _checkingPermission = false;
+        _permissionGranted = true;
+        _torchOn = false;
+        _scannerInstanceKey++;
+      });
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _checkingPermission = false;
-        _cameraReady = false;
-        _cameraError = 'Gagal memulai kamera: $e';
+        _permissionGranted = false;
+        _statusMessage = 'Gagal memeriksa izin kamera: $e';
       });
     }
   }
@@ -103,49 +116,15 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     await _refreshWifiHardware();
   }
 
-  Future<void> _startScannerSafe() async {
-    try {
-      await _scanner.start();
-      if (!mounted) return;
-      setState(() {
-        _checkingPermission = false;
-        _cameraReady = true;
-        _cameraError = null;
-      });
-    } on MobileScannerException catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _checkingPermission = false;
-        _cameraReady = false;
-        _cameraError = e.errorDetails?.message ?? 'Kamera error (${e.errorCode.name})';
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _checkingPermission = false;
-        _cameraReady = false;
-        _cameraError = 'Gagal membuka kamera: $e';
-      });
-    }
-  }
-
   Future<void> _restartCamera() async {
-    setState(() {
-      _checkingPermission = true;
-      _cameraError = null;
-      _torchOn = false;
-    });
-    try {
-      await _scanner.stop();
-    } catch (_) {}
-    await Future<void>.delayed(const Duration(milliseconds: 180));
-    if (!mounted) return;
-    await _initCameraAndPermissions();
+    await _initPermissionsAndMountScanner();
   }
 
   Future<void> _toggleTorch() async {
+    final ctrl = _scanner;
+    if (ctrl == null) return;
     try {
-      await _scanner.toggleTorch();
+      await ctrl.toggleTorch();
       if (!mounted) return;
       setState(() => _torchOn = !_torchOn);
     } catch (_) {}
@@ -159,18 +138,23 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_permissionDenied || _checkingPermission) return;
+    final ctrl = _scanner;
+    if (!_permissionGranted || ctrl == null) return;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      unawaited(_scanner.stop().catchError((_) {}));
+      unawaited(ctrl.stop().catchError((_) {}));
     } else if (state == AppLifecycleState.resumed && mounted) {
-      unawaited(_startScannerSafe());
+      unawaited(ctrl.start().catchError((_) {}));
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    unawaited(_scanner.dispose());
+    final ctrl = _scanner;
+    _scanner = null;
+    if (ctrl != null) {
+      unawaited(ctrl.dispose());
+    }
     super.dispose();
   }
 
@@ -299,7 +283,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       );
     }
 
-    if (_permissionDenied) {
+    if (!_permissionGranted || _scanner == null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
@@ -320,31 +304,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 16),
               FilledButton.icon(
-                onPressed: _permissionPermanentlyDenied ? openAppSettings : _initCameraAndPermissions,
+                onPressed: _permissionPermanentlyDenied ? openAppSettings : _initPermissionsAndMountScanner,
                 icon: Icon(_permissionPermanentlyDenied ? Icons.settings : Icons.camera_alt),
                 label: Text(_permissionPermanentlyDenied ? 'Buka Pengaturan' : 'Izinkan Kamera'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (_cameraError != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, size: 44, color: Colors.redAccent),
-              const SizedBox(height: 12),
-              Text(_cameraError!, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13)),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: _restartCamera,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Muat Ulang Kamera'),
               ),
             ],
           ),
@@ -356,7 +318,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       fit: StackFit.expand,
       children: [
         MobileScanner(
-          controller: _scanner,
+          key: ValueKey('mobile_scanner_$_scannerInstanceKey'),
+          controller: _scanner!,
           onDetect: _handleBarcode,
           placeholderBuilder: (BuildContext context) {
             return Container(
@@ -398,7 +361,6 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             );
           },
         ),
-        // Subtle targeting viewfinder
         IgnorePointer(
           child: Center(
             child: Container(
@@ -489,7 +451,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   OutlinedButton.icon(
-                    onPressed: _cameraReady ? _toggleTorch : null,
+                    onPressed: _permissionGranted ? _toggleTorch : null,
                     icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off, size: 18),
                     label: Text(_torchOn ? 'Senter ON' : 'Senter'),
                   ),
