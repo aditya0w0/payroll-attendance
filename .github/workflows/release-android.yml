@@ -140,6 +140,7 @@ jobs:
                   body: notes,
                   draft: false,
                   prerelease: false,
+                  make_latest: "false",
                 }),
               });
               if (!createRes.ok) throw new Error(`Create release on ${repo} failed: ${await createRes.text()}`);
