@@ -37,15 +37,17 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: "Missing WebAuthn assertion response" }, { status: 400 });
     }
 
-    if (!userId && !identifier) {
-      return NextResponse.json({ error: "userId or identifier is required" }, { status: 400 });
-    }
-
     const ip = extractTrustedClientIp(req);
     const userAgent = req.headers.get("user-agent") || "Unknown Device";
     const hostHeader = req.headers.get("host");
+    const credentialLookupId =
+      typeof response?.id === "string" && response.id.trim().length > 0
+        ? response.id.trim()
+        : typeof response?.rawId === "string" && response.rawId.trim().length > 0
+        ? response.rawId.trim()
+        : null;
 
-    const user = userId
+    let user = userId
       ? await prisma.user.findUnique({
           where: { id: userId },
           include: {
@@ -69,8 +71,29 @@ export async function POST(req: Request) {
         })
       : null;
 
+    // Discoverable / usernameless Passkey login (e.g. after accidental app reinstall on Android)
+    if (!user && credentialLookupId) {
+      const boundDev = await prisma.deviceRegistration.findUnique({
+        where: { credentialId: credentialLookupId },
+        include: {
+          user: {
+            include: {
+              employeeProfile: true,
+              deviceRegistration: true,
+            },
+          },
+        },
+      });
+      if (boundDev?.isActive && boundDev.user) {
+        user = boundDev.user;
+      }
+    }
+
     if (!user) {
-      return NextResponse.json({ error: "User not found" }, { status: 404 });
+      return NextResponse.json(
+        { error: "Passkey tidak ditemukan atau sudah dicabut oleh Admin. Minta kode login baru dari Admin." },
+        { status: 404 }
+      );
     }
 
     if (user.status !== "ACTIVE") {
@@ -113,10 +136,18 @@ export async function POST(req: Request) {
     }
 
     // Issue authoritative session
-    await createSession(user.id, deviceFingerprint || verification.device.deviceFingerprint || "webauthn_passkey");
+    const sessionToken = await createSession(
+      user.id,
+      deviceFingerprint || verification.device.deviceFingerprint || "webauthn_passkey"
+    );
+
+    const wantsBearerToken =
+      req.headers.get("x-client-auth")?.toLowerCase() === "bearer" ||
+      /AiraPayEmployeeFlutter/i.test(userAgent);
 
     // Record Zero-Trust Audit Log
     await recordAuditLog({
+      organizationId: user.organizationId,
       actorId: user.id,
       actorRole: user.role,
       actorName: user.employeeProfile?.fullName || user.username,
@@ -137,6 +168,7 @@ export async function POST(req: Request) {
     return NextResponse.json({
       success: true,
       message: "Passkey verified successfully! Session established.",
+      ...(wantsBearerToken ? { token: sessionToken } : {}),
       role: user.role,
       redirectUrl: user.role === "OWNER" ? "/owner" : "/employee",
       user: {

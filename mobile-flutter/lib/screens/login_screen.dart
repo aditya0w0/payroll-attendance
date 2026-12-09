@@ -18,43 +18,51 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  bool _joinMode = false;
   bool _busy = false;
+  bool _passkeyBusy = false;
   String? _error;
 
-  final _idCtrl = TextEditingController();
-  final _passCtrl = TextEditingController();
-  final _joinCodeCtrl = TextEditingController();
-  final _nameCtrl = TextEditingController();
-  final _usernameCtrl = TextEditingController();
+  final _codeCtrl = TextEditingController();
 
   @override
   void dispose() {
-    _idCtrl.dispose();
-    _passCtrl.dispose();
-    _joinCodeCtrl.dispose();
-    _nameCtrl.dispose();
-    _usernameCtrl.dispose();
+    _codeCtrl.dispose();
     super.dispose();
   }
 
-  String _extractStoreJoinCode(String raw) {
-    final trimmed = raw.trim();
-    final uri = Uri.tryParse(trimmed);
-    if (uri != null && uri.queryParameters['code'] != null && uri.queryParameters['code']!.trim().isNotEmpty) {
-      return uri.queryParameters['code']!.trim().toUpperCase();
+  Future<void> _submitCode([String? overrideCode]) async {
+    final raw = (overrideCode ?? _codeCtrl.text).trim();
+    if (raw.length < 6) {
+      setState(() => _error = 'Masukkan kode login 8 karakter dari Admin (contoh: K7M4-9P2X) atau pindai QR.');
+      return;
     }
-    return trimmed.toUpperCase();
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await widget.auth.pairWithCode(raw);
+      if (mounted) widget.onAuthenticated();
+    } catch (e) {
+      if (mounted) setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
-  Future<void> _scanStoreCodeQr() async {
+  Future<void> _scanPairingQr() async {
     var camStatus = await Permission.camera.status;
     if (!camStatus.isGranted) {
       camStatus = await Permission.camera.request();
     }
     if (!mounted) return;
     if (!camStatus.isGranted) {
-      setState(() => _error = 'Izin kamera diperlukan untuk memindai QR Kode Toko.');
+      setState(() {
+        _error = camStatus.isPermanentlyDenied
+            ? 'Izin kamera ditolak permanen. Buka Pengaturan aplikasi untuk mengaktifkan kamera.'
+            : 'Izin kamera diperlukan untuk memindai QR Login dari Admin.';
+      });
       return;
     }
 
@@ -64,7 +72,7 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (ctx) {
         bool handled = false;
         return SizedBox(
-          height: MediaQuery.of(ctx).size.height * 0.65,
+          height: MediaQuery.of(ctx).size.height * 0.72,
           child: Column(
             children: [
               Padding(
@@ -72,9 +80,19 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Row(
                   children: [
                     const Expanded(
-                      child: Text(
-                        'Pindai QR Kode Toko',
-                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pindai QR Login dari Admin',
+                            style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                          ),
+                          SizedBox(height: 2),
+                          Text(
+                            'Arahkan ke QR Karyawan di aplikasi AiraPay Admin',
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ],
                       ),
                     ),
                     IconButton(
@@ -85,15 +103,43 @@ class _LoginScreenState extends State<LoginScreen> {
                 ),
               ),
               Expanded(
-                child: MobileScanner(
-                  onDetect: (capture) {
-                    if (handled || capture.barcodes.isEmpty) return;
-                    final val = capture.barcodes.first.rawValue;
-                    if (val != null && val.trim().isNotEmpty) {
-                      handled = true;
-                      Navigator.pop(ctx, val);
-                    }
-                  },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    MobileScanner(
+                      onDetect: (capture) {
+                        if (handled || capture.barcodes.isEmpty) return;
+                        final val = capture.barcodes.first.rawValue;
+                        if (val != null && val.trim().isNotEmpty) {
+                          handled = true;
+                          Navigator.pop(ctx, val.trim());
+                        }
+                      },
+                      errorBuilder: (BuildContext context, MobileScannerException error) {
+                        return Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'Kamera error (${error.errorCode.name}). Silakan ketik kode login secara manual.',
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                    IgnorePointer(
+                      child: Center(
+                        child: Container(
+                          width: 220,
+                          height: 220,
+                          decoration: BoxDecoration(
+                            border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -103,58 +149,37 @@ class _LoginScreenState extends State<LoginScreen> {
     );
 
     if (scanned != null && mounted) {
-      setState(() {
-        _joinMode = true;
-        _joinCodeCtrl.text = _extractStoreJoinCode(scanned);
-        _error = null;
-      });
+      await _submitCode(scanned);
     }
   }
 
-  Future<void> _submit() async {
-    if (_joinMode) {
-      if (_joinCodeCtrl.text.trim().length < 3 ||
-          _nameCtrl.text.trim().length < 2 ||
-          _usernameCtrl.text.trim().length < 3 ||
-          !_idCtrl.text.contains('@') ||
-          _passCtrl.text.length < 6) {
-        setState(() => _error = 'Lengkapi Kode Toko, Nama, Username (min. 3 karakter), Email, dan Password (min. 6 karakter).');
-        return;
-      }
-    } else if (_idCtrl.text.trim().isEmpty || _passCtrl.text.isEmpty) {
-      setState(() => _error = 'Masukkan email/username dan password.');
-      return;
-    }
+  Future<void> _loginPasskey() async {
     setState(() {
-      _busy = true;
+      _passkeyBusy = true;
       _error = null;
     });
     try {
-      if (_joinMode) {
-        await widget.auth.joinWithStoreCode(
-          joinCode: _joinCodeCtrl.text,
-          fullName: _nameCtrl.text,
-          username: _usernameCtrl.text,
-          email: _idCtrl.text,
-          password: _passCtrl.text,
-        );
-      } else {
-        await widget.auth.login(
-          identifier: _idCtrl.text,
-          password: _passCtrl.text,
-        );
-      }
+      await widget.auth.loginWithPasskey();
       if (mounted) widget.onAuthenticated();
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) {
+        final msg = e.toString();
+        setState(() {
+          _error = msg.contains('cancel') || msg.contains('Cancel')
+              ? 'Login Passkey dibatalkan.'
+              : msg;
+        });
+      }
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _passkeyBusy = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final anyBusy = _busy || _passkeyBusy;
+
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -187,7 +212,7 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
                             ),
                             Text(
-                              'Aplikasi Karyawan Native',
+                              'Masuk Tanpa Password (QR • Kode • Passkey)',
                               style: Theme.of(context).textTheme.bodySmall,
                             ),
                           ],
@@ -195,29 +220,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 16),
-                  Text(
-                    _joinMode
-                        ? 'Daftar karyawan baru dengan Kode Toko dari Owner.'
-                        : 'Masuk terlebih dahulu untuk membuka kamera Pindai QR absensi & rekap upah harian.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 18),
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('Masuk')),
-                      ButtonSegment(value: true, label: Text('Kode Toko')),
-                    ],
-                    selected: {_joinMode},
-                    onSelectionChanged: (s) => setState(() {
-                      _joinMode = s.first;
-                      _error = null;
-                    }),
-                  ),
-                  const SizedBox(height: 18),
+                  const SizedBox(height: 22),
+
                   if (_error != null)
                     Container(
-                      margin: const EdgeInsets.only(bottom: 14),
+                      margin: const EdgeInsets.only(bottom: 16),
                       padding: const EdgeInsets.all(12),
                       decoration: BoxDecoration(
                         color: cs.errorContainer,
@@ -225,68 +232,77 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       child: Text(_error!, style: TextStyle(color: cs.onErrorContainer, fontSize: 13)),
                     ),
-                  if (_joinMode) ...[
-                    TextField(
-                      controller: _joinCodeCtrl,
-                      textCapitalization: TextCapitalization.characters,
-                      decoration: InputDecoration(
-                        labelText: 'Kode Toko',
-                        hintText: 'Contoh: AIRA-1234',
-                        border: const OutlineInputBorder(),
-                        suffixIcon: IconButton(
-                          tooltip: 'Pindai QR Kode Toko',
-                          icon: const Icon(Icons.qr_code_scanner_rounded),
-                          onPressed: _busy ? null : _scanStoreCodeQr,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _nameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Nama Lengkap',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _usernameCtrl,
-                      decoration: const InputDecoration(
-                        labelText: 'Username',
-                        hintText: 'Contoh: budi.barista',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  TextField(
-                    controller: _idCtrl,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: InputDecoration(
-                      labelText: _joinMode ? 'Email' : 'Email atau Username',
-                      border: const OutlineInputBorder(),
+
+                  // 1. Primary Action: Scan Pairing QR from Admin
+                  SizedBox(
+                    height: 52,
+                    child: FilledButton.icon(
+                      onPressed: anyBusy ? null : _scanPairingQr,
+                      icon: const Icon(Icons.qr_code_scanner_rounded),
+                      label: const Text('Pindai QR Login dari Admin', style: TextStyle(fontWeight: FontWeight.w600)),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 18),
+
+                  Row(
+                    children: [
+                      const Expanded(child: Divider()),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Text('atau ketik kode', style: Theme.of(context).textTheme.bodySmall),
+                      ),
+                      const Expanded(child: Divider()),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+
+                  // 2. Manual 8-Character Pairing Code Input (Onboarding & Phone Switch)
                   TextField(
-                    controller: _passCtrl,
-                    obscureText: true,
+                    controller: _codeCtrl,
+                    enabled: !anyBusy,
+                    textCapitalization: TextCapitalization.characters,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: 2.0,
+                    ),
                     decoration: const InputDecoration(
-                      labelText: 'Password',
+                      labelText: 'Kode Login dari Admin',
+                      hintText: 'K7M4-9P2X',
                       border: OutlineInputBorder(),
                     ),
+                    onSubmitted: (_) => _submitCode(),
                   ),
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
-                    child: _busy
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : Text(_joinMode ? 'Gabung & Masuk' : 'Masuk'),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    height: 48,
+                    child: FilledButton.tonal(
+                      onPressed: anyBusy ? null : () => _submitCode(),
+                      child: _busy
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Text('Masuk dengan Kode'),
+                    ),
+                  ),
+
+                  const SizedBox(height: 22),
+                  const Divider(),
+                  const SizedBox(height: 16),
+
+                  // 3. Passkey Recovery (for accidental app uninstall/reinstall on same phone)
+                  SizedBox(
+                    height: 48,
+                    child: OutlinedButton.icon(
+                      onPressed: anyBusy ? null : _loginPasskey,
+                      icon: _passkeyBusy
+                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.fingerprint_rounded),
+                      label: const Text('Masuk dengan Passkey'),
+                    ),
                   ),
                   const SizedBox(height: 12),
                   Text(
-                    'Kamera Pindai QR absensi akan aktif di tab Pindai QR setelah Anda masuk.',
+                    'Hapus aplikasi secara tidak sengaja? Gunakan Passkey untuk masuk kembali.\nGanti HP baru? Minta Kode Ganti HP ke Admin.',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),

@@ -118,6 +118,15 @@ export function getWebAuthnConfig(hostHeader?: string | null): WebAuthnConfig {
     origins.push(`https://${vercelUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`);
   }
 
+  // Include native Android APK WebAuthn origin(s) for Credential Manager Passkeys
+  origins.push("android:apk-key-hash:inunoxrHoMY535cazKY6gJjJa0gB3u51S3iKrRLgwdc");
+  if (process.env.ANDROID_APK_ORIGINS) {
+    for (const extra of process.env.ANDROID_APK_ORIGINS.split(",")) {
+      const cleaned = extra.trim();
+      if (cleaned) origins.push(cleaned);
+    }
+  }
+
   // Only allow localhost origins in non-production environments
   if (process.env.NODE_ENV !== "production") {
     origins.push("http://localhost:3000");
@@ -132,7 +141,7 @@ export function getWebAuthnConfig(hostHeader?: string | null): WebAuthnConfig {
     "ALLOW_WITH_FLAG";
 
   return {
-    rpName: "CyberGuard Workforce Attendance",
+    rpName: "AiraPay Attendance",
     rpId,
     expectedOrigin: uniqueOrigins.length === 1 ? uniqueOrigins[0] : uniqueOrigins,
     syncPolicy,
@@ -208,7 +217,7 @@ export async function createPasskeyRegistrationOptions(
     authenticatorSelection: {
       authenticatorAttachment: "platform", // Enforce platform biometric authenticator
       userVerification: "required",       // Enforce PIN/Biometric verification
-      residentKey: "preferred",
+      residentKey: "required",            // Discoverable Passkey (enables 1-tap recovery after app reinstall)
     },
   });
 
@@ -586,6 +595,37 @@ export async function createPasskeyAuthenticationOptions(
 }
 
 /**
+ * Generates usernameless/discoverable WebAuthn authentication options for 1-tap
+ * Passkey recovery after an employee accidentally deletes & reinstalls the app.
+ */
+export async function createDiscoverablePasskeyAuthOptions(hostHeader?: string | null) {
+  const config = getWebAuthnConfig(hostHeader);
+
+  const options = await generateAuthenticationOptions({
+    rpID: config.rpId,
+    allowCredentials: [],
+    userVerification: "required",
+  });
+
+  await prisma.webAuthnChallenge.upsert({
+    where: { challenge: options.challenge },
+    update: {
+      userId: null,
+      purpose: "AUTHENTICATION",
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    },
+    create: {
+      challenge: options.challenge,
+      userId: null,
+      purpose: "AUTHENTICATION",
+      expiresAt: new Date(Date.now() + 5 * 60 * 1000),
+    },
+  });
+
+  return options;
+}
+
+/**
  * Verifies WebAuthn authentication assertion (Zero-Lockout Recovery).
  */
 export async function verifyPasskeyAuthentication(
@@ -621,14 +661,14 @@ export async function verifyPasskeyAuthentication(
     ? await prisma.webAuthnChallenge.findFirst({
         where: {
           challenge: authClientChallenge,
-          userId: user.id,
+          OR: [{ userId: user.id }, { userId: null }],
           purpose: "AUTHENTICATION",
           expiresAt: { gt: now },
         },
       })
     : await prisma.webAuthnChallenge.findFirst({
         where: {
-          userId: user.id,
+          OR: [{ userId: user.id }, { userId: null }],
           purpose: "AUTHENTICATION",
           expiresAt: { gt: now },
         },

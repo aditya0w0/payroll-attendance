@@ -1,17 +1,19 @@
 import { NextRequest, NextResponse } from "next/server";
 import bcrypt from "bcryptjs";
+import crypto from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { requireOwnerOrgId } from "@/lib/tenant";
+import { issueEmployeePairingCode } from "@/lib/pairing-code";
 
 const createEmployeeSchema = z.object({
   fullName: z.string().min(2, "Full name must be at least 2 characters"),
-  employeeId: z.string().min(2, "Employee ID is required"),
-  username: z.string().min(3, "Username must be at least 3 characters"),
-  email: z.string().email("Valid email is required"),
-  initialPassword: z.string().min(6, "Password must be at least 6 characters"),
+  employeeId: z.string().trim().min(2).optional(),
+  username: z.string().trim().min(3).optional(),
+  email: z.string().trim().email().optional(),
+  initialPassword: z.string().min(6).optional(),
   dailySalary: z
     .number()
     .int()
@@ -83,10 +85,6 @@ export async function POST(req: NextRequest) {
 
     const {
       fullName,
-      employeeId,
-      username,
-      email,
-      initialPassword,
       dailySalary,
       shiftId,
       employmentStatus,
@@ -94,10 +92,24 @@ export async function POST(req: NextRequest) {
       bankAccount,
     } = result.data;
 
-    const orgId = current.user.organizationId;
+    const orgId = await requireOwnerOrgId(current.user);
     if (!orgId) {
       return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
     }
+
+    const suffix = crypto.randomBytes(3).toString("hex");
+    const slugBase =
+      fullName
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, ".")
+        .replace(/^\.+|\.+$/g, "")
+        .slice(0, 20) || "staff";
+    const employeeId = result.data.employeeId?.trim() || `EMP-${suffix.toUpperCase()}`;
+    const username = result.data.username?.trim().toLowerCase() || `${slugBase}.${suffix}`;
+    const email = result.data.email?.trim().toLowerCase() || `${username}@employee.airapay.internal`;
+    const initialPassword =
+      result.data.initialPassword || crypto.randomBytes(24).toString("base64url");
 
     // Verify shiftId belongs to caller's tenant (prevents cross-tenant FK binding)
     const validShift = await prisma.shift.findFirst({
@@ -137,7 +149,7 @@ export async function POST(req: NextRequest) {
 
     const passwordHash = await bcrypt.hash(initialPassword, 10);
 
-    const newEmployee = await prisma.$transaction(async (tx) => {
+    const { newEmployee, pairingCode } = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
         data: {
           organizationId: orgId,
@@ -175,11 +187,19 @@ export async function POST(req: NextRequest) {
         });
       }
 
-      return user;
+      const issuedCode = await issueEmployeePairingCode(tx, {
+        organizationId: orgId,
+        userId: user.id,
+        issuedByUserId: current.user.id,
+        purpose: "ONBOARDING",
+      });
+
+      return { newEmployee: user, pairingCode: issuedCode };
     });
 
     // Zero-Trust Audit Log
     await recordAuditLog({
+      organizationId: orgId,
       actorId: current.user.id,
       actorRole: "OWNER",
       actorName: current.user.username,
@@ -189,19 +209,20 @@ export async function POST(req: NextRequest) {
       newValues: {
         fullName,
         employeeId,
-        username,
-        email,
+        position: position || null,
         dailySalary,
         shiftId,
         employmentStatus,
+        pairingPurpose: pairingCode.purpose,
       },
-      reason: "Owner registered new employee profile",
+      reason: "Owner registered new employee profile and generated passwordless onboarding login code",
     });
 
     return NextResponse.json({
       success: true,
       message: `Employee ${fullName} created successfully!`,
       employee: newEmployee.employeeProfile,
+      pairingCode,
     });
   } catch (error: any) {
     console.error("Create employee error:", error);

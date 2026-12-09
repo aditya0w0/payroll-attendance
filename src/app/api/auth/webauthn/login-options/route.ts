@@ -1,16 +1,25 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { createPasskeyAuthenticationOptions } from "@/lib/webauthn";
+import {
+  createDiscoverablePasskeyAuthOptions,
+  createPasskeyAuthenticationOptions,
+} from "@/lib/webauthn";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Common handler to generate WebAuthn authentication options.
- * Accepts user identifier via query parameter or JSON body.
+ * - With identifier: scoped to that employee's registered Passkey credential.
+ * - Without identifier: usernameless/discoverable Passkey challenge for 1-tap Android/iOS recovery.
  */
 async function handleLoginOptions(identifier: string | null | undefined, hostHeader: string | null) {
   if (!identifier || typeof identifier !== "string" || !identifier.trim()) {
-    return NextResponse.json({ error: "Identifier is required" }, { status: 400 });
+    const options = await createDiscoverablePasskeyAuthOptions(hostHeader);
+    return NextResponse.json({
+      ...options,
+      options,
+      discoverable: true,
+    });
   }
 
   const cleanId = identifier.trim().toLowerCase();

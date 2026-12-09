@@ -46,6 +46,7 @@ class _HomeShellState extends State<HomeShell> {
     if (_index == 0) {
       body = DashboardScreen(
         key: ValueKey('dash_$_dashboardVersion'),
+        auth: widget.auth,
         attendance: widget.attendance,
         onOpenScan: _openScanner,
       );

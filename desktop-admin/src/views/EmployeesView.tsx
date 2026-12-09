@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import QRCode from "qrcode";
-import { ChevronDown, ChevronUp, Copy, Pencil, Plus, RefreshCw, Search, Shield } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, KeyRound, Pencil, Plus, RefreshCw, Search, Shield } from "lucide-react";
 import type {
   AccountStatus,
   EmployeeItem,
@@ -9,6 +9,7 @@ import type {
   ShiftItem,
 } from "@/domain/models";
 import { employeeService, organizationService, shiftPolicyService } from "@/services";
+import type { EmployeePairingCode } from "@/services/employeeService";
 import { DomainError } from "@/core/errors";
 import { useAuth } from "@/state/AuthContext";
 import { usePreferences } from "@/state/PreferencesContext";
@@ -78,7 +79,15 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
   const [showLoginFields, setShowLoginFields] = useState(false);
   const [editing, setEditing] = useState<EmployeeItem | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [issuingPairingForId, setIssuingPairingForId] = useState<string | null>(null);
+  const [pairingModal, setPairingModal] = useState<{
+    employeeId: string;
+    employeeName: string;
+    employeeCode: string;
+    pairingCode: EmployeePairingCode;
+  } | null>(null);
   const inviteCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pairingCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Create form state (6 primary mockup fields + optional login credentials)
   const [fullName, setFullName] = useState("");
@@ -157,6 +166,15 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     }).catch(() => {});
   }, [createOpen, createTab, portalUrl]);
 
+  useEffect(() => {
+    if (!pairingModal || !pairingCanvasRef.current) return;
+    QRCode.toCanvas(pairingCanvasRef.current, pairingModal.pairingCode.qrPayload, {
+      width: 196,
+      margin: 2,
+      color: { dark: "#1D1D1F", light: "#FFFFFF" },
+    }).catch(() => {});
+  }, [pairingModal]);
+
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return employees;
@@ -184,33 +202,52 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     }
   };
 
+  const handleIssuePairingCode = async (emp: { id: string; fullName: string; employeeId: string }) => {
+    setIssuingPairingForId(emp.id);
+    try {
+      const res = await employeeService.issuePairingCode(emp.id);
+      setPairingModal({
+        employeeId: emp.id,
+        employeeName: res.employee.fullName,
+        employeeCode: res.employee.employeeId,
+        pairingCode: res.pairingCode,
+      });
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setIssuingPairingForId(null);
+    }
+  };
+
+  const handleCopyPairingCode = async () => {
+    if (!pairingModal) return;
+    const formatted = pairingModal.pairingCode.formattedCode;
+    try {
+      await navigator.clipboard.writeText(formatted);
+      showToast(
+        isId ? `Kode login ${formatted} disalin.` : `Login code ${formatted} copied.`,
+        "success"
+      );
+    } catch {
+      showToast(formatted, "info");
+    }
+  };
+
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmitting(true);
     try {
       const cleanName = fullName.trim();
-      const slugBase =
-        cleanName
-          .toLowerCase()
-          .replace(/[^a-z0-9]+/g, ".")
-          .replace(/^\.+|\.+$/g, "") || "staff";
-      const randTag = Math.floor(100 + Math.random() * 900);
-      const nextCode =
-        employeeCode.trim() ||
-        `EMP-${String(employees.length + 1).padStart(3, "0")}`;
-      const nextUsername = username.trim() || `${slugBase}.${randTag}`;
-      const nextEmail = email.trim() || `${nextUsername}@airapay.local`;
-      const nextPassword = initialPassword.trim() || `AiraPay#${randTag}9`;
       const parsedAmount = parseInt(salaryInput.replace(/[^0-9]/g, ""), 10) || 0;
       const computedDailySalary =
         salaryScheme === "MONTHLY" ? Math.round(parsedAmount / 22) : parsedAmount;
 
-      await employeeService.create({
+      const created = await employeeService.create({
         fullName: cleanName,
-        employeeId: nextCode,
-        username: nextUsername,
-        email: nextEmail,
-        initialPassword: nextPassword,
+        ...(employeeCode.trim() ? { employeeId: employeeCode.trim() } : {}),
+        ...(username.trim() ? { username: username.trim() } : {}),
+        ...(email.trim() ? { email: email.trim() } : {}),
+        ...(initialPassword.trim() ? { initialPassword: initialPassword.trim() } : {}),
         dailySalary: computedDailySalary,
         shiftId: shiftId || shifts[0]?.id || "",
         employmentStatus,
@@ -230,6 +267,15 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
       setInitialPassword("");
       setShowLoginFields(false);
       showToast(t.employees.createdSuccess, "success");
+
+      if (created.pairingCode && created.employee) {
+        setPairingModal({
+          employeeId: created.employee.id,
+          employeeName: created.employee.fullName || cleanName,
+          employeeCode: created.employee.employeeId || "",
+          pairingCode: created.pairingCode,
+        });
+      }
       await load();
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
@@ -418,9 +464,37 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                       </td>
 
                       <td className="py-3.5 px-5 text-right">
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(emp)}>
-                          <Pencil className="w-3.5 h-3.5" />
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            loading={issuingPairingForId === emp.id}
+                            onClick={() => void handleIssuePairingCode(emp)}
+                            title={
+                              dev?.isActive
+                                ? isId
+                                  ? "Buat Kode Ganti HP / Login"
+                                  : "Generate Phone-Switch Login Code"
+                                : isId
+                                ? "Tampilkan QR & Kode Login Karyawan"
+                                : "Show Employee Pairing QR & Code"
+                            }
+                          >
+                            <KeyRound className="w-3.5 h-3.5" />
+                            <span>
+                              {dev?.isActive
+                                ? isId
+                                  ? "Ganti HP"
+                                  : "Switch Phone"
+                                : isId
+                                ? "Kode Login"
+                                : "Login Code"}
+                            </span>
+                          </Button>
+                          <Button size="sm" variant="ghost" onClick={() => openEdit(emp)}>
+                            <Pencil className="w-3.5 h-3.5" />
+                          </Button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -447,7 +521,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 {t.app.cancel}
               </Button>
               <Button type="submit" form="create-emp-form" variant="primary" loading={submitting}>
-                {isId ? "Simpan Karyawan" : "Save Employee"}
+                {isId ? "Simpan & Buat Kode Login" : "Save & Generate Login Code"}
               </Button>
             </>
           )
@@ -832,6 +906,107 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             />
           </div>
         </form>
+      </Sheet>
+
+      {/* Passwordless Employee Pairing QR & Code Sheet (Onboarding + Phone Switch) */}
+      <Sheet
+        open={Boolean(pairingModal)}
+        onClose={() => setPairingModal(null)}
+        title={
+          pairingModal?.pairingCode.purpose === "DEVICE_SWITCH"
+            ? isId
+              ? "Kode Login Ganti HP Karyawan"
+              : "Employee Phone-Switch Login Code"
+            : isId
+            ? "QR & Kode Login Karyawan Baru"
+            : "New Employee Pairing QR & Code"
+        }
+        footer={
+          <Button variant="primary" className="w-full" onClick={() => setPairingModal(null)}>
+            {isId ? "Selesai" : "Done"}
+          </Button>
+        }
+      >
+        {pairingModal && (
+          <div className="space-y-4 text-center pt-1">
+            <div className="flex items-center justify-center gap-2 flex-wrap">
+              <span className="text-[15px] font-semibold text-[var(--hig-text)]">
+                {pairingModal.employeeName}
+              </span>
+              {pairingModal.employeeCode && (
+                <Badge tone="neutral">{pairingModal.employeeCode}</Badge>
+              )}
+              <Badge
+                tone={pairingModal.pairingCode.purpose === "DEVICE_SWITCH" ? "orange" : "green"}
+              >
+                {pairingModal.pairingCode.purpose === "DEVICE_SWITCH"
+                  ? isId
+                    ? "Ganti HP · Berlaku 15 menit"
+                    : "Phone Switch · 15 min TTL"
+                  : isId
+                  ? "Onboarding · Berlaku 24 jam"
+                  : "Onboarding · 24h TTL"}
+              </Badge>
+            </div>
+
+            <p className="text-[12.5px] text-[var(--hig-text-secondary)] leading-relaxed">
+              {pairingModal.pairingCode.purpose === "DEVICE_SWITCH"
+                ? isId
+                  ? "Minta karyawan buka aplikasi AiraPay di HP barunya lalu pindai QR ini atau masukkan kode di bawah. Perangkat lama & Passkey lama akan langsung dicabut otomatis."
+                  : "Ask the employee to open AiraPay on their new phone and scan this QR or enter the code below. Their old phone & Passkey will be revoked immediately."
+                : isId
+                ? "Minta karyawan buka aplikasi AiraPay di HP lalu pilih Pindai QR Login atau masukkan kode di bawah. Setelah masuk, mereka bisa mengaktifkan Passkey untuk pemulihan instan jika aplikasi terhapus."
+                : "Ask the employee to open AiraPay on their phone and tap Scan Login QR or enter the code below. Once signed in, they can enable Passkey for instant recovery if they reinstall the app."}
+            </p>
+
+            <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-[var(--hig-border)] shadow-xs">
+              <canvas ref={pairingCanvasRef} className="rounded-md" />
+              <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                <div className="w-8 h-8 rounded-lg bg-[var(--hig-accent)] text-white flex items-center justify-center shadow-sm ring-2 ring-white">
+                  <KeyRound className="w-4 h-4 stroke-[2.2]" />
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] flex items-center justify-between gap-3 text-left">
+              <div>
+                <div className="text-[11px] text-[var(--hig-text-secondary)]">
+                  {isId ? "Kode Login Sekali Pakai" : "Single-Use Login Code"}
+                </div>
+                <div className="text-[20px] font-bold tracking-widest text-[var(--hig-accent)] font-mono tabular-nums">
+                  {pairingModal.pairingCode.formattedCode}
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  loading={issuingPairingForId === pairingModal.employeeId}
+                  onClick={() =>
+                    void handleIssuePairingCode({
+                      id: pairingModal.employeeId,
+                      fullName: pairingModal.employeeName,
+                      employeeId: pairingModal.employeeCode,
+                    })
+                  }
+                  title={isId ? "Buat kode baru" : "Regenerate code"}
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  size="sm"
+                  onClick={() => void handleCopyPairingCode()}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{isId ? "Salin" : "Copy"}</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
       </Sheet>
     </div>
   );

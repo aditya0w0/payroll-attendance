@@ -1,13 +1,16 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 
 class DashboardScreen extends StatefulWidget {
+  final AuthService auth;
   final AttendanceService attendance;
   final VoidCallback onOpenScan;
 
   const DashboardScreen({
     super.key,
+    required this.auth,
     required this.attendance,
     required this.onOpenScan,
   });
@@ -19,6 +22,7 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _data;
   bool _loading = true;
+  bool _enrollingPasskey = false;
   String? _error;
 
   final _idr = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
@@ -44,6 +48,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  Future<void> _enrollPasskey() async {
+    setState(() => _enrollingPasskey = true);
+    try {
+      await widget.auth.enrollPasskey();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Passkey pemulihan aktif! Jika aplikasi terhapus, Anda bisa masuk kembali dengan 1 ketukan.'),
+        ),
+      );
+      await _load();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Gagal mengaktifkan Passkey: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _enrollingPasskey = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_loading) return const Center(child: CircularProgressIndicator());
@@ -66,6 +91,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final emp = (_data?['employee'] as Map<String, dynamic>?) ?? {};
     final shift = (emp['shift'] as Map<String, dynamic>?) ?? {};
     final today = (_data?['today'] as Map<String, dynamic>?) ?? {};
+    final security = (_data?['security'] as Map<String, dynamic>?) ?? {};
+    final hasPasskey = security['hasPasskey'] == true;
     final state = today['state']?.toString() ?? 'NOT_CHECKED_IN';
     final active = today['activeRecord'] as Map<String, dynamic>?;
 
@@ -115,6 +142,69 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                 ],
               ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: hasPasskey
+                  ? const Row(
+                      children: [
+                        Icon(Icons.verified_user_rounded, color: Color(0xFF16A34A), size: 22),
+                        SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('Passkey Pemulihan Aktif',
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                              SizedBox(height: 2),
+                              Text(
+                                'Jika aplikasi terhapus tidak sengaja, Anda bisa masuk kembali langsung dengan Passkey.',
+                                style: TextStyle(fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Row(
+                          children: [
+                            Icon(Icons.fingerprint_rounded, size: 22),
+                            SizedBox(width: 8),
+                            Expanded(
+                              child: Text('Aktifkan Passkey Pemulihan',
+                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Simpan Passkey perangkat ini agar Anda tetap bisa masuk kembali tanpa minta kode ke Admin jika aplikasi tidak sengaja terhapus.',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          width: double.infinity,
+                          height: 44,
+                          child: OutlinedButton.icon(
+                            onPressed: _enrollingPasskey ? null : _enrollPasskey,
+                            icon: _enrollingPasskey
+                                ? const SizedBox(
+                                    width: 16,
+                                    height: 16,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.key_rounded, size: 18),
+                            label: Text(_enrollingPasskey ? 'Menyimpan Passkey...' : 'Aktifkan Passkey Sekarang'),
+                          ),
+                        ),
+                      ],
+                    ),
             ),
           ),
         ],

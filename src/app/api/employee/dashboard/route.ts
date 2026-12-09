@@ -115,6 +115,10 @@ export async function GET(req: Request) {
       hasBssidFallback: Boolean(
         officeCfg?.allowBssidFallback && officeCfg?.officeWifiBssids?.trim()
       ),
+      hasPasskey: Boolean(
+        current.user.deviceRegistration?.credentialId &&
+          current.user.deviceRegistration?.isActive
+      ),
     },
     employee: {
       id: employee.id,

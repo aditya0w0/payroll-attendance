@@ -1,12 +1,21 @@
 import { getTransport, type ITransport } from "@/core/transport";
 import type { AccountStatus, EmployeeItem, EmploymentStatus } from "@/domain/models";
 
+export interface EmployeePairingCode {
+  id: string;
+  code: string;
+  formattedCode: string;
+  qrPayload: string;
+  purpose: "ONBOARDING" | "DEVICE_SWITCH";
+  expiresAt: string;
+}
+
 export interface CreateEmployeeInput {
   fullName: string;
-  employeeId: string;
-  username: string;
-  email: string;
-  initialPassword: string;
+  employeeId?: string;
+  username?: string;
+  email?: string;
+  initialPassword?: string;
   dailySalary: number;
   shiftId: string;
   employmentStatus: EmploymentStatus;
@@ -36,11 +45,25 @@ export class EmployeeService {
     return res.employees;
   }
 
-  create(input: CreateEmployeeInput): Promise<{ employee: EmployeeItem }> {
-    return this.transport.request<{ employee: EmployeeItem }>({
+  create(input: CreateEmployeeInput): Promise<{ employee: EmployeeItem; pairingCode?: EmployeePairingCode }> {
+    return this.transport.request<{ employee: EmployeeItem; pairingCode?: EmployeePairingCode }>({
       method: "POST",
       path: "/api/owner/employees",
       body: input,
+    });
+  }
+
+  issuePairingCode(
+    id: string,
+    purpose?: "ONBOARDING" | "DEVICE_SWITCH"
+  ): Promise<{
+    employee: { id: string; fullName: string; employeeId: string; position?: string | null };
+    pairingCode: EmployeePairingCode;
+  }> {
+    return this.transport.request({
+      method: "POST",
+      path: `/api/owner/employees/${encodeURIComponent(id)}/pairing-code`,
+      body: purpose ? { purpose } : {},
     });
   }
 

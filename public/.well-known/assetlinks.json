@@ -1,0 +1,15 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls",
+      "delegate_permission/common.get_login_creds"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.airapay.airapay_employee",
+      "sha256_cert_fingerprints": [
+        "8A:7B:A7:A3:1A:C7:A0:C6:39:DF:97:1A:CC:A6:3A:80:98:C9:6B:48:01:DE:EE:75:4B:78:8A:AD:12:E0:C1:D7"
+      ]
+    }
+  }
+]

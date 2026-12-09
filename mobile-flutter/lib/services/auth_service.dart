@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:credential_manager/credential_manager.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:local_auth/local_auth.dart';
 import '../core/api_client.dart';
@@ -6,8 +7,18 @@ import '../core/api_client.dart';
 class AuthService {
   final ApiClient api;
   final LocalAuthentication _localAuth = LocalAuthentication();
+  final CredentialManager _credentialManager = CredentialManager();
+  bool _cmInitialized = false;
 
   AuthService(this.api);
+
+  Future<void> _ensureCredentialManagerReady() async {
+    if (_cmInitialized) return;
+    if (_credentialManager.isSupportedPlatform) {
+      await _credentialManager.init(preferImmediatelyAvailableCredentials: false);
+    }
+    _cmInitialized = true;
+  }
 
   Future<String> _resolveDeviceName() async {
     final info = DeviceInfoPlugin();
@@ -24,6 +35,12 @@ class AuthService {
     return 'AiraPay Mobile';
   }
 
+  String _resolvePlatformName() {
+    if (Platform.isAndroid) return 'Android';
+    if (Platform.isIOS) return 'iOS';
+    return 'Mobile';
+  }
+
   Future<bool> hasSession() async {
     final token = await api.getToken();
     if (token == null || token.isEmpty) return false;
@@ -36,31 +53,27 @@ class AuthService {
     }
   }
 
-  Future<Map<String, dynamic>> login({
-    required String identifier,
-    required String password,
-  }) async {
+  /// Passwordless Employee Pairing & Phone-Switch Login via single-use Admin Code or QR.
+  Future<Map<String, dynamic>> pairWithCode(String rawCodeOrQr) async {
+    final clean = rawCodeOrQr.trim();
+    if (clean.isEmpty) {
+      throw ApiException(statusCode: 400, message: 'Masukkan kode login atau pindai QR dari Admin.');
+    }
+
     final fp = await api.getOrCreateDeviceFingerprint();
     final deviceName = await _resolveDeviceName();
     final res = await api.request(
       'POST',
-      '/api/auth/login',
+      '/api/auth/pair',
       authenticated: false,
       body: {
-        'identifier': identifier.trim(),
-        'password': password,
+        'code': clean,
         'deviceFingerprint': fp,
         'deviceName': deviceName,
+        'platform': _resolvePlatformName(),
       },
     );
-    if (res['requiresWebAuthn'] == true) {
-      throw ApiException(
-        statusCode: 403,
-        code: 'REQUIRES_WEBAUTHN',
-        message:
-            'Akun ini terikat Passkey web (${res['boundDeviceName'] ?? 'Perangkat Resmi'}). Masuk melalui PWA browser atau minta Owner mereset pengikatan perangkat.',
-      );
-    }
+
     final token = res['token']?.toString();
     if (token == null || token.isEmpty) {
       throw ApiException(statusCode: 500, message: 'Server tidak mengembalikan token sesi.');
@@ -69,31 +82,99 @@ class AuthService {
     return res;
   }
 
-  Future<Map<String, dynamic>> joinWithStoreCode({
-    required String joinCode,
-    required String fullName,
-    required String username,
-    required String email,
-    required String password,
-  }) async {
-    final cleanEmail = email.trim().toLowerCase();
-    final cleanUsername = username.trim().isNotEmpty
-        ? username.trim().toLowerCase()
-        : cleanEmail.split('@').first.replaceAll(RegExp(r'[^a-z0-9._-]'), '').padRight(3, '0');
-    await api.request(
+  /// Enrolls a native FIDO2 Passkey in Android Credential Manager / iOS Keychain
+  /// so the employee can recover their account in 1 tap if they accidentally delete the app.
+  Future<Map<String, dynamic>> enrollPasskey() async {
+    await _ensureCredentialManagerReady();
+    if (!_credentialManager.isSupportedPlatform) {
+      throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
+    }
+
+    final options = await api.request('GET', '/api/auth/webauthn/register-options');
+    final creationOptions = CredentialCreationOptions.fromJson(options);
+
+    final publicKeyCredential = await _credentialManager.savePasskeyCredentials(
+      request: creationOptions,
+    );
+
+    final fp = await api.getOrCreateDeviceFingerprint();
+    final deviceName = await _resolveDeviceName();
+    final payload = Map<String, dynamic>.from(publicKeyCredential.toJson());
+
+    return api.request(
       'POST',
-      '/api/join',
-      authenticated: false,
+      '/api/auth/webauthn/register-verify',
       body: {
-        'joinCode': joinCode.trim().toUpperCase(),
-        'fullName': fullName.trim(),
-        'username': cleanUsername,
-        'email': cleanEmail,
-        'password': password,
+        'response': payload,
+        'deviceFingerprint': fp,
+        'deviceName': deviceName,
       },
     );
-    // Automatically sign in to bind this physical device and obtain a Bearer token
-    return login(identifier: cleanEmail, password: password);
+  }
+
+  /// Usernameless 1-tap Passkey recovery login (for accidental app uninstall/reinstall on same phone).
+  Future<Map<String, dynamic>> loginWithPasskey() async {
+    await _ensureCredentialManagerReady();
+    if (!_credentialManager.isSupportedPlatform) {
+      throw ApiException(
+        statusCode: 400,
+        message: 'Passkey tidak didukung di perangkat ini. Minta kode login ke Admin.',
+      );
+    }
+
+    final optionsRes = await api.request(
+      'POST',
+      '/api/auth/webauthn/login-options',
+      authenticated: false,
+      body: {},
+    );
+    final challenge = optionsRes['challenge']?.toString();
+    final rpId = optionsRes['rpId']?.toString();
+    if (challenge == null || challenge.isEmpty || rpId == null || rpId.isEmpty) {
+      throw ApiException(statusCode: 500, message: 'Gagal memuat tantangan Passkey dari server.');
+    }
+
+    final credentials = await _credentialManager.getCredentials(
+      passKeyOption: CredentialLoginOptions(
+        challenge: challenge,
+        rpId: rpId,
+        userVerification: 'required',
+        conditionalUI: false,
+      ),
+      fetchOptions: FetchOptionsAndroid(
+        passKey: true,
+        passwordCredential: false,
+        googleCredential: false,
+      ),
+    );
+
+    final passkeyCred = credentials.passKey;
+    if (passkeyCred == null) {
+      throw ApiException(
+        statusCode: 404,
+        message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+      );
+    }
+
+    final fp = await api.getOrCreateDeviceFingerprint();
+    final deviceName = await _resolveDeviceName();
+    final verifyRes = await api.request(
+      'POST',
+      '/api/auth/webauthn/login-verify',
+      authenticated: false,
+      body: {
+        'response': passkeyCred.toJson(),
+        'deviceFingerprint': fp,
+        'deviceName': deviceName,
+      },
+    );
+
+    final token = verifyRes['token']?.toString();
+    if (token == null || token.isEmpty) {
+      throw ApiException(statusCode: 500, message: 'Verifikasi Passkey berhasil, namun token sesi kosong.');
+    }
+    await api.saveToken(token);
+    return verifyRes;
   }
 
   Future<bool> verifyLocalBiometric() async {
