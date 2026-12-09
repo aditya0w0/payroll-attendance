@@ -32,8 +32,8 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _submitCode([String? overrideCode]) async {
     final raw = (overrideCode ?? _codeCtrl.text).trim();
-    if (raw.length < 6) {
-      setState(() => _error = 'Masukkan kode login 8 karakter dari Admin (contoh: K7M4-9P2X) atau pindai QR.');
+    if (raw.length < 3) {
+      setState(() => _error = 'Masukkan kode toko / kode login dari Admin atau pindai QR.');
       return;
     }
 
@@ -42,12 +42,169 @@ class _LoginScreenState extends State<LoginScreen> {
       _error = null;
     });
     try {
-      await widget.auth.pairWithCode(raw);
-      if (mounted) widget.onAuthenticated();
+      final res = await widget.auth.pairWithCode(raw);
+      if (!mounted) return;
+      if (res['requiresProfile'] == true) {
+        setState(() => _busy = false);
+        await _promptNewEmployeeRegistration(res);
+        return;
+      }
+      widget.onAuthenticated();
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _promptNewEmployeeRegistration(Map<String, dynamic> storeInfo) async {
+    final joinCode = storeInfo['joinCode']?.toString() ?? '';
+    final org = (storeInfo['organization'] as Map<String, dynamic>?) ?? {};
+    final orgName = org['name']?.toString() ?? 'Toko AiraPay';
+    final shifts = (storeInfo['shifts'] as List<dynamic>? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .toList();
+
+    final nameCtrl = TextEditingController();
+    final posCtrl = TextEditingController();
+    String? selectedShiftId = shifts.isNotEmpty ? shifts.first['id']?.toString() : null;
+    String? dialogError;
+    bool submitting = false;
+
+    final joined = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Daftar Karyawan Baru',
+                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Bergabung ke $orgName ($joinCode) tanpa password.',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 16),
+                  if (dialogError != null)
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 12),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: Theme.of(ctx).colorScheme.errorContainer,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        dialogError!,
+                        style: TextStyle(
+                          color: Theme.of(ctx).colorScheme.onErrorContainer,
+                          fontSize: 12.5,
+                        ),
+                      ),
+                    ),
+                  TextField(
+                    controller: nameCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Nama Lengkap',
+                      hintText: 'Contoh: Budi Santoso',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: posCtrl,
+                    textCapitalization: TextCapitalization.words,
+                    decoration: const InputDecoration(
+                      labelText: 'Posisi (opsional)',
+                      hintText: 'Contoh: Barista / Kasir',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  if (shifts.length > 1) ...[
+                    const SizedBox(height: 12),
+                    DropdownButtonFormField<String>(
+                      initialValue: selectedShiftId,
+                      decoration: const InputDecoration(
+                        labelText: 'Shift Kerja',
+                        border: OutlineInputBorder(),
+                      ),
+                      items: shifts
+                          .map(
+                            (s) => DropdownMenuItem<String>(
+                              value: s['id']?.toString(),
+                              child: Text('${s['name'] ?? 'Shift'} (${s['startTime'] ?? ''} - ${s['endTime'] ?? ''})'),
+                            ),
+                          )
+                          .toList(),
+                      onChanged: (v) => setModalState(() => selectedShiftId = v),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    height: 48,
+                    child: FilledButton(
+                      onPressed: submitting
+                          ? null
+                          : () async {
+                              if (nameCtrl.text.trim().length < 2) {
+                                setModalState(() => dialogError = 'Masukkan nama lengkap minimal 2 karakter.');
+                                return;
+                              }
+                              setModalState(() {
+                                submitting = true;
+                                dialogError = null;
+                              });
+                              try {
+                                await widget.auth.pairWithCode(
+                                  joinCode,
+                                  fullName: nameCtrl.text.trim(),
+                                  position: posCtrl.text.trim(),
+                                  shiftId: selectedShiftId,
+                                );
+                                if (ctx.mounted) Navigator.pop(ctx, true);
+                              } catch (e) {
+                                setModalState(() {
+                                  submitting = false;
+                                  dialogError = e.toString();
+                                });
+                              }
+                            },
+                      child: submitting
+                          ? const SizedBox(
+                              width: 20,
+                              height: 20,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Gabung & Masuk'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    nameCtrl.dispose();
+    posCtrl.dispose();
+
+    if (joined == true && mounted) {
+      widget.onAuthenticated();
     }
   }
 
@@ -268,8 +425,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       letterSpacing: 2.0,
                     ),
                     decoration: const InputDecoration(
-                      labelText: 'Kode Login dari Admin',
-                      hintText: 'K7M4-9P2X',
+                      labelText: 'Kode Toko / Kode Login Admin',
+                      hintText: 'AIRA-1234 atau K7M4-9P2X',
                       border: OutlineInputBorder(),
                     ),
                     onSubmitted: (_) => _submitCode(),

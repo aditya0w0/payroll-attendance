@@ -53,8 +53,16 @@ class AuthService {
     }
   }
 
-  /// Passwordless Employee Pairing & Phone-Switch Login via single-use Admin Code or QR.
-  Future<Map<String, dynamic>> pairWithCode(String rawCodeOrQr) async {
+  /// Passwordless Employee Pairing, Store Join Registration & Phone-Switch Login.
+  /// - If the scanned QR / typed code is a Store Join Code (Organization.joinCode) and [fullName] is null,
+  ///   returns `{ requiresProfile: true, joinCode, organization, shifts }` without saving a token yet.
+  /// - Otherwise saves the issued Bearer session token and returns the auth response.
+  Future<Map<String, dynamic>> pairWithCode(
+    String rawCodeOrQr, {
+    String? fullName,
+    String? position,
+    String? shiftId,
+  }) async {
     final clean = rawCodeOrQr.trim();
     if (clean.isEmpty) {
       throw ApiException(statusCode: 400, message: 'Masukkan kode login atau pindai QR dari Admin.');
@@ -71,8 +79,15 @@ class AuthService {
         'deviceFingerprint': fp,
         'deviceName': deviceName,
         'platform': _resolvePlatformName(),
+        if (fullName != null && fullName.trim().isNotEmpty) 'fullName': fullName.trim(),
+        if (position != null && position.trim().isNotEmpty) 'position': position.trim(),
+        if (shiftId != null && shiftId.trim().isNotEmpty) 'shiftId': shiftId.trim(),
       },
     );
+
+    if (res['requiresProfile'] == true) {
+      return res;
+    }
 
     final token = res['token']?.toString();
     if (token == null || token.isEmpty) {

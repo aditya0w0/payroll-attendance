@@ -1,4 +1,6 @@
+import crypto from "crypto";
 import { NextResponse } from "next/server";
+import bcrypt from "bcryptjs";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { createSession } from "@/lib/auth";
@@ -10,16 +12,55 @@ import { normalizePairingCode } from "@/lib/pairing-code";
 export const dynamic = "force-dynamic";
 
 const pairSchema = z.object({
-  code: z.string().min(4, "Kode login wajib diisi"),
+  code: z.string().min(3, "Kode login wajib diisi"),
   deviceFingerprint: z.string().min(6, "Device fingerprint is required"),
   deviceName: z.string().trim().max(120).optional(),
   platform: z.string().trim().max(40).optional(),
+  fullName: z.string().trim().min(2).max(80).optional(),
+  position: z.string().trim().max(60).optional(),
+  shiftId: z.string().trim().optional(),
 });
+
+function isAttendanceKioskQr(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{") && trimmed.includes('"t"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && typeof parsed.t === "string" && !parsed.c) return true;
+    } catch {}
+  }
+  // Signed dynamic attendance QR tokens look like `<hex>.<base64url>` (~50+ chars, not a URL)
+  if (!/^https?:\/\//i.test(trimmed) && trimmed.includes(".") && trimmed.length >= 36) {
+    return true;
+  }
+  return false;
+}
+
+function extractRawJoinCodeCandidate(raw: string): string {
+  const trimmed = raw.trim();
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      const u = new URL(trimmed);
+      const q = u.searchParams.get("code") || u.searchParams.get("joinCode");
+      if (q) return q.trim().toUpperCase();
+    } catch {}
+  }
+  if (trimmed.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed?.joinCode === "string") return parsed.joinCode.trim().toUpperCase();
+    } catch {}
+  }
+  return trimmed.toUpperCase();
+}
 
 /**
  * POST /api/auth/pair
- * Passwordless Employee Login & Device Binding via single-use Admin Code or Pairing QR.
- * Handles both first-time onboarding AND phone replacement (revoking old device + passkey).
+ * Unified Passwordless Employee Auth for Native Mobile:
+ * 1. Single-use Employee Pairing Code (Onboarding or Phone-Switch from Admin) -> binds & signs in immediately
+ * 2. Store Join Code / Invite QR (Organization.joinCode) ->
+ *    - Step 1 (no fullName): returns { requiresProfile: true, organization, shifts, joinCode }
+ *    - Step 2 (with fullName): registers new employee passwordlessly, binds phone & signs in immediately
  */
 export async function POST(req: Request) {
   try {
@@ -32,14 +73,19 @@ export async function POST(req: Request) {
       );
     }
 
-    const normalizedCode = normalizePairingCode(parsed.data.code);
-    if (normalizedCode.length < 6) {
+    if (isAttendanceKioskQr(parsed.data.code)) {
       return NextResponse.json(
-        { error: "Format kode login tidak valid. Masukkan 8 karakter kode dari Admin atau pindai QR." },
+        {
+          error:
+            "Ini adalah QR Presensi Kiosk. Untuk masuk/daftar pertama kali, pindai QR Invite Toko atau Kode Login dari menu Karyawan di AiraPay Admin.",
+          code: "ATTENDANCE_QR_ON_LOGIN",
+        },
         { status: 400 }
       );
     }
 
+    const normalizedCode = normalizePairingCode(parsed.data.code);
+    const rawJoinCandidate = extractRawJoinCodeCandidate(parsed.data.code);
     const cleanFp = parsed.data.deviceFingerprint.trim();
     const ip = extractTrustedClientIp(req);
     const userAgent = req.headers.get("user-agent") || "AiraPay Mobile";
@@ -48,170 +94,373 @@ export async function POST(req: Request) {
     const resolvedPlatform = parsed.data.platform?.trim() || uaInfo.platform || "Android";
     const now = new Date();
 
-    const result = await prisma.$transaction(async (tx) => {
-      const loginCode = await tx.employeeLoginCode.findUnique({
-        where: { code: normalizedCode },
-        include: {
-          user: {
-            include: {
-              employeeProfile: true,
-              deviceRegistration: true,
+    // =========================================================================
+    // PATH A: Check Single-Use Employee Pairing Code (Onboarding / Phone Switch)
+    // =========================================================================
+    const existingPairingRecord =
+      normalizedCode.length >= 6
+        ? await prisma.employeeLoginCode.findUnique({
+            where: { code: normalizedCode },
+            select: { id: true, usedAt: true, expiresAt: true },
+          })
+        : null;
+
+    if (existingPairingRecord) {
+      const result = await prisma.$transaction(async (tx) => {
+        const loginCode = await tx.employeeLoginCode.findUnique({
+          where: { code: normalizedCode },
+          include: {
+            user: {
+              include: {
+                employeeProfile: true,
+                deviceRegistration: true,
+              },
             },
           },
-        },
+        });
+
+        if (!loginCode || loginCode.usedAt || loginCode.expiresAt <= now) {
+          return { error: "CODE_INVALID_OR_EXPIRED" as const };
+        }
+
+        const user = loginCode.user;
+        if (!user || user.role !== "EMPLOYEE" || !user.employeeProfile) {
+          return { error: "USER_NOT_EMPLOYEE" as const };
+        }
+        if (user.status !== "ACTIVE") {
+          return { error: "ACCOUNT_INACTIVE" as const };
+        }
+
+        // Block shared-phone hijacking
+        const otherBinding = await tx.deviceRegistration.findFirst({
+          where: {
+            deviceFingerprint: cleanFp,
+            isActive: true,
+            userId: { not: user.id },
+          },
+          select: { userId: true },
+        });
+        if (otherBinding) {
+          return { error: "DEVICE_BOUND_TO_OTHER_EMPLOYEE" as const };
+        }
+
+        const consumed = await tx.employeeLoginCode.updateMany({
+          where: {
+            id: loginCode.id,
+            usedAt: null,
+            expiresAt: { gt: now },
+          },
+          data: { usedAt: now },
+        });
+        if (consumed.count === 0) {
+          return { error: "CODE_INVALID_OR_EXPIRED" as const };
+        }
+
+        const previousDeviceName = user.deviceRegistration?.deviceName || null;
+        const isDeviceSwitch = loginCode.purpose === "DEVICE_SWITCH" || Boolean(user.deviceRegistration);
+
+        await tx.session.deleteMany({ where: { userId: user.id } });
+
+        await tx.deviceRegistration.upsert({
+          where: { userId: user.id },
+          update: {
+            deviceFingerprint: cleanFp,
+            deviceName: resolvedDeviceName,
+            platform: resolvedPlatform,
+            isActive: true,
+            status: "ACTIVE",
+            lastSeenAt: now,
+            lastAuthenticatedAt: now,
+            ...(isDeviceSwitch
+              ? {
+                  credentialId: null,
+                  credentialPublicKey: null,
+                  counter: 0,
+                  transports: null,
+                  credentialBackedUp: false,
+                  assuranceTier: "LEGACY_FINGERPRINT",
+                }
+              : {}),
+          },
+          create: {
+            userId: user.id,
+            deviceFingerprint: cleanFp,
+            deviceName: resolvedDeviceName,
+            platform: resolvedPlatform,
+            isActive: true,
+            status: "ACTIVE",
+            lastSeenAt: now,
+            lastAuthenticatedAt: now,
+            assuranceTier: "LEGACY_FINGERPRINT",
+          },
+        });
+
+        return {
+          error: null,
+          user,
+          purpose: loginCode.purpose,
+          previousDeviceName,
+        };
       });
 
-      if (!loginCode || loginCode.usedAt || loginCode.expiresAt <= now) {
-        return { error: "CODE_INVALID_OR_EXPIRED" as const };
+      if (result.error === "CODE_INVALID_OR_EXPIRED") {
+        return NextResponse.json(
+          {
+            error: "Kode login sudah digunakan atau kedaluwarsa. Minta kode baru ke Admin.",
+            code: "PAIRING_CODE_INVALID",
+          },
+          { status: 401 }
+        );
+      }
+      if (result.error === "ACCOUNT_INACTIVE" || result.error === "USER_NOT_EMPLOYEE") {
+        return NextResponse.json(
+          { error: "Akun karyawan tidak aktif. Hubungi Admin.", code: "ACCOUNT_INACTIVE" },
+          { status: 403 }
+        );
+      }
+      if (result.error === "DEVICE_BOUND_TO_OTHER_EMPLOYEE") {
+        return NextResponse.json(
+          {
+            error: "HP ini sudah terdaftar untuk karyawan lain. Hubungi Admin untuk melepas ikatan perangkat lama.",
+            code: "DEVICE_BOUND_TO_OTHER",
+          },
+          { status: 403 }
+        );
       }
 
-      const user = loginCode.user;
-      if (!user || user.role !== "EMPLOYEE" || !user.employeeProfile) {
-        return { error: "USER_NOT_EMPLOYEE" as const };
-      }
-      if (user.status !== "ACTIVE") {
-        return { error: "ACCOUNT_INACTIVE" as const };
+      const { user, purpose, previousDeviceName } = result;
+      const sessionToken = await createSession(user.id, cleanFp);
+
+      await recordAuditLog({
+        organizationId: user.organizationId,
+        actorId: user.id,
+        actorRole: "EMPLOYEE",
+        actorName: user.employeeProfile!.fullName,
+        action: purpose === "DEVICE_SWITCH" ? "EMPLOYEE_DEVICE_SWITCHED" : "EMPLOYEE_DEVICE_PAIRED",
+        targetEntity: "DEVICE_SECURITY",
+        targetId: user.employeeProfile!.id,
+        newValues: {
+          deviceName: resolvedDeviceName,
+          platform: resolvedPlatform,
+          previousDeviceName,
+          purpose,
+        },
+        ipAddress: ip,
+        userAgent,
+        reason:
+          purpose === "DEVICE_SWITCH"
+            ? `Employee switched to new phone (${resolvedDeviceName}) via Admin login code; previous device (${previousDeviceName || "unknown"}) revoked.`
+            : `Employee paired device (${resolvedDeviceName}) via Admin onboarding code.`,
+      });
+
+      return NextResponse.json({
+        success: true,
+        message: `Selamat datang, ${user.employeeProfile!.fullName}! Perangkat berhasil ditautkan.`,
+        token: sessionToken,
+        role: "EMPLOYEE",
+        promptPasskeySetup: true,
+        user: {
+          id: user.id,
+          name: user.employeeProfile!.fullName,
+          employeeId: user.employeeProfile!.employeeId,
+          position: user.employeeProfile!.position,
+          role: "EMPLOYEE",
+        },
+      });
+    }
+
+    // =========================================================================
+    // PATH B: Store Invite QR / Join Code (Self-Register New Employee Passwordlessly!)
+    // =========================================================================
+    const org = await prisma.organization.findFirst({
+      where: {
+        OR: [
+          { joinCode: { equals: rawJoinCandidate, mode: "insensitive" } },
+          ...(normalizedCode.length >= 4
+            ? [{ joinCode: { equals: normalizedCode, mode: "insensitive" as const } }]
+            : []),
+        ],
+      },
+      include: {
+        shifts: {
+          orderBy: { createdAt: "asc" },
+          select: { id: true, name: true, startTime: true, endTime: true },
+        },
+      },
+    });
+
+    if (org) {
+      // Step 1: Valid Store Invite QR / Join Code — prompt employee for Name + Position only (zero password!)
+      if (!parsed.data.fullName) {
+        return NextResponse.json({
+          success: true,
+          requiresProfile: true,
+          joinCode: org.joinCode,
+          organization: {
+            id: org.id,
+            name: org.name,
+            locationLabel: org.locationLabel,
+          },
+          shifts: org.shifts,
+        });
       }
 
-      // Block shared-phone hijacking: reject if this physical phone is actively bound to a DIFFERENT employee
-      const otherBinding = await tx.deviceRegistration.findFirst({
+      // Step 2: Register new employee passwordlessly & bind this physical phone
+      const otherBinding = await prisma.deviceRegistration.findFirst({
         where: {
           deviceFingerprint: cleanFp,
           isActive: true,
-          userId: { not: user.id },
         },
         select: { userId: true },
       });
       if (otherBinding) {
-        return { error: "DEVICE_BOUND_TO_OTHER_EMPLOYEE" as const };
+        return NextResponse.json(
+          {
+            error: "HP ini sudah terikat ke akun karyawan lain. Gunakan Passkey atau minta Kode Ganti HP ke Admin.",
+            code: "DEVICE_BOUND_TO_OTHER",
+          },
+          { status: 403 }
+        );
       }
 
-      // Atomically consume single-use code (prevents race conditions)
-      const consumed = await tx.employeeLoginCode.updateMany({
-        where: {
-          id: loginCode.id,
-          usedAt: null,
-          expiresAt: { gt: now },
-        },
-        data: { usedAt: now },
-      });
-      if (consumed.count === 0) {
-        return { error: "CODE_INVALID_OR_EXPIRED" as const };
-      }
+      const fullName = parsed.data.fullName.trim();
+      const position = parsed.data.position?.trim() || null;
+      const suffix = crypto.randomBytes(3).toString("hex");
+      const slugBase =
+        fullName
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, ".")
+          .replace(/^\.+|\.+$/g, "")
+          .slice(0, 20) || "staff";
+      const username = `${slugBase}.${suffix}`;
+      const email = `${username}@employee.airapay.internal`;
+      const employeeCode = `EMP-${suffix.toUpperCase()}`;
+      const passwordHash = await bcrypt.hash(crypto.randomBytes(24).toString("base64url"), 10);
 
-      const previousDeviceName = user.deviceRegistration?.deviceName || null;
-      const isDeviceSwitch = loginCode.purpose === "DEVICE_SWITCH" || Boolean(user.deviceRegistration);
+      const createdUser = await prisma.$transaction(async (tx) => {
+        let targetShiftId =
+          (parsed.data.shiftId && org.shifts.find((s) => s.id === parsed.data.shiftId)?.id) ||
+          org.shifts[0]?.id;
 
-      // Revoke all previous sessions so old phone is immediately kicked out
-      await tx.session.deleteMany({ where: { userId: user.id } });
+        if (!targetShiftId) {
+          const policy = await tx.deductionPolicy.create({
+            data: {
+              organizationId: org.id,
+              name: "Standard Policy",
+              mode: "PER_MINUTE",
+              rate: 500,
+              gracePeriodMinutes: 10,
+              maxDeductionPercent: 100,
+            },
+          });
+          const defaultShift = await tx.shift.create({
+            data: {
+              organizationId: org.id,
+              name: "Shift Pagi",
+              startTime: "08:00",
+              endTime: "17:00",
+              deductionPolicyId: policy.id,
+            },
+          });
+          targetShiftId = defaultShift.id;
+        }
 
-      // Bind new device; clear any old phone's passkey credential on device switch so old phone can't re-login
-      await tx.deviceRegistration.upsert({
-        where: { userId: user.id },
-        update: {
-          deviceFingerprint: cleanFp,
-          deviceName: resolvedDeviceName,
-          platform: resolvedPlatform,
-          isActive: true,
-          status: "ACTIVE",
-          lastSeenAt: now,
-          lastAuthenticatedAt: now,
-          ...(isDeviceSwitch
-            ? {
-                credentialId: null,
-                credentialPublicKey: null,
-                counter: 0,
-                transports: null,
-                credentialBackedUp: false,
+        const user = await tx.user.create({
+          data: {
+            organizationId: org.id,
+            email,
+            username,
+            passwordHash,
+            role: "EMPLOYEE",
+            status: "ACTIVE",
+            employeeProfile: {
+              create: {
+                organizationId: org.id,
+                employeeId: employeeCode,
+                fullName,
+                position,
+                dailySalary: 150000,
+                shiftId: targetShiftId,
+                employmentStatus: "PERMANENT",
+              },
+            },
+            deviceRegistration: {
+              create: {
+                deviceFingerprint: cleanFp,
+                deviceName: resolvedDeviceName,
+                platform: resolvedPlatform,
+                isActive: true,
+                status: "ACTIVE",
+                lastSeenAt: now,
+                lastAuthenticatedAt: now,
                 assuranceTier: "LEGACY_FINGERPRINT",
-              }
-            : {}),
-        },
-        create: {
-          userId: user.id,
-          deviceFingerprint: cleanFp,
-          deviceName: resolvedDeviceName,
-          platform: resolvedPlatform,
-          isActive: true,
-          status: "ACTIVE",
-          lastSeenAt: now,
-          lastAuthenticatedAt: now,
-          assuranceTier: "LEGACY_FINGERPRINT",
-        },
+              },
+            },
+          },
+          include: { employeeProfile: true },
+        });
+
+        if (user.employeeProfile) {
+          await tx.employeeSalaryHistory.create({
+            data: {
+              employeeId: user.employeeProfile.id,
+              previousSalary: 0,
+              newSalary: 150000,
+              reason: "Initial self-registration via Store Join QR",
+              changedByUserId: user.id,
+            },
+          });
+        }
+
+        return user;
       });
 
-      return {
-        error: null,
-        user,
-        purpose: loginCode.purpose,
-        previousDeviceName,
-      };
-    });
+      const sessionToken = await createSession(createdUser.id, cleanFp);
 
-    if (result.error === "CODE_INVALID_OR_EXPIRED") {
-      return NextResponse.json(
-        {
-          error: "Kode login tidak valid, sudah digunakan, atau kedaluwarsa. Minta kode baru ke Admin.",
-          code: "PAIRING_CODE_INVALID",
+      await recordAuditLog({
+        organizationId: org.id,
+        actorId: createdUser.id,
+        actorRole: "EMPLOYEE",
+        actorName: fullName,
+        action: "EMPLOYEE_SELF_REGISTERED",
+        targetEntity: "EMPLOYEE",
+        targetId: createdUser.employeeProfile!.id,
+        newValues: {
+          fullName,
+          position,
+          employeeId: employeeCode,
+          deviceName: resolvedDeviceName,
+          platform: resolvedPlatform,
+          via: "NATIVE_STORE_JOIN_QR",
         },
-        { status: 401 }
-      );
-    }
-    if (result.error === "ACCOUNT_INACTIVE" || result.error === "USER_NOT_EMPLOYEE") {
-      return NextResponse.json(
-        { error: "Akun karyawan tidak aktif. Hubungi Admin.", code: "ACCOUNT_INACTIVE" },
-        { status: 403 }
-      );
-    }
-    if (result.error === "DEVICE_BOUND_TO_OTHER_EMPLOYEE") {
-      return NextResponse.json(
-        {
-          error: "HP ini sudah terdaftar untuk karyawan lain. Hubungi Admin untuk melepas ikatan perangkat lama.",
-          code: "DEVICE_BOUND_TO_OTHER",
-        },
-        { status: 403 }
-      );
-    }
+        ipAddress: ip,
+        userAgent,
+        reason: `New employee (${fullName}) self-registered passwordlessly via Store Join Code (${org.joinCode}).`,
+      });
 
-    const { user, purpose, previousDeviceName } = result;
-    const sessionToken = await createSession(user.id, cleanFp);
-
-    await recordAuditLog({
-      organizationId: user.organizationId,
-      actorId: user.id,
-      actorRole: "EMPLOYEE",
-      actorName: user.employeeProfile!.fullName,
-      action: purpose === "DEVICE_SWITCH" ? "EMPLOYEE_DEVICE_SWITCHED" : "EMPLOYEE_DEVICE_PAIRED",
-      targetEntity: "DEVICE_SECURITY",
-      targetId: user.employeeProfile!.id,
-      newValues: {
-        deviceName: resolvedDeviceName,
-        platform: resolvedPlatform,
-        previousDeviceName,
-        purpose,
-      },
-      ipAddress: ip,
-      userAgent,
-      reason:
-        purpose === "DEVICE_SWITCH"
-          ? `Employee switched to new phone (${resolvedDeviceName}) via Admin login code; previous device (${previousDeviceName || "unknown"}) revoked.`
-          : `Employee paired device (${resolvedDeviceName}) via Admin onboarding code.`,
-    });
-
-    return NextResponse.json({
-      success: true,
-      message: `Selamat datang, ${user.employeeProfile!.fullName}! Perangkat berhasil ditautkan.`,
-      token: sessionToken,
-      role: "EMPLOYEE",
-      promptPasskeySetup: true,
-      user: {
-        id: user.id,
-        name: user.employeeProfile!.fullName,
-        employeeId: user.employeeProfile!.employeeId,
-        position: user.employeeProfile!.position,
+      return NextResponse.json({
+        success: true,
+        message: `Berhasil bergabung ke ${org.name}! Selamat datang, ${fullName}.`,
+        token: sessionToken,
         role: "EMPLOYEE",
+        promptPasskeySetup: true,
+        user: {
+          id: createdUser.id,
+          name: fullName,
+          employeeId: employeeCode,
+          position,
+          role: "EMPLOYEE",
+        },
+      });
+    }
+
+    return NextResponse.json(
+      {
+        error: "Kode tidak ditemukan, sudah digunakan, atau kedaluwarsa. Pastikan Anda memindai QR Invite Toko atau Kode Login dari Admin.",
+        code: "PAIRING_CODE_INVALID",
       },
-    });
+      { status: 401 }
+    );
   } catch (error: any) {
     console.error("Employee pair login error:", error);
     return NextResponse.json(
