@@ -29,7 +29,13 @@ export interface ITransport {
   request<T>(req: ProxyRequest): Promise<T>;
   detectPublicIp(): Promise<string>;
   detectLocalNetwork(): Promise<LocalNetworkInfo>;
-  detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }>;
+  detectLocation(): Promise<{
+    latitude: number;
+    longitude: number;
+    label?: string | null;
+    accuracyMeters?: number | null;
+    source?: "corelocation" | "ip" | string;
+  }>;
   checkForUpdate(): Promise<UpdateInfo>;
   downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean>;
   relaunchApp(): Promise<void>;
@@ -171,11 +177,21 @@ export class TauriTransport implements ITransport {
     }
   }
 
-  async detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }> {
+  async detectLocation(): Promise<{
+    latitude: number;
+    longitude: number;
+    label?: string | null;
+    accuracyMeters?: number | null;
+    source?: "corelocation" | "ip" | string;
+  }> {
     try {
-      return await invoke<{ latitude: number; longitude: number; label?: string | null }>(
-        "network_detect_location"
-      );
+      return await invoke<{
+        latitude: number;
+        longitude: number;
+        label?: string | null;
+        accuracyMeters?: number | null;
+        source?: string;
+      }>("network_detect_location");
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
@@ -419,12 +435,24 @@ export class BrowserPreviewTransport implements ITransport {
     };
   }
 
-  async detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }> {
+  async detectLocation(): Promise<{
+    latitude: number;
+    longitude: number;
+    label?: string | null;
+    accuracyMeters?: number | null;
+    source?: "corelocation" | "ip" | string;
+  }> {
     const res = await this.request<{ latitude: number; longitude: number; city?: string }>({
       method: "GET",
       path: "/api/geo/ip-lookup",
     });
-    return { latitude: res.latitude, longitude: res.longitude, label: res.city ?? null };
+    return {
+      latitude: res.latitude,
+      longitude: res.longitude,
+      label: res.city ?? null,
+      accuracyMeters: 15000,
+      source: "ip",
+    };
   }
 
   async checkForUpdate(): Promise<UpdateInfo> {

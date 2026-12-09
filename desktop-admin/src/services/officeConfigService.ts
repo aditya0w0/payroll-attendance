@@ -50,7 +50,13 @@ export class OfficeConfigService {
     return this.transport.detectLocalNetwork();
   }
 
-  detectLocation(): Promise<{ latitude: number; longitude: number; label?: string | null }> {
+  detectLocation(): Promise<{
+    latitude: number;
+    longitude: number;
+    label?: string | null;
+    accuracyMeters?: number | null;
+    source?: "corelocation" | "ip" | string;
+  }> {
     return this.transport.detectLocation();
   }
 

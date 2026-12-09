@@ -54,10 +54,11 @@ dependencies = [
 
 [[package]]
 name = "airapay-admin"
-version = "1.0.20"
+version = "1.0.21"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
+ "cc",
  "rand 0.8.8",
  "reqwest 0.12.28",
  "serde",

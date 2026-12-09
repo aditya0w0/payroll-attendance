@@ -1,8 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { Loader2, LocateFixed, MapPin, Search, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Loader2, LocateFixed, MapPin, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { officeConfigService, type PlaceSearchResult } from "@/services/officeConfigService";
 import { Button } from "@/components/hig/Button";
+
+function parseDirectCoordinates(input: string): { latitude: number; longitude: number } | null {
+  const trimmed = input.trim();
+  // Match Google Maps @lat,lng or ?q=lat,lng or plain "lat, lng"
+  const match =
+    trimmed.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
+    trimmed.match(/[?&](?:q|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
+    trimmed.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
+  if (!match) return null;
+  const lat = parseFloat(match[1]);
+  const lng = parseFloat(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return null;
+  }
+  return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
+}
 
 interface MapLocationPickerProps {
   latitude: number;
@@ -68,39 +84,76 @@ export function MapLocationPicker({
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [locationNotice, setLocationNotice] = useState<{
+    tone: "accurate" | "warning";
+    text: string;
+  } | null>(null);
   const [results, setResults] = useState<PlaceSearchResult[]>([]);
 
   const handleGetCurrentLocation = async () => {
     setLocating(true);
+    setLocationNotice(null);
     try {
-      const browserCoords = await new Promise<{ latitude: number; longitude: number } | null>(
-        (resolve) => {
-          if (typeof navigator === "undefined" || !navigator.geolocation) {
-            resolve(null);
+      // 1. Primary: Native OS location (macOS CoreLocation / Apple Wi-Fi Positioning ~15-35m accuracy)
+      try {
+        const detected = await officeConfigService.detectLocation();
+        if (Number.isFinite(detected.latitude) && Number.isFinite(detected.longitude)) {
+          const coords = {
+            latitude: Number(detected.latitude.toFixed(6)),
+            longitude: Number(detected.longitude.toFixed(6)),
+          };
+          onChange(coords);
+          if (detected.source === "corelocation") {
+            mapRef.current?.setView([coords.latitude, coords.longitude], 18, { animate: true });
+            const acc = detected.accuracyMeters ? ` (±${Math.round(detected.accuracyMeters)}m)` : "";
+            setLocationNotice({
+              tone: "accurate",
+              text: `Lokasi akurat dari macOS CoreLocation${acc}.`,
+            });
             return;
           }
-          navigator.geolocation.getCurrentPosition(
-            (pos) =>
-              resolve({
-                latitude: Number(pos.coords.latitude.toFixed(6)),
-                longitude: Number(pos.coords.longitude.toFixed(6)),
-              }),
-            () => resolve(null),
-            { enableHighAccuracy: true, timeout: 4000, maximumAge: 0 }
+
+          // Native CoreLocation unavailable or denied -> try browser geolocation before keeping IP estimate
+          const browserCoords = await new Promise<{ latitude: number; longitude: number; accuracy?: number } | null>(
+            (resolve) => {
+              if (typeof navigator === "undefined" || !navigator.geolocation) {
+                resolve(null);
+                return;
+              }
+              navigator.geolocation.getCurrentPosition(
+                (pos) =>
+                  resolve({
+                    latitude: Number(pos.coords.latitude.toFixed(6)),
+                    longitude: Number(pos.coords.longitude.toFixed(6)),
+                    accuracy: pos.coords.accuracy,
+                  }),
+                () => resolve(null),
+                { enableHighAccuracy: true, timeout: 4000, maximumAge: 0 }
+              );
+            }
           );
+
+          if (browserCoords) {
+            onChange({ latitude: browserCoords.latitude, longitude: browserCoords.longitude });
+            mapRef.current?.setView([browserCoords.latitude, browserCoords.longitude], 18, { animate: true });
+            const acc = browserCoords.accuracy ? ` (±${Math.round(browserCoords.accuracy)}m)` : "";
+            setLocationNotice({
+              tone: "accurate",
+              text: `Lokasi perangkat terdeteksi${acc}.`,
+            });
+            return;
+          }
+
+          setLocationNotice({
+            tone: "warning",
+            text: "Menggunakan perkiraan IP ISP (±5–30km) karena macOS Location Services / Wi-Fi tidak aktif. Aktifkan Lokasi di System Settings macOS, geser pin peta, atau tempel link/koordinat Google Maps di kolom pencarian.",
+          });
+          return;
         }
-      );
-
-      if (browserCoords) {
-        onChange(browserCoords);
-        return;
-      }
-
-      const detected = await officeConfigService.detectLocation();
-      if (Number.isFinite(detected.latitude) && Number.isFinite(detected.longitude)) {
-        onChange({
-          latitude: Number(detected.latitude.toFixed(6)),
-          longitude: Number(detected.longitude.toFixed(6)),
+      } catch {
+        setLocationNotice({
+          tone: "warning",
+          text: "Gagal mendeteksi lokasi otomatis. Geser pin di peta atau tempel koordinat / link Google Maps di kolom pencarian.",
         });
       }
     } finally {
@@ -111,6 +164,19 @@ export function MapLocationPicker({
   const handleImmediateSearchLock = async () => {
     const q = query.trim();
     if (q.length < 2) return;
+
+    const directCoords = parseDirectCoordinates(q);
+    if (directCoords) {
+      onChange(directCoords);
+      mapRef.current?.setView([directCoords.latitude, directCoords.longitude], 18, { animate: true });
+      setResults([]);
+      setLocationNotice({
+        tone: "accurate",
+        text: `Koordinat dikunci tepat: ${directCoords.latitude}, ${directCoords.longitude}`,
+      });
+      return;
+    }
+
     setSearching(true);
     try {
       const hits = results.length > 0 ? results : await officeConfigService.searchPlaces(q);
@@ -120,8 +186,10 @@ export function MapLocationPicker({
           latitude: Number(best.latitude.toFixed(6)),
           longitude: Number(best.longitude.toFixed(6)),
         });
+        mapRef.current?.setView([best.latitude, best.longitude], 17, { animate: true });
         setQuery(best.name || best.displayName);
         setResults([]);
+        setLocationNotice(null);
       }
     } catch {
       setResults([]);
@@ -302,6 +370,23 @@ export function MapLocationPicker({
           </Button>
         )}
       </div>
+
+      {locationNotice && (
+        <div
+          className={`flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] border ${
+            locationNotice.tone === "accurate"
+              ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
+              : "bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-300"
+          }`}
+        >
+          {locationNotice.tone === "accurate" ? (
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+          ) : (
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+          )}
+          <span className="leading-snug">{locationNotice.text}</span>
+        </div>
+      )}
 
       <div className="airapay-apple-map relative isolate z-0 h-[320px] lg:h-[380px] xl:h-[420px] w-full rounded-2xl overflow-hidden border border-[var(--hig-border)] bg-[#eef2f5] dark:bg-[#1c1c1e]">
         <div ref={containerRef} className="h-full w-full" />

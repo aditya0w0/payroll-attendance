@@ -32,6 +32,45 @@ pub struct GeoLocation {
     pub latitude: f64,
     pub longitude: f64,
     pub label: Option<String>,
+    pub accuracy_meters: Option<f64>,
+    pub source: String, // "corelocation" | "ip"
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+struct AiraPayMacLocationResult {
+    ok: i32,
+    denied: i32,
+    latitude: f64,
+    longitude: f64,
+    accuracy: f64,
+}
+
+#[cfg(target_os = "macos")]
+extern "C" {
+    fn airapay_macos_get_location(timeout_seconds: i32) -> AiraPayMacLocationResult;
+}
+
+#[cfg(target_os = "macos")]
+async fn detect_macos_corelocation() -> Option<GeoLocation> {
+    let res = tokio::task::spawn_blocking(|| unsafe { airapay_macos_get_location(12) })
+        .await
+        .ok()?;
+    if res.ok == 1 && res.latitude.is_finite() && res.longitude.is_finite() {
+        Some(GeoLocation {
+            latitude: (res.latitude * 1_000_000.0).round() / 1_000_000.0,
+            longitude: (res.longitude * 1_000_000.0).round() / 1_000_000.0,
+            label: Some("macOS CoreLocation".into()),
+            accuracy_meters: if res.accuracy > 0.0 {
+                Some(res.accuracy.round())
+            } else {
+                None
+            },
+            source: "corelocation".into(),
+        })
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,6 +138,15 @@ pub async fn network_detect_public_ip() -> AppResult<String> {
 
 #[tauri::command]
 pub async fn network_detect_location() -> AppResult<GeoLocation> {
+    // 1. On macOS, use native CoreLocation (Apple Wi-Fi Positioning System, ~15-35m accuracy)
+    #[cfg(target_os = "macos")]
+    {
+        if let Some(native_loc) = detect_macos_corelocation().await {
+            return Ok(native_loc);
+        }
+    }
+
+    // 2. Fallback to ISP IP geolocation (city-level accuracy only; UI warns user)
     let client = Client::builder()
         .timeout(Duration::from_secs(6))
         .user_agent("AiraPayAdminDesktop/1.0")
@@ -119,6 +167,8 @@ pub async fn network_detect_location() -> AppResult<GeoLocation> {
                             latitude: lat,
                             longitude: lng,
                             label,
+                            accuracy_meters: Some(15000.0),
+                            source: "ip".into(),
                         });
                     }
                 }
@@ -144,6 +194,8 @@ pub async fn network_detect_location() -> AppResult<GeoLocation> {
                     latitude: lat,
                     longitude: lng,
                     label,
+                    accuracy_meters: Some(15000.0),
+                    source: "ip".into(),
                 });
             }
         }
