@@ -209,9 +209,11 @@ jobs:
           }
 
           (async () => {
-            await publishToRepo(process.env.CURRENT_REPO, process.env.CURRENT_REPO_TOKEN, true);
-            if (process.env.MIRROR_TOKEN && process.env.MIRROR_REPO && process.env.MIRROR_REPO !== process.env.CURRENT_REPO) {
+            if (process.env.MIRROR_TOKEN && process.env.MIRROR_REPO) {
               await publishToRepo(process.env.MIRROR_REPO, process.env.MIRROR_TOKEN, false);
+            } else {
+              console.warn("RELEASES_PAT secret not set; falling back to publishing on current repo.");
+              await publishToRepo(process.env.CURRENT_REPO, process.env.CURRENT_REPO_TOKEN, true);
             }
           })().catch((e) => { console.error(e); process.exit(1); });
           '

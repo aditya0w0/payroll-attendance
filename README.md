@@ -1,6 +1,13 @@
-# Payroll & QR Attendance System
+# AiraPay — Payroll & QR Attendance Platform
 
-A web application for daily employee attendance tracking and automated wage calculation. The system uses rotating QR codes displayed on office terminals, GPS radius checks on mobile punch-in, single-device binding, and configurable late deduction policies.
+A multi-tenant employee attendance and automated daily payroll platform featuring a **Next.js 15 Cloud Backend**, **Tauri v2 Native Admin Desktop (macOS & Windows)**, **Flutter Native Employee App (Android & iOS)**, and legacy **Installable Employee PWA**.
+
+Core security controls include 15-second single-use rotating QR codes, GPS geofencing with OS mock-location anti-spoofing, single-device hardware binding, Office Wi-Fi WAN IP + Native Hardware BSSID fallback, and an integer IDR payroll engine with Ed25519-signed hash-chained audit logs.
+
+> **Official Client Downloads (macOS, Windows & Android)**
+> All prebuilt desktop installers, OTA manifests, and Android APKs are published exclusively in **[aditya0w0/airapay-releases](https://github.com/aditya0w0/airapay-releases/releases)**:
+> - **AiraPay Admin Desktop (`v1.0.18`)**: macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), Windows 64-bit (`x64-setup.exe`)
+> - **AiraPay Employee Mobile (`android-v1.0.0`)**: Native Android (`AiraPay-Employee-v1.0.0.apk`)
 
 ---
 
@@ -291,4 +298,7 @@ See [PANDUAN_DEPLOYMENT.md](PANDUAN_DEPLOYMENT.md).
 
 ## License
 
-This project is licensed under the MIT License.
+This repository is licensed under the **[AiraPay Source-Available License](LICENSE)** — Copyright (c) 2026 Aditya Galang (AiraPay). All rights reserved.
+
+- **Permitted**: Viewing, cloning, auditing, and local non-production evaluation.
+- **Not Open Source**: Commercial production use, hosted SaaS/managed service offerings, resale, or redistribution require a separate written commercial license agreement from the copyright holder. See [LICENSE](LICENSE) for full terms.
