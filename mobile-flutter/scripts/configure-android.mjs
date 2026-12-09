@@ -70,20 +70,37 @@ if (mainActivity) {
   console.log(`Patched ${path.relative(flutterRoot, mainActivity)} -> FlutterFragmentActivity.`);
 }
 
-// 3. Ensure minSdk >= 23 in build.gradle.kts / build.gradle (required by mobile_scanner, local_auth & secure_storage)
+// 3. Ensure minSdk >= 24 (required by local_auth v3, mobile_scanner v7 & flutter_secure_storage v11)
+//    and configure permanent release keystore signing when android/key.properties is present.
 const gradleKtsPath = path.join(androidRoot, "app", "build.gradle.kts");
 const gradleGroovyPath = path.join(androidRoot, "app", "build.gradle");
 const gradlePath = fs.existsSync(gradleKtsPath) ? gradleKtsPath : gradleGroovyPath;
+const keyPropsPath = path.join(androidRoot, "key.properties");
 
 if (fs.existsSync(gradlePath)) {
   let gradle = fs.readFileSync(gradlePath, "utf8");
   gradle = gradle
-    .replace(/minSdk\s*=\s*flutter\.minSdkVersion/g, "minSdk = 23")
-    .replace(/minSdkVersion\s+flutter\.minSdkVersion/g, "minSdkVersion 23")
-    .replace(/minSdk\s*=\s*(?:19|20|21|22)\b/g, "minSdk = 23")
-    .replace(/minSdkVersion\s+(?:19|20|21|22)\b/g, "minSdkVersion 23");
+    .replace(/minSdk\s*=\s*flutter\.minSdkVersion/g, "minSdk = 24")
+    .replace(/minSdkVersion\s+flutter\.minSdkVersion/g, "minSdkVersion 24")
+    .replace(/minSdk\s*=\s*(?:19|20|21|22|23)\b/g, "minSdk = 24")
+    .replace(/minSdkVersion\s+(?:19|20|21|22|23)\b/g, "minSdkVersion 24");
+
+  if (gradlePath === gradleKtsPath && fs.existsSync(keyPropsPath) && !gradle.includes("keystoreProperties")) {
+    const imports = `import java.util.Properties\nimport java.io.FileInputStream\n\n`;
+    const propsLoader = `val keystoreProperties = Properties()\nval keystorePropertiesFile = rootProject.file("key.properties")\nif (keystorePropertiesFile.exists()) {\n    keystoreProperties.load(FileInputStream(keystorePropertiesFile))\n}\n\n`;
+    gradle = imports + gradle.replace("android {", `${propsLoader}android {`);
+
+    const releaseSigningBlock = `    signingConfigs {\n        create("release") {\n            keyAlias = keystoreProperties.getProperty("keyAlias")\n            keyPassword = keystoreProperties.getProperty("keyPassword")\n            storeFile = file(keystoreProperties.getProperty("storeFile"))\n            storePassword = keystoreProperties.getProperty("storePassword")\n        }\n    }\n\n    buildTypes {`;
+    gradle = gradle.replace("    buildTypes {", releaseSigningBlock);
+    gradle = gradle.replace(
+      /signingConfig\s*=\s*signingConfigs\.getByName\("debug"\)/g,
+      'signingConfig = signingConfigs.getByName("release")'
+    );
+    console.log("Configured permanent release keystore signing in android/app/build.gradle.kts.");
+  }
+
   fs.writeFileSync(gradlePath, gradle, "utf8");
-  console.log(`Patched ${path.relative(flutterRoot, gradlePath)} -> minSdk 23.`);
+  console.log(`Patched ${path.relative(flutterRoot, gradlePath)} -> minSdk 24.`);
 }
 
 // 4. Replace default Flutter launcher icons with AiraPay branded icon

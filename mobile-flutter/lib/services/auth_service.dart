@@ -103,7 +103,8 @@ class AuthService {
       if (!supported || !canCheck) return true;
       return await _localAuth.authenticate(
         localizedReason: 'Verifikasi identitas Anda untuk presensi AiraPay',
-        options: const AuthenticationOptions(biometricOnly: false, stickyAuth: true),
+        biometricOnly: false,
+        persistAcrossBackgrounding: true,
       );
     } catch (_) {
       return true;

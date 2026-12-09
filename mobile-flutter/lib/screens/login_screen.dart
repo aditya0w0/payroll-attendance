@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
+import 'package:permission_handler/permission_handler.dart';
 import '../services/auth_service.dart';
 
 class LoginScreen extends StatefulWidget {
@@ -34,6 +36,79 @@ class _LoginScreenState extends State<LoginScreen> {
     _nameCtrl.dispose();
     _usernameCtrl.dispose();
     super.dispose();
+  }
+
+  String _extractStoreJoinCode(String raw) {
+    final trimmed = raw.trim();
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null && uri.queryParameters['code'] != null && uri.queryParameters['code']!.trim().isNotEmpty) {
+      return uri.queryParameters['code']!.trim().toUpperCase();
+    }
+    return trimmed.toUpperCase();
+  }
+
+  Future<void> _scanStoreCodeQr() async {
+    var camStatus = await Permission.camera.status;
+    if (!camStatus.isGranted) {
+      camStatus = await Permission.camera.request();
+    }
+    if (!mounted) return;
+    if (!camStatus.isGranted) {
+      setState(() => _error = 'Izin kamera diperlukan untuk memindai QR Kode Toko.');
+      return;
+    }
+
+    final scanned = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        bool handled = false;
+        return SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.65,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Pindai QR Kode Toko',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: MobileScanner(
+                  onDetect: (capture) {
+                    if (handled || capture.barcodes.isEmpty) return;
+                    final val = capture.barcodes.first.rawValue;
+                    if (val != null && val.trim().isNotEmpty) {
+                      handled = true;
+                      Navigator.pop(ctx, val);
+                    }
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (scanned != null && mounted) {
+      setState(() {
+        _joinMode = true;
+        _joinCodeCtrl.text = _extractStoreJoinCode(scanned);
+        _error = null;
+      });
+    }
   }
 
   Future<void> _submit() async {
@@ -90,29 +165,44 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Container(
-                    width: 56,
-                    height: 56,
-                    alignment: Alignment.center,
-                    decoration: BoxDecoration(
-                      color: cs.primary,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 30),
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: cs.primary,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Icon(Icons.verified_user_rounded, color: Colors.white, size: 26),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'AiraPay Presensi',
+                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            Text(
+                              'Aplikasi Karyawan Native',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 18),
-                  Text(
-                    'AiraPay Presensi',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 16),
                   Text(
                     _joinMode
                         ? 'Daftar karyawan baru dengan Kode Toko dari Owner.'
-                        : 'Masuk untuk presensi QR & melihat rekap upah harian.',
+                        : 'Masuk terlebih dahulu untuk membuka kamera Pindai QR absensi & rekap upah harian.',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 20),
+                  const SizedBox(height: 18),
                   SegmentedButton<bool>(
                     segments: const [
                       ButtonSegment(value: false, label: Text('Masuk')),
@@ -139,10 +229,15 @@ class _LoginScreenState extends State<LoginScreen> {
                     TextField(
                       controller: _joinCodeCtrl,
                       textCapitalization: TextCapitalization.characters,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         labelText: 'Kode Toko',
                         hintText: 'Contoh: AIRA-1234',
-                        border: OutlineInputBorder(),
+                        border: const OutlineInputBorder(),
+                        suffixIcon: IconButton(
+                          tooltip: 'Pindai QR Kode Toko',
+                          icon: const Icon(Icons.qr_code_scanner_rounded),
+                          onPressed: _busy ? null : _scanStoreCodeQr,
+                        ),
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -188,6 +283,12 @@ class _LoginScreenState extends State<LoginScreen> {
                     child: _busy
                         ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
                         : Text(_joinMode ? 'Gabung & Masuk' : 'Masuk'),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    'Kamera Pindai QR absensi akan aktif di tab Pindai QR setelah Anda masuk.',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
               ),
