@@ -23,21 +23,42 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+  int _scanSession = 0;
+  int _dashboardVersion = 0;
+
+  void _openScanner() {
+    setState(() {
+      _scanSession++;
+      _index = 1;
+    });
+  }
+
+  void _handleScanCompleted() {
+    setState(() {
+      _dashboardVersion++;
+      _index = 0;
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
-    final pages = [
-      DashboardScreen(
+    Widget body;
+    if (_index == 0) {
+      body = DashboardScreen(
+        key: ValueKey('dash_$_dashboardVersion'),
         attendance: widget.attendance,
-        onOpenScan: () => setState(() => _index = 1),
-      ),
-      ScanScreen(
+        onOpenScan: _openScanner,
+      );
+    } else if (_index == 1) {
+      body = ScanScreen(
+        key: ValueKey('scan_$_scanSession'),
         auth: widget.auth,
         attendance: widget.attendance,
-        onScanCompleted: () => setState(() => _index = 0),
-      ),
-      HistoryScreen(attendance: widget.attendance),
-    ];
+        onScanCompleted: _handleScanCompleted,
+      );
+    } else {
+      body = HistoryScreen(attendance: widget.attendance);
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -53,10 +74,16 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      body: pages[_index],
+      body: body,
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (i) => setState(() => _index = i),
+        onDestinationSelected: (i) {
+          if (i == 1) {
+            _openScanner();
+          } else {
+            setState(() => _index = i);
+          }
+        },
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Beranda'),
           NavigationDestination(icon: Icon(Icons.qr_code_scanner), label: 'Pindai QR'),

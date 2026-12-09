@@ -104,11 +104,14 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                   const SizedBox(height: 16),
                   if (state != 'COMPLETED')
-                    FilledButton.icon(
-                      onPressed: widget.onOpenScan,
-                      icon: const Icon(Icons.qr_code_scanner),
-                      label: Text(state == 'CHECKED_IN' ? 'Pindai QR Check-Out' : 'Pindai QR Check-In'),
-                      style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(46)),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: FilledButton.icon(
+                        onPressed: widget.onOpenScan,
+                        icon: const Icon(Icons.qr_code_scanner),
+                        label: Text(state == 'CHECKED_IN' ? 'Pindai QR Check-Out' : 'Pindai QR Check-In'),
+                      ),
                     ),
                 ],
               ),
