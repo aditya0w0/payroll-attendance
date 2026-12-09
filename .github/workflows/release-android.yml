@@ -42,6 +42,40 @@ jobs:
           channel: stable
           cache: true
 
+      - name: Setup Gradle cache & Google Maven Central mirror (avoids 429 rate limits)
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cat <<'EOF' > "$HOME/.gradle/init.d/maven-mirror.gradle"
+          settingsEvaluated { settings ->
+              settings.pluginManagement.repositories {
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+              }
+              settings.dependencyResolutionManagement.repositories {
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+              }
+          }
+          allprojects {
+              buildscript {
+                  repositories {
+                      maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+                  }
+              }
+              repositories {
+                  maven { url "https://maven-central.storage-download.googleapis.com/maven2" }
+              }
+          }
+          EOF
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-flutter-${{ hashFiles('mobile-flutter/pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-flutter-
+
       - name: Generate Android wrapper & configure native permissions + signing
         working-directory: mobile-flutter
         env:
