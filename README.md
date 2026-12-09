@@ -7,7 +7,7 @@ Core security controls include 15-second single-use rotating QR codes, GPS geofe
 > **Official Client Downloads (macOS, Windows & Android)**
 > All prebuilt desktop installers, OTA manifests, and Android APKs are published exclusively in **[aditya0w0/airapay-releases](https://github.com/aditya0w0/airapay-releases/releases)**:
 > - **AiraPay Admin Desktop (`v1.0.20`)**: macOS Apple Silicon (`.dmg`), macOS Intel (`.dmg`), Windows 64-bit (`x64-setup.exe`)
-> - **AiraPay Employee Mobile (`android-v1.0.5`)**: Native Android (`AiraPay-Employee-v1.0.5.apk`)
+> - **AiraPay Employee Mobile (`android-v1.0.6`)**: Native Android (`AiraPay-Employee-v1.0.6.apk`)
 
 ---
 
