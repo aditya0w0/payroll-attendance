@@ -16,6 +16,7 @@ import { useAuth } from "@/state/AuthContext";
 import { usePreferences } from "@/state/PreferencesContext";
 import { Badge } from "@/components/hig/Badge";
 import { formatShortcut, isMacOS } from "@/core/platform";
+import { subscribeNetworkHealth, type NetworkHealth } from "@/core/transport";
 
 export type NavSectionId =
   | "overview"
@@ -121,11 +122,29 @@ export function AppShell({
 }) {
   const { user, isNativeDesktop } = useAuth();
   const [avatarFailed, setAvatarFailed] = useState(false);
+  const [netHealth, setNetHealth] = useState<NetworkHealth>("online");
+  const [browserOffline, setBrowserOffline] = useState(
+    () => typeof navigator !== "undefined" && navigator.onLine === false
+  );
 
   useEffect(() => {
     setAvatarFailed(false);
   }, [user?.picture]);
-  const { t } = usePreferences();
+
+  useEffect(() => {
+    const unsub = subscribeNetworkHealth(setNetHealth);
+    const onOffline = () => setBrowserOffline(true);
+    const onOnline = () => setBrowserOffline(false);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
+    return () => {
+      unsub();
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
+    };
+  }, []);
+
+  const { t, locale } = usePreferences();
   const entries = useNavEntries();
 
   const currentEntry = entries.find((e) => e.id === activeSection) ?? entries[0];
@@ -255,9 +274,15 @@ export function AppShell({
             <h1 className="text-[15px] font-semibold tracking-tight truncate">
               {currentEntry.label}
             </h1>
-            <Badge tone={isNativeDesktop ? "green" : "neutral"}>
-              {isNativeDesktop ? t.app.connected : t.app.previewMode}
-            </Badge>
+            {browserOffline || netHealth === "degraded" ? (
+              <Badge tone="orange">
+                {locale === "id" ? "Koneksi Lambat · Cache" : "Poor Connection · Cached"}
+              </Badge>
+            ) : (
+              <Badge tone={isNativeDesktop ? "green" : "neutral"}>
+                {isNativeDesktop ? t.app.connected : t.app.previewMode}
+              </Badge>
+            )}
           </div>
 
           <div className="flex items-center gap-2">

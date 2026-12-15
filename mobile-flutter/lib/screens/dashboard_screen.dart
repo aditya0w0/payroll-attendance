@@ -38,16 +38,44 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _load();
   }
 
+  bool _isOfflineCache = false;
+
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    // Instant stale-while-revalidate: paint cached dashboard in <10ms on slow/bad connections
+    if (_data == null) {
+      final cached = await widget.attendance.getCachedDashboard();
+      if (cached != null && mounted) {
+        setState(() {
+          _data = cached;
+          _isOfflineCache = true;
+          _loading = false;
+        });
+      }
+    }
+
+    if (_data == null && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else if (mounted) {
+      setState(() => _error = null);
+    }
+
     try {
       final res = await widget.attendance.getDashboard();
-      if (mounted) setState(() => _data = res);
+      if (mounted) {
+        setState(() {
+          _data = res;
+          _isOfflineCache = res['_offlineCache'] == true;
+        });
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && _data == null) {
+        setState(() => _error = e.toString());
+      } else if (mounted) {
+        setState(() => _isOfflineCache = true);
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -112,6 +140,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
       child: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          if (_isOfflineCache) ...[
+            Card(
+              color: Colors.orange.withValues(alpha: 0.14),
+              child: const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                child: Row(
+                  children: [
+                    Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Koneksi lambat / offline — menampilkan data terakhir. Tarik ke bawah untuk menyegarkan.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (widget.updateInfo?.hasUpdate == true && widget.onOpenSettings != null) ...[
             Card(
               color: Theme.of(context).colorScheme.primaryContainer,

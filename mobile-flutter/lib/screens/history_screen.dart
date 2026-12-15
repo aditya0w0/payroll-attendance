@@ -25,10 +25,27 @@ class _HistoryScreenState extends State<HistoryScreen> {
   }
 
   Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+    // Instant stale-while-revalidate: paint cached history immediately on slow/bad connections
+    if (_records.isEmpty) {
+      final cached = await widget.attendance.getCachedHistory();
+      if (cached != null && mounted) {
+        setState(() {
+          _records = (cached['records'] as List<dynamic>?) ?? [];
+          _summary = (cached['summary'] as Map<String, dynamic>?) ?? {};
+          _loading = false;
+        });
+      }
+    }
+
+    if (_records.isEmpty && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else if (mounted) {
+      setState(() => _error = null);
+    }
+
     try {
       final res = await widget.attendance.getHistory();
       if (mounted) {
@@ -38,7 +55,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && _records.isEmpty) {
+        setState(() => _error = e.toString());
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }

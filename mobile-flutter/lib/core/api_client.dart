@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -17,6 +19,9 @@ class ApiException implements Exception {
     this.body = const {},
   });
 
+  bool get isTransientNetworkError =>
+      statusCode == 0 || statusCode == 408 || statusCode == 429 || statusCode >= 500;
+
   @override
   String toString() => message;
 }
@@ -25,9 +30,32 @@ class ApiClient {
   static const _tokenKey = 'airapay_session_token';
   static const _fpKey = 'airapay_device_fingerprint';
 
-  final FlutterSecureStorage _storage = const FlutterSecureStorage();
-  final http.Client _http = http.Client();
+  final FlutterSecureStorage _storage;
+  final http.Client _http;
+  final Future<void> Function(Duration) _sleep;
   void Function()? onUnauthorized;
+
+  ApiClient({
+    FlutterSecureStorage? storage,
+    http.Client? httpClient,
+    Future<void> Function(Duration)? sleep,
+  })  : _storage = storage ?? const FlutterSecureStorage(),
+        _http = httpClient ?? http.Client(),
+        _sleep = sleep ?? Future.delayed;
+
+  static bool isRetryableStatus(int status) =>
+      status == 408 || status == 429 || status == 502 || status == 503 || status == 504;
+
+  static Duration retryDelayForAttempt(int attempt) {
+    switch (attempt) {
+      case 0:
+        return const Duration(milliseconds: 300);
+      case 1:
+        return const Duration(milliseconds: 800);
+      default:
+        return const Duration(milliseconds: 1500);
+    }
+  }
 
   Future<String?> getToken() => _storage.read(key: _tokenKey);
 
@@ -55,9 +83,15 @@ class ApiClient {
     Map<String, dynamic>? body,
     bool authenticated = true,
   }) async {
+    final upper = method.toUpperCase();
+    final isGet = upper == 'GET';
+    final maxAttempts = isGet ? 3 : 1;
+    final perAttemptTimeout = isGet ? const Duration(seconds: 8) : const Duration(seconds: 12);
+
     final uri = Uri.parse('${AppConfig.apiBaseUrl}$path');
     final headers = <String, String>{
       'Accept': 'application/json',
+      'Accept-Encoding': 'gzip',
       'Content-Type': 'application/json',
       'X-Client-Auth': 'bearer',
       'User-Agent': 'AiraPayEmployeeFlutter/1.0',
@@ -70,43 +104,93 @@ class ApiClient {
       }
     }
 
-    late http.Response response;
-    switch (method.toUpperCase()) {
-      case 'GET':
-        response = await _http.get(uri, headers: headers).timeout(const Duration(seconds: 15));
-        break;
-      case 'POST':
-        response = await _http
-            .post(uri, headers: headers, body: body != null ? jsonEncode(body) : null)
-            .timeout(const Duration(seconds: 15));
-        break;
-      default:
-        throw ApiException(statusCode: 400, message: 'Unsupported HTTP method: $method');
-    }
+    final encodedBody = body != null ? jsonEncode(body) : null;
 
-    Map<String, dynamic> decoded = {};
-    if (response.body.trim().isNotEmpty) {
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
       try {
-        final parsed = jsonDecode(response.body);
-        if (parsed is Map<String, dynamic>) decoded = parsed;
-      } catch (_) {}
+        late http.Response response;
+        switch (upper) {
+          case 'GET':
+            response = await _http.get(uri, headers: headers).timeout(perAttemptTimeout);
+            break;
+          case 'POST':
+            response = await _http
+                .post(uri, headers: headers, body: encodedBody)
+                .timeout(perAttemptTimeout);
+            break;
+          default:
+            throw ApiException(statusCode: 400, message: 'Unsupported HTTP method: $method');
+        }
+
+        if (isGet && isRetryableStatus(response.statusCode) && attempt + 1 < maxAttempts) {
+          await _sleep(retryDelayForAttempt(attempt));
+          continue;
+        }
+
+        Map<String, dynamic> decoded = {};
+        if (response.body.trim().isNotEmpty) {
+          try {
+            final parsed = jsonDecode(response.body);
+            if (parsed is Map<String, dynamic>) decoded = parsed;
+          } catch (_) {}
+        }
+
+        if (response.statusCode == 401 && authenticated) {
+          await clearToken();
+          onUnauthorized?.call();
+        }
+
+        if (response.statusCode >= 400) {
+          throw ApiException(
+            statusCode: response.statusCode,
+            message:
+                (decoded['message'] ?? decoded['error'] ?? 'Request failed (${response.statusCode})')
+                    .toString(),
+            code: decoded['code']?.toString(),
+            body: decoded,
+          );
+        }
+
+        return decoded;
+      } on ApiException {
+        rethrow;
+      } on TimeoutException {
+        if (isGet && attempt + 1 < maxAttempts) {
+          await _sleep(retryDelayForAttempt(attempt));
+          continue;
+        }
+        throw ApiException(
+          statusCode: 408,
+          code: 'NETWORK_TIMEOUT',
+          message: 'Koneksi ke server lambat atau timeout. Periksa sinyal Wi-Fi/seluler lalu coba lagi.',
+        );
+      } on SocketException {
+        if (isGet && attempt + 1 < maxAttempts) {
+          await _sleep(retryDelayForAttempt(attempt));
+          continue;
+        }
+        throw ApiException(
+          statusCode: 0,
+          code: 'NETWORK_OFFLINE',
+          message: 'Tidak ada koneksi internet. Pastikan Wi-Fi atau data seluler aktif.',
+        );
+      } on http.ClientException {
+        if (isGet && attempt + 1 < maxAttempts) {
+          await _sleep(retryDelayForAttempt(attempt));
+          continue;
+        }
+        throw ApiException(
+          statusCode: 0,
+          code: 'NETWORK_INTERRUPTED',
+          message: 'Koneksi terputus saat menghubungi server. Coba lagi sebentar.',
+        );
+      }
     }
 
-    if (response.statusCode == 401 && authenticated) {
-      await clearToken();
-      onUnauthorized?.call();
-    }
-
-    if (response.statusCode >= 400) {
-      throw ApiException(
-        statusCode: response.statusCode,
-        message: (decoded['message'] ?? decoded['error'] ?? 'Request failed (${response.statusCode})')
-            .toString(),
-        code: decoded['code']?.toString(),
-        body: decoded,
-      );
-    }
-
-    return decoded;
+    throw ApiException(
+      statusCode: 0,
+      code: 'NETWORK_OFFLINE',
+      message: 'Gagal terhubung ke server setelah beberapa percobaan.',
+    );
   }
 }

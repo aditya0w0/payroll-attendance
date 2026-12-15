@@ -8,6 +8,19 @@ import type {
   UpdateProgress,
 } from "@/domain/models";
 import { DomainError } from "./errors";
+import { ResilientRequestCache, type NetworkHealth } from "./resilientCache";
+
+export type { NetworkHealth };
+
+const sharedRequestCache = new ResilientRequestCache();
+
+export function subscribeNetworkHealth(listener: (status: NetworkHealth) => void): () => void {
+  return sharedRequestCache.subscribeHealth(listener);
+}
+
+export function clearDesktopRequestCache(): void {
+  sharedRequestCache.invalidateAll();
+}
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -129,6 +142,7 @@ export class TauriTransport implements ITransport {
   }
 
   async logout(): Promise<void> {
+    sharedRequestCache.invalidateAll();
     try {
       await invoke<void>("auth_logout");
     } catch (err) {
@@ -137,16 +151,18 @@ export class TauriTransport implements ITransport {
   }
 
   async request<T>(req: ProxyRequest): Promise<T> {
-    try {
-      const response = await invoke<{ status: number; data: T }>("admin_api_request", {
-        request: req,
-      });
-      return response.data;
-    } catch (err) {
-      const domainErr = DomainError.fromUnknown(err);
-      maybeEmitSessionExpired(domainErr);
-      throw domainErr;
-    }
+    return sharedRequestCache.run(req.method, req.path, async () => {
+      try {
+        const response = await invoke<{ status: number; data: T }>("admin_api_request", {
+          request: req,
+        });
+        return response.data;
+      } catch (err) {
+        const domainErr = DomainError.fromUnknown(err);
+        maybeEmitSessionExpired(domainErr);
+        throw domainErr;
+      }
+    });
   }
 
   async detectPublicIp(): Promise<string> {

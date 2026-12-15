@@ -70,37 +70,47 @@ class AttendanceService {
     return null;
   }
 
-  Future<Map<String, dynamic>> getDashboard() async {
+  Future<Map<String, dynamic>?> getCachedDashboard() async {
+    return _memoryDashboardCache ?? await _readCache('airapay_cache_dashboard.json');
+  }
+
+  Future<Map<String, dynamic>?> getCachedHistory() async {
+    return _memoryHistoryCache ?? await _readCache('airapay_cache_history.json');
+  }
+
+  Future<Map<String, dynamic>> getDashboard({bool allowStaleFallback = true}) async {
     try {
       final fresh = await api.request('GET', '/api/employee/dashboard');
       _memoryDashboardCache = fresh;
       unawaited(_writeCache('airapay_cache_dashboard.json', fresh));
       return fresh;
     } on ApiException catch (e) {
-      if (e.statusCode == 401 || e.statusCode == 403) rethrow;
-      final cached = _memoryDashboardCache ?? await _readCache('airapay_cache_dashboard.json');
+      if (!allowStaleFallback || e.statusCode == 401 || e.statusCode == 403) rethrow;
+      final cached = await getCachedDashboard();
       if (cached != null) return {...cached, '_offlineCache': true};
       rethrow;
     } catch (_) {
-      final cached = _memoryDashboardCache ?? await _readCache('airapay_cache_dashboard.json');
+      if (!allowStaleFallback) rethrow;
+      final cached = await getCachedDashboard();
       if (cached != null) return {...cached, '_offlineCache': true};
       rethrow;
     }
   }
 
-  Future<Map<String, dynamic>> getHistory() async {
+  Future<Map<String, dynamic>> getHistory({bool allowStaleFallback = true}) async {
     try {
       final fresh = await api.request('GET', '/api/employee/history');
       _memoryHistoryCache = fresh;
       unawaited(_writeCache('airapay_cache_history.json', fresh));
       return fresh;
     } on ApiException catch (e) {
-      if (e.statusCode == 401 || e.statusCode == 403) rethrow;
-      final cached = _memoryHistoryCache ?? await _readCache('airapay_cache_history.json');
+      if (!allowStaleFallback || e.statusCode == 401 || e.statusCode == 403) rethrow;
+      final cached = await getCachedHistory();
       if (cached != null) return {...cached, '_offlineCache': true};
       rethrow;
     } catch (_) {
-      final cached = _memoryHistoryCache ?? await _readCache('airapay_cache_history.json');
+      if (!allowStaleFallback) rethrow;
+      final cached = await getCachedHistory();
       if (cached != null) return {...cached, '_offlineCache': true};
       rethrow;
     }
@@ -333,6 +343,36 @@ class AttendanceService {
       payload['earlyCheckoutReason'] = earlyCheckoutReason.trim();
     }
 
-    return api.request('POST', '/api/qr/scan', body: payload);
+    // Snapshot previous attendance state before posting so we can reconcile lost-response timeouts
+    final previousState = (_memoryDashboardCache?['today'] as Map<String, dynamic>?)?['state']?.toString();
+
+    try {
+      return await api.request('POST', '/api/qr/scan', body: payload);
+    } on ApiException catch (e) {
+      // Lost-response recovery on flaky Wi-Fi/4G: if POST timed out or connection dropped mid-flight,
+      // check live dashboard once to see whether the server actually committed the punch.
+      if (e.code == 'NETWORK_TIMEOUT' || e.code == 'NETWORK_INTERRUPTED') {
+        try {
+          final liveDash = await getDashboard(allowStaleFallback: false);
+          final nextState = (liveDash['today'] as Map<String, dynamic>?)?['state']?.toString();
+          final transitioned = previousState != null &&
+              nextState != null &&
+              nextState != previousState &&
+              (nextState == 'CHECKED_IN' || nextState == 'COMPLETED');
+          if (transitioned) {
+            return {
+              'success': true,
+              'recoveredFromTimeout': true,
+              'action': nextState == 'COMPLETED' ? 'CHECK_OUT' : 'CHECK_IN',
+              'message':
+                  'Koneksi sempat terputus, tetapi presensi Anda (${nextState == 'COMPLETED' ? 'Check-Out' : 'Check-In'}) sudah tercatat di server!',
+            };
+          }
+        } catch (_) {
+          // Still offline; rethrow original network error so user knows to retry
+        }
+      }
+      rethrow;
+    }
   }
 }

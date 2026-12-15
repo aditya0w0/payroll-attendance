@@ -45,6 +45,32 @@ const scanPayloadSchema = z
  * Enforces Dual Geofence (GPS Haversine), Office WiFi IP Verification,
  * Single-Device Binding, and 15-second Single-Use Dynamic QR Token Burn.
  */
+async function assertPayrollPeriodUnlocked(
+  tx: any,
+  organizationId: string | null,
+  shiftDate: string
+): Promise<void> {
+  if (!organizationId) return;
+  const [yearStr, monthStr] = shiftDate.split("-");
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10);
+  if (isNaN(year) || isNaN(month)) return;
+
+  if (typeof tx.$executeRaw === "function") {
+    const lockKey = `payroll:${organizationId}:${year}:${month}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+  }
+  if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
+    const finalizedPeriod = await tx.payrollPeriod.findFirst({
+      where: { organizationId, year, month },
+      select: { status: true },
+    });
+    if (finalizedPeriod?.status === "FINALIZED") {
+      throw new Error("PAYROLL_PERIOD_FINALIZED");
+    }
+  }
+}
+
 export async function handleAttendanceScan(req: Request) {
   try {
     const current = await getCurrentUser(req);
@@ -674,24 +700,7 @@ export async function handleAttendanceScan(req: Request) {
       const finalStatus = existingRecord.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED";
 
       const updatedRecord = await prisma.$transaction(async (tx) => {
-        // Lock payroll period for this shiftDate to prevent racing with payroll finalization
-        const [coYearStr, coMonthStr] = shiftDate.split("-");
-        const coYear = parseInt(coYearStr, 10);
-        const coMonth = parseInt(coMonthStr, 10);
-        if (employeeOrgId && !isNaN(coYear) && !isNaN(coMonth)) {
-          if (typeof tx.$executeRaw === "function") {
-            const lockKey = `payroll:${employeeOrgId}:${coYear}:${coMonth}`;
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-          }
-          if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
-            const finalizedPeriod = await tx.payrollPeriod.findFirst({
-              where: { organizationId: employeeOrgId, year: coYear, month: coMonth },
-            });
-            if (finalizedPeriod?.status === "FINALIZED") {
-              throw new Error("PAYROLL_PERIOD_FINALIZED");
-            }
-          }
-        }
+        await assertPayrollPeriodUnlocked(tx, employeeOrgId, shiftDate);
 
         // Concurrency Guard: Atomic transition CHECKED_IN -> COMPLETED/LATE_COMPLETED
         const updateRes = await tx.attendanceRecord.updateMany({
@@ -720,11 +729,19 @@ export async function handleAttendanceScan(req: Request) {
           throw new Error("CONCURRENT_CHECKOUT");
         }
 
-        const updated = (await tx.attendanceRecord.findUnique({
-          where: { id: existingRecord.id },
-        }))!;
+        // Compose updated view directly from authoritative inputs (saves 1 DB RTT inside lock)
+        const updated = {
+          ...existingRecord,
+          checkOutTime: now,
+          status: finalStatus,
+          lateDeduction: earlyCalc.totalDeduction,
+          netDailyEarnings: earlyCalc.netDailyEarnings,
+          isEarlyCheckOut,
+          earlyCheckOutMinutes: minutesEarly,
+          earlyCheckOutApproved: false,
+        };
 
-        // Record scan log to prevent replay
+        // Record scan log & transactional audit log
         await tx.qRScanLog.create({
           data: {
             challengeId: qrValidation.challengeId!,
@@ -848,24 +865,7 @@ export async function handleAttendanceScan(req: Request) {
     );
 
     const newRecord = await prisma.$transaction(async (tx) => {
-      // Lock payroll period for this shiftDate to prevent check-ins into an already finalized month
-      const [ciYearStr, ciMonthStr] = shiftDate.split("-");
-      const ciYear = parseInt(ciYearStr, 10);
-      const ciMonth = parseInt(ciMonthStr, 10);
-      if (employeeOrgId && !isNaN(ciYear) && !isNaN(ciMonth)) {
-        if (typeof tx.$executeRaw === "function") {
-          const lockKey = `payroll:${employeeOrgId}:${ciYear}:${ciMonth}`;
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-        }
-        if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
-          const finalizedPeriod = await tx.payrollPeriod.findFirst({
-            where: { organizationId: employeeOrgId, year: ciYear, month: ciMonth },
-          });
-          if (finalizedPeriod?.status === "FINALIZED") {
-            throw new Error("PAYROLL_PERIOD_FINALIZED");
-          }
-        }
-      }
+      await assertPayrollPeriodUnlocked(tx, employeeOrgId, shiftDate);
 
       // Record scan log
       await tx.qRScanLog.create({

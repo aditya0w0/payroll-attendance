@@ -44,7 +44,17 @@ export async function GET(req: NextRequest) {
           username: true,
           status: true,
           createdAt: true,
-          deviceRegistration: true,
+          deviceRegistration: {
+            select: {
+              id: true,
+              deviceName: true,
+              platform: true,
+              isActive: true,
+              status: true,
+              assuranceTier: true,
+              lastSeenAt: true,
+            },
+          },
         },
       },
       shift: {

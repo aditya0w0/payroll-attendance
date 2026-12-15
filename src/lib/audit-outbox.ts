@@ -280,19 +280,21 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
       status: "DELIVERED",
     };
   } else {
-    // Retry with exponential backoff (only mutate rows still PENDING; never touch DELIVERED rows)
-    for (const p of pendingItems) {
-      const nextDelaySec = Math.min(3600, Math.pow(2, p.retryCount + 1) * 30);
-      await prisma.auditOutbox.updateMany({
-        where: { id: p.id, status: "PENDING" },
-        data: {
-          retryCount: p.retryCount + 1,
-          nextAttemptAt: new Date(now.getTime() + nextDelaySec * 1000),
-          lastError: archiveResult.error || "Delivery failure",
-          status: p.retryCount >= 5 ? "FAILED" : "PENDING",
-        },
-      });
-    }
+    // Batch retry updates in parallel instead of N+1 sequential queries
+    await Promise.all(
+      pendingItems.map((p) => {
+        const nextDelaySec = Math.min(3600, Math.pow(2, p.retryCount + 1) * 30);
+        return prisma.auditOutbox.updateMany({
+          where: { id: p.id, status: "PENDING" },
+          data: {
+            retryCount: p.retryCount + 1,
+            nextAttemptAt: new Date(now.getTime() + nextDelaySec * 1000),
+            lastError: archiveResult.error || "Delivery failure",
+            status: p.retryCount >= 5 ? "FAILED" : "PENDING",
+          },
+        });
+      })
+    );
 
     return {
       processedCount: 0,
