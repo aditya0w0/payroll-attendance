@@ -2,7 +2,7 @@ name: CI Quality & Security Gate
 
 on:
   push:
-    branches: [main, dev-new-ui]
+    branches: [main, dev-new-ui, "refactor/**"]
   pull_request:
     branches: [main, dev-new-ui]
   workflow_dispatch:
@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   test-and-typecheck:
-    name: Typecheck & Unit Tests (Coverage Gate)
+    name: Backend Typecheck & Unit Tests (Coverage Gate)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -48,6 +48,97 @@ jobs:
           name: vitest-coverage-report
           path: coverage/
           retention-days: 14
+
+  desktop-frontend-check:
+    name: Desktop Admin Typecheck, Build & Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: desktop-admin/package-lock.json
+
+      - name: Install Desktop Admin dependencies
+        working-directory: desktop-admin
+        run: npm ci
+
+      - name: Typecheck & build Desktop Admin frontend
+        working-directory: desktop-admin
+        run: npm run build
+
+      - name: Run Desktop Admin Vitest suite
+        working-directory: desktop-admin
+        run: npm test
+
+  desktop-rust-check:
+    name: Desktop Native Rust & OS Location (${{ matrix.label }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            label: Windows WinRT
+          - os: macos-latest
+            label: macOS CoreLocation
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop-admin/src-tauri/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('desktop-admin/src-tauri/Cargo.lock', 'desktop-admin/src-tauri/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Create frontendDist placeholder for tauri-build check
+        shell: bash
+        run: mkdir -p desktop-admin/dist
+
+      - name: Compile & run Rust native unit tests (WinRT / CoreLocation)
+        working-directory: desktop-admin/src-tauri
+        run: cargo test --lib
+
+  flutter-android-check:
+    name: Flutter Employee Analyze & Unit Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install Flutter packages
+        working-directory: mobile-flutter
+        run: flutter pub get
+
+      - name: Run Flutter static analysis
+        working-directory: mobile-flutter
+        run: flutter analyze --no-fatal-infos
+
+      - name: Run Flutter behavioral unit tests
+        working-directory: mobile-flutter
+        run: flutter test
 
   security-audit:
     name: Production Dependency Audit

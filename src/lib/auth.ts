@@ -67,7 +67,10 @@ export async function createSession(userId: string, deviceFingerprint?: string):
 /**
  * Retrieves currently authenticated user and active session from server-side cookies or request headers.
  */
-export async function getCurrentUser(req?: Request) {
+export async function getCurrentUser(
+  req?: Request,
+  options?: { lean?: boolean }
+) {
   try {
     let token: string | undefined;
 
@@ -104,11 +107,57 @@ export async function getCurrentUser(req?: Request) {
 
     if (!token) return null;
 
+    if (options?.lean) {
+      const leanSession = await prisma.session.findUnique({
+        where: { sessionToken: token },
+        select: {
+          sessionToken: true,
+          deviceFingerprint: true,
+          expiresAt: true,
+          user: {
+            select: {
+              id: true,
+              organizationId: true,
+              email: true,
+              username: true,
+              role: true,
+              status: true,
+            },
+          },
+        },
+      });
+
+      if (!leanSession || new Date() > leanSession.expiresAt || leanSession.user.status !== "ACTIVE") {
+        return null;
+      }
+
+      return {
+        sessionToken: leanSession.sessionToken,
+        user: {
+          ...leanSession.user,
+          employeeProfile: null,
+          deviceRegistration: null,
+        },
+        deviceFingerprint: leanSession.deviceFingerprint,
+      };
+    }
+
     const session = await prisma.session.findUnique({
       where: { sessionToken: token },
-      include: {
+      select: {
+        sessionToken: true,
+        deviceFingerprint: true,
+        expiresAt: true,
         user: {
-          include: {
+          select: {
+            id: true,
+            organizationId: true,
+            email: true,
+            username: true,
+            role: true,
+            status: true,
+            createdAt: true,
+            updatedAt: true,
             employeeProfile: {
               include: {
                 shift: {

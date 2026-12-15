@@ -323,14 +323,14 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="text-[16px] font-semibold tracking-tight text-[var(--hig-text)] truncate">
+                          <h3 className="text-[16px] font-semibold tracking-tight text-ink truncate">
                             {s.name}
                           </h3>
                           {s.isOvernight && (
                             <Badge tone="purple">{isId ? "Lintas Hari" : "Overnight"}</Badge>
                           )}
                         </div>
-                        <div className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold text-[var(--hig-accent)] tabular-nums">
+                        <div className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold text-accent tabular-nums">
                           <Clock className="w-3.5 h-3.5 shrink-0" />
                           <span>
                             {s.startTime} – {s.endTime} WIB
@@ -338,7 +338,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                         </div>
                       </div>
 
-                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-[var(--hig-surface-alt)] text-[var(--hig-text-secondary)] shrink-0 tabular-nums">
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-semibold bg-surface-alt text-muted shrink-0 tabular-nums">
                         <Users className="w-3 h-3" />
                         {empCount} {isId ? "Karyawan" : empCount === 1 ? "Employee" : "Employees"}
                       </span>
@@ -353,8 +353,8 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                             key={day.code}
                             className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
                               active
-                                ? "bg-[rgba(0,113,227,0.12)] text-[var(--hig-accent)]"
-                                : "bg-[var(--hig-surface-alt)] text-[var(--hig-text-tertiary)]"
+                                ? "bg-[rgba(0,113,227,0.12)] text-accent"
+                                : "bg-surface-alt text-subtle"
                             }`}
                           >
                             {isId ? day.idLabel : day.enLabel}
@@ -365,11 +365,11 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                   </div>
 
                   {/* Bottom Metadata + Actions */}
-                  <div className="mt-5 pt-3.5 border-t border-[var(--hig-separator)] flex items-center justify-between gap-3">
-                    <div className="text-[12px] text-[var(--hig-text-secondary)] tabular-nums truncate">
+                  <div className="mt-5 pt-3.5 border-t border-separator flex items-center justify-between gap-3">
+                    <div className="text-[12px] text-muted tabular-nums truncate">
                       <span>
                         {isId ? "Toleransi:" : "Grace:"}{" "}
-                        <strong className="font-semibold text-[var(--hig-text)]">
+                        <strong className="font-semibold text-ink">
                           {s.gracePeriodMinutes} {isId ? "Menit" : "min"}
                         </strong>
                       </span>
@@ -377,7 +377,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
 
                     <div className="flex items-center gap-2 shrink-0">
                       {s.deductionPolicy && (
-                        <span className="text-[12px] text-[var(--hig-text-secondary)] tabular-nums hidden sm:inline">
+                        <span className="text-[12px] text-muted tabular-nums hidden sm:inline">
                           {s.deductionPolicy.mode === "PER_HOUR"
                             ? isId
                               ? "Potongan Per Jam"
@@ -406,7 +406,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                           }
                           title={t.app.delete}
                         >
-                          <Trash2 className="w-3.5 h-3.5 text-[var(--hig-red)]" />
+                          <Trash2 className="w-3.5 h-3.5 text-danger" />
                         </Button>
                       </div>
                     </div>
@@ -439,9 +439,9 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               return (
                 <Card key={p.id} padding="none">
                   {/* Policy Card Header */}
-                  <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-[var(--hig-separator)]">
+                  <div className="px-5 py-4 flex items-center justify-between gap-3 border-b border-separator">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <h3 className="text-[15.5px] font-semibold tracking-tight text-[var(--hig-text)] truncate">
+                      <h3 className="text-[15.5px] font-semibold tracking-tight text-ink truncate">
                         {p.name}
                       </h3>
                       <Badge tone="green">{isId ? "Aktif" : "Active"}</Badge>
@@ -463,18 +463,18 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                         }
                         title={t.app.delete}
                       >
-                        <Trash2 className="w-3.5 h-3.5 text-[var(--hig-red)]" />
+                        <Trash2 className="w-3.5 h-3.5 text-danger" />
                       </Button>
                     </div>
                   </div>
 
                   {/* Clean Apple HIG Key-Value Rows */}
-                  <div className="divide-y divide-[var(--hig-separator)] text-[13.5px]">
+                  <div className="divide-y divide-separator text-[13.5px]">
                     <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                      <span className="text-[var(--hig-text-secondary)]">
+                      <span className="text-muted">
                         {isId ? "Skema Potongan" : "Deduction Scheme"}
                       </span>
-                      <span className="font-semibold text-[var(--hig-text)]">
+                      <span className="font-semibold text-ink">
                         {p.mode === "PER_HOUR"
                           ? isId
                             ? "Potongan Per Jam"
@@ -486,25 +486,25 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                     </div>
 
                     <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                      <span className="text-[var(--hig-text-secondary)]">
+                      <span className="text-muted">
                         {isId ? "Tarif Keterlambatan" : "Late Deduction Rate"}
                       </span>
-                      <span className="font-semibold text-[var(--hig-text)] tabular-nums">
+                      <span className="font-semibold text-ink tabular-nums">
                         {formatIdr(p.rate)} / {unit}
                       </span>
                     </div>
 
                     <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                      <span className="text-[var(--hig-text-secondary)]">
+                      <span className="text-muted">
                         {isId ? "Toleransi Masuk" : "Check-In Grace Period"}
                       </span>
-                      <span className="font-semibold text-[var(--hig-text)] tabular-nums">
+                      <span className="font-semibold text-ink tabular-nums">
                         {p.gracePeriodMinutes} {isId ? "Menit" : "Minutes"}
                       </span>
                     </div>
 
                     <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                      <span className="text-[var(--hig-text-secondary)]">
+                      <span className="text-muted">
                         {isId ? "Potongan Pulang Cepat" : "Early Check-Out Policy"}
                       </span>
                       <Badge tone={p.enableEarlyCheckOutDeduction !== false ? "green" : "neutral"}>
@@ -519,10 +519,10 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                     </div>
 
                     <div className="px-5 py-3.5 flex items-center justify-between gap-4">
-                      <span className="text-[var(--hig-text-secondary)]">
+                      <span className="text-muted">
                         {isId ? "Batas Maksimal Harian" : "Daily Maximum Cap"}
                       </span>
-                      <span className="font-semibold text-[var(--hig-text)] tabular-nums">
+                      <span className="font-semibold text-ink tabular-nums">
                         {p.maxDeductionPercent}% {isId ? "Gaji Harian" : "Daily Salary"}
                       </span>
                     </div>
@@ -535,10 +535,10 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
           {/* Interactive Deduction Simulator Card (Mockup 6) */}
           <Card className="space-y-4">
             <div>
-              <h3 className="text-[15.5px] font-semibold tracking-tight text-[var(--hig-text)]">
+              <h3 className="text-[15.5px] font-semibold tracking-tight text-ink">
                 {isId ? "Simulator Perhitungan Potongan" : "Deduction Calculation Simulator"}
               </h3>
-              <p className="text-[12.5px] text-[var(--hig-text-secondary)] mt-0.5">
+              <p className="text-[12.5px] text-muted mt-0.5">
                 {isId
                   ? "Uji rumus sebelum diterapkan ke seluruh tim"
                   : "Test the formula before applying it across your team"}
@@ -547,7 +547,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)] mb-1.5">
+                <label className="hig-label">
                   {isId ? "Tarif / Menit (Rp)" : "Rate / Minute (IDR)"}
                 </label>
                 <input
@@ -560,7 +560,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                 />
               </div>
               <div>
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)] mb-1.5">
+                <label className="hig-label">
                   {isId ? "Toleransi (Menit)" : "Grace Period (Min)"}
                 </label>
                 <input
@@ -576,10 +576,10 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
 
             <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between text-[13px]">
-                <span className="text-[var(--hig-text-secondary)] font-medium">
+                <span className="text-muted font-medium">
                   {isId ? "Contoh Keterlambatan" : "Sample Late Arrival"}
                 </span>
-                <span className="font-semibold text-[var(--hig-accent)] tabular-nums">
+                <span className="font-semibold text-accent tabular-nums">
                   {simLateMinutes} {isId ? "menit" : "min"}
                 </span>
               </div>
@@ -594,12 +594,12 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               />
             </div>
 
-            <div className="rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] p-4">
-              <div className="text-[12px] text-[var(--hig-text-secondary)] mb-1">
+            <div className="rounded-xl bg-surface-alt border border-separator p-4">
+              <div className="text-[12px] text-muted mb-1">
                 {isId ? "Hasil Simulasi Potongan:" : "Simulated Deduction Result:"}
               </div>
               {billableLate > 0 ? (
-                <div className="text-[14.5px] font-semibold text-[var(--hig-text)] tabular-nums">
+                <div className="text-[14.5px] font-semibold text-ink tabular-nums">
                   {isId
                     ? `Telat ${simLateMinutes}m – Toleransi ${parsedSimGrace}m = ${billableLate}m × ${formatIdr(
                         parsedSimRate
@@ -607,16 +607,16 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                     : `Late ${simLateMinutes}m – Grace ${parsedSimGrace}m = ${billableLate}m × ${formatIdr(
                         parsedSimRate
                       )} = `}
-                  <span className="text-[var(--hig-red)]">
+                  <span className="text-danger">
                     {formatIdr(simulatedDeduction)}
                   </span>
                 </div>
               ) : (
-                <div className="text-[14.5px] font-semibold text-[var(--hig-text)] tabular-nums">
+                <div className="text-[14.5px] font-semibold text-ink tabular-nums">
                   {isId
                     ? `Telat ${simLateMinutes}m masih dalam toleransi ${parsedSimGrace}m → `
                     : `${simLateMinutes}m is within ${parsedSimGrace}m grace period → `}
-                  <span className="text-[var(--hig-green)]">
+                  <span className="text-success">
                     {formatIdr(0)} ({isId ? "Bebas Potongan" : "No Deduction"})
                   </span>
                 </div>
@@ -690,8 +690,8 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                     onClick={() => toggleShiftDay(day.code)}
                     className={`px-3 py-1.5 rounded-lg text-[12px] font-semibold border transition-colors ${
                       active
-                        ? "bg-[var(--hig-accent)] text-white border-[var(--hig-accent)]"
-                        : "bg-[var(--hig-surface-alt)] text-[var(--hig-text-secondary)] border-[var(--hig-border)] hover:text-[var(--hig-text)]"
+                        ? "bg-accent text-white border-accent"
+                        : "bg-surface-alt text-muted border-line hover:text-ink"
                     }`}
                   >
                     {isId ? day.idLabel : day.enLabel}

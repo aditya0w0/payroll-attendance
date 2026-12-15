@@ -143,6 +143,43 @@ body,
     background: #f5f5f7;
     border-color: rgba(255, 255, 255, 0.25);
   }
+
+  /* Reusable shadcn-style HIG primitives */
+  .hig-label {
+    @apply block text-[12px] font-medium text-muted mb-1;
+  }
+
+  .hig-row {
+    @apply px-5 py-4 flex items-center justify-between gap-4;
+  }
+
+  .hig-icon-btn {
+    @apply w-8 h-8 rounded-lg bg-surface border border-line shadow-sm inline-flex items-center justify-center hover:bg-surface-alt transition-colors disabled:opacity-50;
+  }
+
+  .hig-table {
+    @apply w-full text-left border-collapse text-[13px];
+  }
+
+  .hig-table thead tr {
+    @apply border-b border-separator bg-surface-alt;
+  }
+
+  .hig-table th {
+    @apply px-4 py-2.5 text-[11px] font-semibold uppercase tracking-wide text-muted whitespace-nowrap;
+  }
+
+  .hig-table tbody {
+    @apply divide-y divide-separator;
+  }
+
+  .hig-table tbody tr {
+    @apply hover:bg-surface-alt transition-colors;
+  }
+
+  .hig-table td {
+    @apply px-4 py-3 align-middle text-ink;
+  }
 }
 
 /* Clean Apple Maps feel on CARTO Positron / Dark Matter Leaflet tiles */

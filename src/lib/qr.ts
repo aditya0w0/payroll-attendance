@@ -9,15 +9,20 @@ export const QR_ROTATION_SECONDS = 15;
  * Gets or creates the current active dynamic QR challenge token.
  * Tokens expire strictly 15 seconds after issuance, or immediately upon being scanned once.
  */
-export async function getOrCreateActiveQRChallenge(organizationId?: string | null): Promise<{
+export async function getOrCreateActiveQRChallenge(
+  organizationId?: string | null,
+  options?: { includeDataUrl?: boolean }
+): Promise<{
   token: string;
+  issuedAt: Date;
   expiresAt: Date;
   secondsRemaining: number;
-  qrDataUrl: string;
+  qrDataUrl?: string;
   consumed: boolean;
   serverTime: string;
 }> {
   const now = new Date();
+  const includeDataUrl = options?.includeDataUrl ?? true;
   const orgFilter = organizationId ? { organizationId } : {};
 
   // Find currently active, unexpired, and unconsumed challenge scoped to this tenant
@@ -40,24 +45,26 @@ export async function getOrCreateActiveQRChallenge(organizationId?: string | nul
       0,
       Math.ceil((activeChallenge.expiresAt.getTime() - now.getTime()) / 1000)
     );
-    const qrPayload = JSON.stringify({
-      t: activeChallenge.token,
-      exp: activeChallenge.expiresAt.getTime(),
-    });
-    const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-      margin: 2,
-      width: 320,
-      color: {
-        dark: "#000000",
-        light: "#ffffff",
-      },
-    });
+    const qrDataUrl = includeDataUrl
+      ? await QRCode.toDataURL(
+          JSON.stringify({
+            t: activeChallenge.token,
+            exp: activeChallenge.expiresAt.getTime(),
+          }),
+          {
+            margin: 2,
+            width: 320,
+            color: { dark: "#000000", light: "#ffffff" },
+          }
+        )
+      : undefined;
 
     return {
       token: activeChallenge.token,
+      issuedAt: activeChallenge.issuedAt,
       expiresAt: activeChallenge.expiresAt,
       secondsRemaining,
-      qrDataUrl,
+      ...(qrDataUrl ? { qrDataUrl } : {}),
       consumed: false,
       serverTime: now.toISOString(),
     };
@@ -94,24 +101,26 @@ export async function getOrCreateActiveQRChallenge(organizationId?: string | nul
     },
   });
 
-  const qrPayload = JSON.stringify({
-    t: newChallenge.token,
-    exp: newChallenge.expiresAt.getTime(),
-  });
-  const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-    margin: 2,
-    width: 320,
-    color: {
-      dark: "#000000",
-      light: "#ffffff",
-    },
-  });
+  const qrDataUrl = includeDataUrl
+    ? await QRCode.toDataURL(
+        JSON.stringify({
+          t: newChallenge.token,
+          exp: newChallenge.expiresAt.getTime(),
+        }),
+        {
+          margin: 2,
+          width: 320,
+          color: { dark: "#000000", light: "#ffffff" },
+        }
+      )
+    : undefined;
 
   return {
     token: newChallenge.token,
+    issuedAt: newChallenge.issuedAt,
     expiresAt: newChallenge.expiresAt,
     secondsRemaining: QR_ROTATION_SECONDS,
-    qrDataUrl,
+    ...(qrDataUrl ? { qrDataUrl } : {}),
     consumed: false,
     serverTime: now.toISOString(),
   };
@@ -304,6 +313,7 @@ export async function validateAndConsumeQRToken(
     return {
       valid: false,
       statusCode: 410,
+      code: "EXPIRED_QR",
       cheatingDetected: true,
       cheatingType: "EXPIRED_QR",
       error: `QR code expired ${delaySeconds}s ago. Tokens strictly expire after 15 seconds. Please scan the live workplace terminal directly.`,

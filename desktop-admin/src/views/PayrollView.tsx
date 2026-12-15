@@ -9,6 +9,7 @@ import { useToast } from "@/state/ToastContext";
 import { formatIdr } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
@@ -353,35 +354,35 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
       {/* 4 KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <Card padding="sm" className="p-4">
-          <div className="text-[12px] font-medium text-[var(--hig-text-secondary)]">
+          <div className="text-[12px] font-medium text-muted">
             {isId ? "Total Gaji Pokok" : t.payroll.grossTotal}
           </div>
-          <div className="text-[22px] font-semibold tabular-nums tracking-tight mt-1.5 text-[var(--hig-text)]">
+          <div className="text-[22px] font-semibold tabular-nums tracking-tight mt-1.5 text-ink">
             {formatIdr(totals.gross)}
           </div>
         </Card>
 
         <Card padding="sm" className="p-4">
-          <div className="text-[12px] font-medium text-[var(--hig-text-secondary)]">
+          <div className="text-[12px] font-medium text-muted">
             {isId ? "Potongan Absensi" : t.payroll.deductionTotal}
           </div>
-          <div className="text-[22px] font-semibold tabular-nums tracking-tight text-[var(--hig-red)] mt-1.5">
+          <div className="text-[22px] font-semibold tabular-nums tracking-tight text-danger mt-1.5">
             {totals.deductions > 0 ? `-${formatIdr(totals.deductions)}` : formatIdr(0)}
           </div>
         </Card>
 
         <Card padding="sm" className="p-4">
-          <div className="text-[12px] font-medium text-[var(--hig-text-secondary)]">
+          <div className="text-[12px] font-medium text-muted">
             {isId ? "Tambahan / Bonus / THR" : "Bonuses & Adjustments"}
           </div>
-          <div className="text-[22px] font-semibold tabular-nums tracking-tight text-[var(--hig-accent)] mt-1.5">
+          <div className="text-[22px] font-semibold tabular-nums tracking-tight text-accent mt-1.5">
             {totals.bonusNet > 0
               ? `+${formatIdr(totals.bonusNet)}`
               : totals.bonusNet < 0
               ? `-${formatIdr(Math.abs(totals.bonusNet))}`
               : formatIdr(0)}
           </div>
-          <div className="text-[11px] text-[var(--hig-text-tertiary)] mt-1">
+          <div className="text-[11px] text-subtle mt-1">
             {isId
               ? "Fleksibel di luar absensi (owner bebas atur)"
               : "Flexible owner-defined adjustments"}
@@ -389,10 +390,10 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
         </Card>
 
         <Card padding="sm" className="p-4">
-          <div className="text-[12px] font-medium text-[var(--hig-text-secondary)]">
+          <div className="text-[12px] font-medium text-muted">
             {isId ? "Total Bersih (Take Home Pay)" : "Net Take-Home Pay"}
           </div>
-          <div className="text-[22px] font-semibold tabular-nums tracking-tight text-[var(--hig-green)] mt-1.5">
+          <div className="text-[22px] font-semibold tabular-nums tracking-tight text-success mt-1.5">
             {formatIdr(totals.net)}
           </div>
         </Card>
@@ -405,112 +406,94 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
         ) : !data?.summaries.length ? (
           <EmptyState title={t.app.noData} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                  <th className="py-3 px-5">{isId ? "Karyawan" : t.dashboard.employee}</th>
-                  <th className="py-3 px-4 text-right">{isId ? "Gaji Pokok" : "Base Pay"}</th>
-                  <th className="py-3 px-4 text-right">{isId ? "Pot. Absensi" : "Deductions"}</th>
-                  <th className="py-3 px-4">
-                    {isId ? "Bonus / THR / Potongan Lain" : "Bonus / Other"}
-                  </th>
-                  <th className="py-3 px-4 text-right">{isId ? "Total Bersih" : "Net Pay"}</th>
-                  <th className="py-3 px-5 text-right">{t.app.actions}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                {data.summaries.map((s) => {
-                  const empAdjs = s.adjustments ?? [];
-
-                  return (
-                    <tr
-                      key={s.employeeId}
-                      className="hover:bg-[var(--hig-surface-alt)] transition-colors"
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{isId ? "Karyawan" : t.dashboard.employee}</TableHead>
+                <TableHead className="text-right">{isId ? "Gaji Pokok" : "Base Pay"}</TableHead>
+                <TableHead className="text-right">{isId ? "Pot. Absensi" : "Deductions"}</TableHead>
+                <TableHead>{isId ? "Bonus / THR / Potongan Lain" : "Bonus / Other"}</TableHead>
+                <TableHead className="text-right">{isId ? "Total Bersih" : "Net Pay"}</TableHead>
+                <TableHead className="text-right">{t.app.actions}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {data.summaries.map((s) => {
+                const empAdjs = s.adjustments ?? [];
+                return (
+                  <TableRow key={s.employeeId}>
+                    <TableCell>
+                      <div className="font-semibold text-ink">{s.fullName}</div>
+                      <div className="text-[11.5px] text-muted tabular-nums mt-0.5">
+                        {s.completedDays} {isId ? "hari hadir" : "days present"} ·{" "}
+                        {s.bankAccount || s.code}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums font-medium">
+                      {formatIdr(s.grossEarnings)}
+                    </TableCell>
+                    <TableCell
+                      className={`text-right tabular-nums font-medium ${
+                        s.totalLateDeductions > 0 ? "text-danger" : "text-subtle"
+                      }`}
                     >
-                      <td className="py-3.5 px-5">
-                        <div className="font-semibold text-[var(--hig-text)]">{s.fullName}</div>
-                        <div className="text-[11.5px] text-[var(--hig-text-secondary)] tabular-nums mt-0.5">
-                          {s.completedDays} {isId ? "hari hadir" : "days present"} ·{" "}
-                          {s.bankAccount || s.code}
+                      {s.totalLateDeductions > 0
+                        ? `-${formatIdr(s.totalLateDeductions)}`
+                        : formatIdr(0)}
+                    </TableCell>
+                    <TableCell>
+                      {empAdjs.length === 0 ? (
+                        <span className="text-[12px] text-subtle">
+                          {isId ? "Belum ada tambahan" : "No adjustments"}
+                        </span>
+                      ) : (
+                        <div className="flex flex-wrap gap-1.5">
+                          {empAdjs.map((adj) => (
+                            <Badge key={adj.id} tone={adj.amount >= 0 ? "green" : "orange"}>
+                              {adj.amount >= 0
+                                ? `+${formatIdr(adj.amount)}`
+                                : `-${formatIdr(Math.abs(adj.amount))}`}{" "}
+                              · {adj.reason}
+                            </Badge>
+                          ))}
                         </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right tabular-nums font-medium">
-                        {formatIdr(s.grossEarnings)}
-                      </td>
-
-                      <td
-                        className={`py-3.5 px-4 text-right tabular-nums font-medium ${
-                          s.totalLateDeductions > 0
-                            ? "text-[var(--hig-red)]"
-                            : "text-[var(--hig-text-tertiary)]"
-                        }`}
-                      >
-                        {s.totalLateDeductions > 0
-                          ? `-${formatIdr(s.totalLateDeductions)}`
-                          : formatIdr(0)}
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        {empAdjs.length === 0 ? (
-                          <span className="text-[12px] text-[var(--hig-text-tertiary)]">
-                            {isId ? "Belum ada tambahan" : "No adjustments"}
-                          </span>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
-                            {empAdjs.map((adj) => (
-                              <Badge
-                                key={adj.id}
-                                tone={adj.amount >= 0 ? "green" : "orange"}
-                              >
-                                {adj.amount >= 0
-                                  ? `+${formatIdr(adj.amount)}`
-                                  : `-${formatIdr(Math.abs(adj.amount))}`}{" "}
-                                · {adj.reason}
-                              </Badge>
-                            ))}
-                          </div>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-right tabular-nums font-semibold text-[var(--hig-text)]">
-                        {formatIdr(s.netEarnings)}
-                      </td>
-
-                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {!data.isFinalized && (
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              onClick={() => {
-                                setAdjTargetId(s.employeeId);
-                                setAdjKind("bonus");
-                                setAdjLabel("");
-                                setAdjAmount("");
-                              }}
-                            >
-                              <Plus className="w-3 h-3" />
-                              <span>{isId ? "Bonus / Potongan" : "Adjust"}</span>
-                            </Button>
-                          )}
+                      )}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums font-semibold text-ink">
+                      {formatIdr(s.netEarnings)}
+                    </TableCell>
+                    <TableCell className="text-right whitespace-nowrap">
+                      <div className="inline-flex items-center gap-1.5">
+                        {!data.isFinalized && (
                           <Button
                             size="sm"
-                            variant="primary"
-                            onClick={() => setSlipTargetId(s.employeeId)}
+                            variant="secondary"
+                            onClick={() => {
+                              setAdjTargetId(s.employeeId);
+                              setAdjKind("bonus");
+                              setAdjLabel("");
+                              setAdjAmount("");
+                            }}
                           >
-                            <FileText className="w-3 h-3" />
-                            <span>{isId ? "Slip PDF" : "Payslip"}</span>
+                            <Plus className="w-3 h-3" />
+                            <span>{isId ? "Bonus / Potongan" : "Adjust"}</span>
                           </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => setSlipTargetId(s.employeeId)}
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>{isId ? "Slip PDF" : "Payslip"}</span>
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
       </Card>
 
@@ -592,20 +575,20 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
             </form>
 
             {(adjTarget.adjustments ?? []).length > 0 && (
-              <div className="pt-3 border-t border-[var(--hig-separator)] space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+              <div className="pt-3 border-t border-separator space-y-2">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
                   {isId ? "Item Aktif Bulan Ini" : "Active Adjustments"}
                 </div>
                 {(adjTarget.adjustments ?? []).map((item) => (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)]"
+                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-alt border border-separator"
                   >
                     <div className="text-[13px] font-medium">{item.reason}</div>
                     <div className="flex items-center gap-2">
                       <span
                         className={`text-[13px] font-semibold tabular-nums ${
-                          item.amount >= 0 ? "text-[var(--hig-green)]" : "text-[var(--hig-orange)]"
+                          item.amount >= 0 ? "text-success" : "text-warning"
                         }`}
                       >
                         {item.amount >= 0
@@ -615,7 +598,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                       <button
                         type="button"
                         onClick={() => void removeAdjustment(item.id)}
-                        className="p-1 rounded-md text-[var(--hig-text-tertiary)] hover:text-[var(--hig-red)]"
+                        className="p-1 rounded-md text-subtle hover:text-danger"
                         title={t.app.delete}
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -776,7 +759,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
           </>
         }
       >
-        <p className="text-[13px] text-[var(--hig-text-secondary)] leading-relaxed">
+        <p className="text-[13px] text-muted leading-relaxed">
           {t.payroll.finalizeDesc}
         </p>
       </Sheet>

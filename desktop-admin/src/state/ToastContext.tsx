@@ -37,15 +37,15 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
         {toasts.map((toast) => {
           const iconBg =
             toast.tone === "success"
-              ? "bg-[var(--hig-green-tint)] text-[var(--hig-green)]"
+              ? "bg-success-tint text-success"
               : toast.tone === "error"
-              ? "bg-[var(--hig-red-tint)] text-[var(--hig-red)]"
-              : "bg-[var(--hig-accent-tint)] text-[var(--hig-accent)]";
+              ? "bg-danger-tint text-danger"
+              : "bg-accent-tint text-accent";
 
           return (
             <div
               key={toast.id}
-              className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl bg-[var(--hig-surface)] border border-[var(--hig-border)] shadow-xl"
+              className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl bg-surface border border-line shadow-xl"
             >
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${iconBg}`}
@@ -59,11 +59,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
                 )}
               </div>
               <div className="min-w-0">
-                <div className="text-[13.5px] font-semibold text-[var(--hig-text)] leading-snug">
+                <div className="text-[13.5px] font-semibold text-ink leading-snug">
                   {toast.message}
                 </div>
                 {toast.subtitle && (
-                  <div className="text-[12px] text-[var(--hig-text-secondary)] leading-snug mt-0.5">
+                  <div className="text-[12px] text-muted leading-snug mt-0.5">
                     {toast.subtitle}
                   </div>
                 )}

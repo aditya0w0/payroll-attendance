@@ -1,87 +1,65 @@
-import Link from "next/link";
-import { Shield, UserPlus, QrCode, Smartphone } from "lucide-react";
+const RELEASES_URL = "https://github.com/aditya0w0/airapay-releases/releases";
 
 export default function HomePage() {
   return (
-    <div className="min-h-screen flex flex-col justify-between p-6 sm:p-12 max-w-4xl mx-auto">
-      {/* Header */}
-      <header className="flex justify-between items-center py-4 border-b border-[var(--separator)]">
+    <div className="min-h-screen flex flex-col justify-between p-6 sm:p-12 max-w-3xl mx-auto">
+      <header className="flex justify-between items-center py-4 border-b border-slate-200 dark:border-slate-800">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-lg bg-[#0071e3] text-white flex items-center justify-center shadow-sm">
-            <Shield className="w-4 h-4 stroke-[2]" />
+          <div className="w-8 h-8 rounded-lg bg-[#0071e3] text-white flex items-center justify-center font-bold text-sm">
+            A
           </div>
-          <div>
-            <span className="text-sm font-semibold tracking-tight">AiraPay</span>
-            <span className="text-xs text-[var(--text-secondary)] ml-1.5 font-normal">
-              Presensi &amp; Penggajian
-            </span>
-          </div>
+          <span className="text-sm font-semibold tracking-tight">AiraPay</span>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-secondary)]">
-          <Smartphone className="w-3.5 h-3.5" />
-          PWA Ready
-        </span>
+        <span className="text-xs text-slate-500">API Online</span>
       </header>
 
-      {/* Main Hero */}
-      <main className="my-auto py-16 max-w-2xl mx-auto text-center">
-        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-[var(--text-primary)] mb-3">
-          Presensi Karyawan &amp; Penggajian Harian
+      <main className="my-auto py-16 text-center">
+        <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight mb-3">
+          Presensi Native &amp; Penggajian Harian
         </h1>
-
-        <p className="text-sm sm:text-base text-[var(--text-secondary)] leading-relaxed mb-10 max-w-lg mx-auto">
-          Catat kehadiran lewat QR dinamis dengan biometrik perangkat, pantau riwayat kerja, dan
-          lihat slip gaji harian secara transparan.
+        <p className="text-sm sm:text-base text-slate-600 dark:text-slate-400 leading-relaxed mb-10 max-w-lg mx-auto">
+          AiraPay beroperasi penuh secara native melalui aplikasi Admin Desktop (macOS &amp; Windows)
+          dan aplikasi Karyawan Android untuk presisi GNSS, Wi-Fi BSSID hardware, dan Passkey.
         </p>
 
-        {/* Action Cards */}
         <div className="grid sm:grid-cols-2 gap-4 text-left">
-          <Link
-            href="/login?role=employee"
-            className="hig-card p-6 hover:border-[var(--accent)] transition-colors group cursor-pointer flex flex-col justify-between gap-4"
+          <a
+            href={RELEASES_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 hover:border-[#0071e3] transition-colors flex flex-col justify-between gap-4"
           >
             <div>
-              <div className="w-9 h-9 rounded-lg bg-[var(--accent-tint)] text-[var(--accent)] flex items-center justify-center mb-4">
-                <QrCode className="w-5 h-5 stroke-[2]" />
-              </div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)] mb-1">
-                Masuk Karyawan
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Pindai QR masuk/pulang kerja, aktifkan Passkey biometrik, dan cek riwayat upah harian.
+              <h2 className="text-sm font-semibold mb-1">AiraPay Admin Desktop</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Kiosk QR dinamis, geofence satelit, manajemen shift, dan finalisasi payroll (macOS &amp; Windows).
               </p>
             </div>
-            <div className="text-xs font-medium text-[var(--accent)]">
-              Buka Portal Karyawan
-            </div>
-          </Link>
+            <span className="text-xs font-medium text-[#0071e3]">Unduh Installer Desktop →</span>
+          </a>
 
-          <Link
-            href="/join"
-            className="hig-card p-6 hover:border-[var(--accent)] transition-colors group cursor-pointer flex flex-col justify-between gap-4"
+          <a
+            href={RELEASES_URL}
+            target="_blank"
+            rel="noreferrer"
+            className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/60 p-6 hover:border-emerald-500 transition-colors flex flex-col justify-between gap-4"
           >
             <div>
-              <div className="w-9 h-9 rounded-lg bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center mb-4">
-                <UserPlus className="w-5 h-5 stroke-[2]" />
-              </div>
-              <h2 className="text-sm font-semibold text-[var(--text-primary)] mb-1">
-                Karyawan Baru (Kode Toko)
-              </h2>
-              <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                Gabung ke workspace perusahaan menggunakan Kode Toko atau QR undangan dari Owner.
+              <h2 className="text-sm font-semibold mb-1">AiraPay Employee (Android)</h2>
+              <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                Scan QR cepat, GNSS live precision, verifikasi BSSID Wi-Fi native, dan slip gaji harian.
               </p>
             </div>
-            <div className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-              Daftar dengan Kode Toko
-            </div>
-          </Link>
+            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              Unduh APK Android →
+            </span>
+          </a>
         </div>
       </main>
 
-      {/* Footer */}
-      <footer className="py-4 border-t border-[var(--separator)] flex flex-col sm:flex-row justify-between items-center text-xs text-[var(--text-secondary)] gap-2">
-        <span>AiraPay Payroll &amp; Attendance</span>
-        <span>Owner mengelola melalui aplikasi AiraPay Admin Desktop</span>
+      <footer className="py-4 border-t border-slate-200 dark:border-slate-800 flex flex-col sm:flex-row justify-between items-center text-xs text-slate-500 gap-2">
+        <span>AiraPay Platform</span>
+        <span>Native-First Architecture</span>
       </footer>
     </div>
   );

@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
  * outbox delivery queue statistics, and external storage sink status.
  */
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req);
+  const current = await getCurrentUser(req, { lean: true });
   if (!current || current.user.role !== "OWNER") {
     return NextResponse.json(
       { error: "Owner authorization required" },

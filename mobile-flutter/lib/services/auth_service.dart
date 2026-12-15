@@ -47,9 +47,16 @@ class AuthService {
     try {
       await api.request('GET', '/api/auth/me');
       return true;
+    } on ApiException catch (e) {
+      // Only revoke local session on explicit auth rejection; keep token on 5xx / transient errors
+      if (e.statusCode == 401 || e.statusCode == 403) {
+        await api.clearToken();
+        return false;
+      }
+      return true;
     } catch (_) {
-      await api.clearToken();
-      return false;
+      // Offline / DNS / SocketException / TimeoutException: preserve existing paired session
+      return true;
     }
   }
 

@@ -1,38 +1,224 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:path_provider/path_provider.dart';
 import '../core/api_client.dart';
 import 'wifi_hardware_service.dart';
 
 class AttendanceService {
   final ApiClient api;
   final WifiHardwareService wifiHardware;
+  final Future<bool> Function() _isLocationServiceEnabled;
+  final Future<LocationPermission> Function() _checkPermission;
+  final Future<LocationPermission> Function() _requestPermission;
+  final Future<LocationAccuracyStatus> Function() _getLocationAccuracy;
+  final Stream<Position> Function(LocationSettings) _positionStreamFactory;
+  final Future<Position> Function(LocationSettings) _currentPositionFactory;
 
-  AttendanceService(this.api, {WifiHardwareService? wifiHardware})
-      : wifiHardware = wifiHardware ?? WifiHardwareService();
+  AttendanceService(
+    this.api, {
+    WifiHardwareService? wifiHardware,
+    Future<bool> Function()? isLocationServiceEnabled,
+    Future<LocationPermission> Function()? checkPermission,
+    Future<LocationPermission> Function()? requestPermission,
+    Future<LocationAccuracyStatus> Function()? getLocationAccuracy,
+    Stream<Position> Function(LocationSettings)? positionStreamFactory,
+    Future<Position> Function(LocationSettings)? currentPositionFactory,
+  })  : wifiHardware = wifiHardware ?? WifiHardwareService(),
+        _isLocationServiceEnabled =
+            isLocationServiceEnabled ?? Geolocator.isLocationServiceEnabled,
+        _checkPermission = checkPermission ?? Geolocator.checkPermission,
+        _requestPermission = requestPermission ?? Geolocator.requestPermission,
+        _getLocationAccuracy = getLocationAccuracy ?? Geolocator.getLocationAccuracy,
+        _positionStreamFactory = positionStreamFactory ??
+            ((settings) => Geolocator.getPositionStream(locationSettings: settings)),
+        _currentPositionFactory = currentPositionFactory ??
+            ((settings) => Geolocator.getCurrentPosition(locationSettings: settings));
 
   Future<WifiHardwareSnapshot> captureWifiHardware() {
     return wifiHardware.capture();
   }
 
-  Future<Map<String, dynamic>> getDashboard() {
-    return api.request('GET', '/api/employee/dashboard');
+  Map<String, dynamic>? _memoryDashboardCache;
+  Map<String, dynamic>? _memoryHistoryCache;
+
+  Future<File?> _cacheFile(String name) async {
+    try {
+      final dir = await getApplicationSupportDirectory();
+      return File('${dir.path}/$name');
+    } catch (_) {
+      return null;
+    }
   }
 
-  Future<Map<String, dynamic>> getHistory() {
-    return api.request('GET', '/api/employee/history');
+  Future<void> _writeCache(String name, Map<String, dynamic> data) async {
+    try {
+      final file = await _cacheFile(name);
+      await file?.writeAsString(jsonEncode(data), flush: false);
+    } catch (_) {}
   }
 
-  /// Acquires high-accuracy GPS AND checks OS-level mock location flag
-  /// (`position.isMocked` on Android/iOS) to feed AiraPay's anti-spoofing backend.
-  Future<Position> acquireVerifiedGps() async {
-    final enabled = await Geolocator.isLocationServiceEnabled();
+  Future<Map<String, dynamic>?> _readCache(String name) async {
+    try {
+      final file = await _cacheFile(name);
+      if (file == null || !await file.exists()) return null;
+      final decoded = jsonDecode(await file.readAsString());
+      if (decoded is Map<String, dynamic>) return decoded;
+    } catch (_) {}
+    return null;
+  }
+
+  Future<Map<String, dynamic>> getDashboard() async {
+    try {
+      final fresh = await api.request('GET', '/api/employee/dashboard');
+      _memoryDashboardCache = fresh;
+      unawaited(_writeCache('airapay_cache_dashboard.json', fresh));
+      return fresh;
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 || e.statusCode == 403) rethrow;
+      final cached = _memoryDashboardCache ?? await _readCache('airapay_cache_dashboard.json');
+      if (cached != null) return {...cached, '_offlineCache': true};
+      rethrow;
+    } catch (_) {
+      final cached = _memoryDashboardCache ?? await _readCache('airapay_cache_dashboard.json');
+      if (cached != null) return {...cached, '_offlineCache': true};
+      rethrow;
+    }
+  }
+
+  Future<Map<String, dynamic>> getHistory() async {
+    try {
+      final fresh = await api.request('GET', '/api/employee/history');
+      _memoryHistoryCache = fresh;
+      unawaited(_writeCache('airapay_cache_history.json', fresh));
+      return fresh;
+    } on ApiException catch (e) {
+      if (e.statusCode == 401 || e.statusCode == 403) rethrow;
+      final cached = _memoryHistoryCache ?? await _readCache('airapay_cache_history.json');
+      if (cached != null) return {...cached, '_offlineCache': true};
+      rethrow;
+    } catch (_) {
+      final cached = _memoryHistoryCache ?? await _readCache('airapay_cache_history.json');
+      if (cached != null) return {...cached, '_offlineCache': true};
+      rethrow;
+    }
+  }
+
+  /// Returns true if a cached GPS fix is fresh, non-mocked, and precise enough
+  /// to submit immediately without waiting for a fresh GNSS lock.
+  static bool isCachedPositionUsable(
+    Position? pos, {
+    DateTime? now,
+    double maxAccuracyMeters = 35.0,
+    int maxAgeSeconds = 15,
+  }) {
+    if (pos == null) return false;
+    if (pos.isMocked) return false;
+    if (!pos.accuracy.isFinite || pos.accuracy <= 0 || pos.accuracy > maxAccuracyMeters) {
+      return false;
+    }
+    final reference = now ?? DateTime.now();
+    final ageSeconds = reference.difference(pos.timestamp).inSeconds;
+    return ageSeconds >= -5 && ageSeconds <= maxAgeSeconds;
+  }
+
+  /// Decides whether [candidate] should replace [current] in the live GNSS stream.
+  /// Protects a tight GNSS satellite lock (e.g. ±8m) from being clobbered by a
+  /// transient coarse Wi-Fi/cell spike (e.g. ±110m).
+  static bool isPositionBetter(
+    Position? current,
+    Position candidate, {
+    DateTime? now,
+    double preciseThresholdMeters = 35.0,
+    int staleAfterSeconds = 15,
+  }) {
+    if (current == null) return true;
+    if (candidate.isMocked) return true;
+    if (!candidate.accuracy.isFinite || candidate.accuracy <= 0) return false;
+
+    final reference = now ?? DateTime.now();
+    final currentAge = reference.difference(current.timestamp).inSeconds;
+    if (currentAge > staleAfterSeconds) return true;
+
+    if (candidate.accuracy <= current.accuracy) return true;
+
+    if (candidate.accuracy <= preciseThresholdMeters &&
+        candidate.timestamp.isAfter(current.timestamp)) {
+      return true;
+    }
+    return false;
+  }
+
+  LocationSettings buildHighPrecisionLocationSettings({Duration? timeLimit}) {
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return AndroidSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 0,
+        intervalDuration: const Duration(milliseconds: 800),
+        timeLimit: timeLimit,
+      );
+    }
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
+      return AppleSettings(
+        accuracy: LocationAccuracy.bestForNavigation,
+        distanceFilter: 0,
+        timeLimit: timeLimit,
+      );
+    }
+    return LocationSettings(
+      accuracy: LocationAccuracy.bestForNavigation,
+      distanceFilter: 0,
+      timeLimit: timeLimit,
+    );
+  }
+
+  /// Checks Android 12+ / iOS 14+ reduced (Approximate) location mode where the OS
+  /// intentionally randomizes coordinates by 1–3km even though permission is granted.
+  Future<bool> isReducedLocationAccuracy() async {
+    try {
+      final status = await _getLocationAccuracy();
+      return status == LocationAccuracyStatus.reduced;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Stream<Position> watchHighPrecisionGps() {
+    return _positionStreamFactory(buildHighPrecisionLocationSettings());
+  }
+
+  /// Anti-spam cooldown guard: suppresses duplicate frames of the SAME QR token
+  /// within [cooldown], while allowing a newly rotated QR token immediately.
+  static bool shouldThrottleQrScan({
+    required DateTime? lastAttemptAt,
+    required String? lastAttemptToken,
+    required String incomingToken,
+    DateTime? now,
+    Duration cooldown = const Duration(milliseconds: 3500),
+  }) {
+    if (lastAttemptAt == null || lastAttemptToken == null) return false;
+    final ref = now ?? DateTime.now();
+    if (ref.difference(lastAttemptAt) >= cooldown) return false;
+    return lastAttemptToken == incomingToken.trim();
+  }
+
+  /// Streams high-accuracy GNSS fixes (`bestForNavigation`) and locks immediately
+  /// once accuracy reaches [targetAccuracyMeters] (default 25m), or returns the
+  /// tightest fix observed within [maxWait].
+  Future<Position> acquireVerifiedGps({
+    double targetAccuracyMeters = 25.0,
+    Duration maxWait = const Duration(seconds: 4),
+  }) async {
+    final enabled = await _isLocationServiceEnabled();
     if (!enabled) {
       throw ApiException(statusCode: 400, message: 'Aktifkan GPS / Layanan Lokasi perangkat Anda.');
     }
 
-    var perm = await Geolocator.checkPermission();
+    var perm = await _checkPermission();
     if (perm == LocationPermission.denied) {
-      perm = await Geolocator.requestPermission();
+      perm = await _requestPermission();
     }
     if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
       throw ApiException(
@@ -41,12 +227,66 @@ class AttendanceService {
       );
     }
 
-    return Geolocator.getCurrentPosition(
-      locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.high,
-        timeLimit: Duration(seconds: 15),
-      ),
-    );
+    if (await isReducedLocationAccuracy()) {
+      throw ApiException(
+        statusCode: 403,
+        code: 'GPS_APPROXIMATE_ONLY',
+        message:
+            'HP Anda hanya mengizinkan Lokasi Perkiraan (Approximate). Buka Pengaturan Aplikasi > Izin > Lokasi > aktifkan "Gunakan lokasi tepat / Precise".',
+      );
+    }
+
+    Position? bestPos;
+    final completer = Completer<Position?>();
+    StreamSubscription<Position>? sub;
+    Timer? timer;
+
+    void finish(Position? value) {
+      if (!completer.isCompleted) {
+        completer.complete(value);
+      }
+    }
+
+    try {
+      sub = watchHighPrecisionGps().listen(
+        (pos) {
+          if (isPositionBetter(bestPos, pos)) {
+            bestPos = pos;
+          }
+          if (pos.isMocked || (pos.accuracy > 0 && pos.accuracy <= targetAccuracyMeters)) {
+            finish(bestPos);
+          }
+        },
+        onError: (_) {
+          // Don't burn the entire maxWait budget if the GNSS stream fails immediately
+          finish(bestPos);
+        },
+      );
+
+      timer = Timer(maxWait, () => finish(bestPos));
+      final streamed = await completer.future;
+      if (streamed != null) {
+        return streamed;
+      }
+    } finally {
+      timer?.cancel();
+      await sub?.cancel();
+    }
+
+    try {
+      return await _currentPositionFactory(
+        buildHighPrecisionLocationSettings(
+          timeLimit: const Duration(seconds: 5),
+        ),
+      );
+    } on TimeoutException {
+      throw ApiException(
+        statusCode: 408,
+        code: 'GPS_TIMEOUT',
+        message:
+            'Sinyal GPS belum terkunci (timeout). Tunggu indikator "GPS Presisi" hijau lalu pindai QR terbaru.',
+      );
+    }
   }
 
   String extractCleanToken(String raw) {

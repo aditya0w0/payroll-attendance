@@ -133,26 +133,26 @@ export function SettingsSheet({
         {/* Business / Tenant Identity */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
               {isId ? "Workspace Bisnis (Tenant)" : "Business Workspace"}
             </span>
             {savingTenant && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--hig-text-secondary)]">
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 {isId ? "Menyimpan..." : "Saving..."}
               </span>
             )}
             {!savingTenant && savedTenant && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--hig-green)] font-medium">
+              <span className="inline-flex items-center gap-1 text-[11px] text-success font-medium">
                 <Check className="w-3 h-3" />
                 {isId ? "Tersimpan" : "Saved"}
               </span>
             )}
           </div>
-          <div className="rounded-xl border border-[var(--hig-border)] divide-y divide-[var(--hig-separator)] overflow-hidden">
+          <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
             <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)]">
+                <label className="block text-[12px] font-medium text-muted">
                   {isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}
                 </label>
                 <input
@@ -173,7 +173,7 @@ export function SettingsSheet({
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)]">
+                <label className="block text-[12px] font-medium text-muted">
                   {isId ? "Lokasi / Cabang" : "Branch / Location"}
                 </label>
                 <input
@@ -198,10 +198,10 @@ export function SettingsSheet({
             {org?.joinCode && (
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-[12px] font-medium text-[var(--hig-text-secondary)]">
+                  <div className="text-[12px] font-medium text-muted">
                     {isId ? "Kode Gabung Karyawan" : "Employee Join Code"}
                   </div>
-                  <div className="text-[14px] font-bold font-mono tracking-wider text-[var(--hig-accent)]">
+                  <div className="text-[14px] font-bold font-mono tracking-wider text-accent">
                     {org.joinCode}
                   </div>
                 </div>
@@ -215,7 +215,7 @@ export function SettingsSheet({
         </div>
 
         {/* Appearance, Language & Guide */}
-        <div className="rounded-xl border border-[var(--hig-border)] divide-y divide-[var(--hig-separator)] overflow-hidden">
+        <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
           <div className="px-4 py-3 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium">{t.settings.appearance}</span>
             <SegmentedControl
@@ -245,7 +245,7 @@ export function SettingsSheet({
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <div className="text-[13px] font-medium">{t.onboarding.replayButton}</div>
-                <div className="text-[11px] text-[var(--hig-text-secondary)]">
+                <div className="text-[11px] text-muted">
                   {t.onboarding.replayDesc}
                 </div>
               </div>
@@ -259,13 +259,13 @@ export function SettingsSheet({
 
         {/* Software Update */}
         <div className="space-y-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
             {t.updates.sectionTitle}
           </div>
-          <div className="rounded-xl border border-[var(--hig-border)] divide-y divide-[var(--hig-separator)] overflow-hidden">
+          <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.currentVersion}</span>
-              <span className="text-[12px] text-[var(--hig-text-secondary)] tabular-nums">
+              <span className="text-[12px] text-muted tabular-nums">
                 v{updateInfo?.currentVersion ?? "1.0.0"}
               </span>
             </div>
@@ -278,7 +278,7 @@ export function SettingsSheet({
               />
             </div>
             <div className="px-4 py-3 flex items-center justify-between gap-4">
-              <span className="text-[12px] text-[var(--hig-text-secondary)]">
+              <span className="text-[12px] text-muted">
                 {updateStatus === "checking"
                   ? t.updates.checking
                   : updateStatus === "downloading"

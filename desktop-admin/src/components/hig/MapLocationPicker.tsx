@@ -1,24 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
-import { AlertTriangle, CheckCircle2, Loader2, LocateFixed, MapPin, Search, ZoomIn, ZoomOut } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Layers, Loader2, LocateFixed, MapPin, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { officeConfigService, type PlaceSearchResult } from "@/services/officeConfigService";
+import {
+  parseDirectCoordinates,
+  resolveDesktopLocationFix,
+  type BrowserCoords,
+} from "@/lib/locationResolver";
 import { Button } from "@/components/hig/Button";
-
-function parseDirectCoordinates(input: string): { latitude: number; longitude: number } | null {
-  const trimmed = input.trim();
-  // Match Google Maps @lat,lng or ?q=lat,lng or plain "lat, lng"
-  const match =
-    trimmed.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    trimmed.match(/[?&](?:q|ll)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    trimmed.match(/^(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)$/);
-  if (!match) return null;
-  const lat = parseFloat(match[1]);
-  const lng = parseFloat(match[2]);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-    return null;
-  }
-  return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
-}
 
 interface MapLocationPickerProps {
   latitude: number;
@@ -37,6 +26,8 @@ const CARTO_API_KEY =
   "cb1_5i9n_1_b12d18ad80b918f4d0ebbef4";
 const LIGHT_TILES = `https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png?key=${CARTO_API_KEY}`;
 const DARK_TILES = `https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png?key=${CARTO_API_KEY}`;
+const SATELLITE_TILES =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
 
 function escapeHtml(text: string): string {
   return text
@@ -84,6 +75,9 @@ export function MapLocationPicker({
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
   const [locating, setLocating] = useState(false);
+  const [mapStyle, setMapStyle] = useState<"street" | "satellite">("street");
+  const mapStyleRef = useRef<"street" | "satellite">("street");
+  mapStyleRef.current = mapStyle;
   const [locationNotice, setLocationNotice] = useState<{
     tone: "accurate" | "warning";
     text: string;
@@ -93,69 +87,49 @@ export function MapLocationPicker({
   const handleGetCurrentLocation = async () => {
     setLocating(true);
     setLocationNotice(null);
-    try {
-      // 1. Primary: Native OS location (macOS CoreLocation / Apple Wi-Fi Positioning ~15-35m accuracy)
-      try {
-        const detected = await officeConfigService.detectLocation();
-        if (Number.isFinite(detected.latitude) && Number.isFinite(detected.longitude)) {
-          const coords = {
-            latitude: Number(detected.latitude.toFixed(6)),
-            longitude: Number(detected.longitude.toFixed(6)),
-          };
-          onChange(coords);
-          if (detected.source === "corelocation") {
-            mapRef.current?.setView([coords.latitude, coords.longitude], 18, { animate: true });
-            const acc = detected.accuracyMeters ? ` (±${Math.round(detected.accuracyMeters)}m)` : "";
-            setLocationNotice({
-              tone: "accurate",
-              text: `Lokasi akurat dari macOS CoreLocation${acc}.`,
-            });
-            return;
-          }
+    const isWindows =
+      typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
 
-          // Native CoreLocation unavailable or denied -> try browser geolocation before keeping IP estimate
-          const browserCoords = await new Promise<{ latitude: number; longitude: number; accuracy?: number } | null>(
-            (resolve) => {
-              if (typeof navigator === "undefined" || !navigator.geolocation) {
-                resolve(null);
-                return;
-              }
-              navigator.geolocation.getCurrentPosition(
-                (pos) =>
-                  resolve({
-                    latitude: Number(pos.coords.latitude.toFixed(6)),
-                    longitude: Number(pos.coords.longitude.toFixed(6)),
-                    accuracy: pos.coords.accuracy,
-                  }),
-                () => resolve(null),
-                { enableHighAccuracy: true, timeout: 4000, maximumAge: 0 }
-              );
-            }
-          );
-
-          if (browserCoords) {
-            onChange({ latitude: browserCoords.latitude, longitude: browserCoords.longitude });
-            mapRef.current?.setView([browserCoords.latitude, browserCoords.longitude], 18, { animate: true });
-            const acc = browserCoords.accuracy ? ` (±${Math.round(browserCoords.accuracy)}m)` : "";
-            setLocationNotice({
-              tone: "accurate",
-              text: `Lokasi perangkat terdeteksi${acc}.`,
-            });
-            return;
-          }
-
-          setLocationNotice({
-            tone: "warning",
-            text: "Menggunakan perkiraan IP ISP (±5–30km) karena macOS Location Services / Wi-Fi tidak aktif. Aktifkan Lokasi di System Settings macOS, geser pin peta, atau tempel link/koordinat Google Maps di kolom pencarian.",
-          });
+    const tryBrowserGeolocation = () =>
+      new Promise<BrowserCoords | null>((resolve) => {
+        if (typeof navigator === "undefined" || !navigator.geolocation) {
+          resolve(null);
           return;
         }
-      } catch {
-        setLocationNotice({
-          tone: "warning",
-          text: "Gagal mendeteksi lokasi otomatis. Geser pin di peta atau tempel koordinat / link Google Maps di kolom pencarian.",
+        navigator.geolocation.getCurrentPosition(
+          (pos) =>
+            resolve({
+              latitude: Number(pos.coords.latitude.toFixed(6)),
+              longitude: Number(pos.coords.longitude.toFixed(6)),
+              accuracy: pos.coords.accuracy,
+            }),
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        );
+      });
+
+    try {
+      const detected = await officeConfigService.detectLocation();
+      const outcome = await resolveDesktopLocationFix({
+        detected,
+        tryBrowserGeolocation,
+        isWindows,
+      });
+
+      if (outcome.action === "apply" && outcome.coords) {
+        onChange(outcome.coords);
+      }
+      if (outcome.coords && outcome.zoom) {
+        mapRef.current?.setView([outcome.coords.latitude, outcome.coords.longitude], outcome.zoom, {
+          animate: true,
         });
       }
+      setLocationNotice(outcome.notice);
+    } catch {
+      setLocationNotice({
+        tone: "warning",
+        text: "Gagal mendeteksi lokasi otomatis. Geser pin di peta (mode Satelit) atau tempel koordinat / link Google Maps di kolom pencarian.",
+      });
     } finally {
       setLocating(false);
     }
@@ -213,6 +187,7 @@ export function MapLocationPicker({
     mapRef.current = map;
 
     const tileLayer = L.tileLayer(isDark ? DARK_TILES : LIGHT_TILES, {
+      maxNativeZoom: 19,
       maxZoom: 20,
       subdomains: "abcd",
       attribution: "&copy; OpenStreetMap &copy; CARTO",
@@ -250,8 +225,9 @@ export function MapLocationPicker({
       onChange({ latitude: nextLat, longitude: nextLng });
     });
 
-    // React to system/manual dark mode switches live
+    // React to system/manual dark mode switches live (when in street basemap mode)
     const themeObserver = new MutationObserver(() => {
+      if (mapStyleRef.current !== "street") return;
       const darkNow = document.documentElement.classList.contains("dark");
       tileLayerRef.current?.setUrl(darkNow ? DARK_TILES : LIGHT_TILES);
     });
@@ -289,6 +265,16 @@ export function MapLocationPicker({
   }, [latitude, longitude, radiusMeters]);
 
   useEffect(() => {
+    if (!tileLayerRef.current) return;
+    if (mapStyle === "satellite") {
+      tileLayerRef.current.setUrl(SATELLITE_TILES);
+    } else {
+      const darkNow = document.documentElement.classList.contains("dark");
+      tileLayerRef.current.setUrl(darkNow ? DARK_TILES : LIGHT_TILES);
+    }
+  }, [mapStyle]);
+
+  useEffect(() => {
     if (!markerRef.current) return;
     markerRef.current.setIcon(buildApplePinIcon(officeName));
   }, [officeName]);
@@ -317,7 +303,7 @@ export function MapLocationPicker({
     <div className="space-y-3">
       <div className="relative flex items-center gap-2.5">
         <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-[var(--hig-text-tertiary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             className="hig-input pl-9 pr-9"
             value={query}
@@ -331,11 +317,11 @@ export function MapLocationPicker({
             placeholder={searchPlaceholder}
           />
           {searching && (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--hig-text-secondary)] absolute right-3 top-1/2 -translate-y-1/2" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-muted absolute right-3 top-1/2 -translate-y-1/2" />
           )}
 
           {results.length > 0 && (
-            <div className="absolute z-[500] mt-1 w-full rounded-xl bg-[var(--hig-surface)] border border-[var(--hig-border)] shadow-lg max-h-48 overflow-y-auto divide-y divide-[var(--hig-separator)]">
+            <div className="absolute z-[500] mt-1 w-full rounded-xl bg-surface border border-line shadow-lg max-h-48 overflow-y-auto divide-y divide-separator">
               {results.map((item, idx) => (
                 <button
                   key={`${item.latitude}-${item.longitude}-${idx}`}
@@ -348,9 +334,9 @@ export function MapLocationPicker({
                     setResults([]);
                     setQuery(item.name || item.displayName);
                   }}
-                  className="w-full px-3 py-2 text-left text-[12px] hover:bg-[var(--hig-surface-alt)] flex items-start gap-2"
+                  className="w-full px-3 py-2 text-left text-[12px] hover:bg-surface-alt flex items-start gap-2"
                 >
-                  <MapPin className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0 mt-0.5" />
+                  <MapPin className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
                   <span className="truncate">{item.displayName}</span>
                 </button>
               ))}
@@ -388,12 +374,38 @@ export function MapLocationPicker({
         </div>
       )}
 
-      <div className="airapay-apple-map relative isolate z-0 h-[320px] lg:h-[380px] xl:h-[420px] w-full rounded-2xl overflow-hidden border border-[var(--hig-border)] bg-[#eef2f5] dark:bg-[#1c1c1e]">
+      <div className="airapay-apple-map relative isolate z-0 h-[320px] lg:h-[380px] xl:h-[420px] w-full rounded-2xl overflow-hidden border border-line bg-[#eef2f5] dark:bg-[#1c1c1e]">
         <div ref={containerRef} className="h-full w-full" />
 
-        <div className="pointer-events-none absolute bottom-3 right-3 z-[400] px-3.5 py-1.5 rounded-xl bg-[var(--hig-surface)]/95 border border-[var(--hig-border)] shadow-sm text-[12px] font-medium text-[var(--hig-text)] tabular-nums">
+        <div className="absolute top-3 left-3 z-[400] inline-flex items-center rounded-lg bg-surface/95 border border-line shadow-sm p-0.5 text-[11.5px] font-medium">
+          <button
+            type="button"
+            onClick={() => setMapStyle("street")}
+            className={`px-2.5 py-1 rounded-md transition-colors ${
+              mapStyle === "street"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            Peta
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapStyle("satellite")}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors ${
+              mapStyle === "satellite"
+                ? "bg-accent text-white shadow-xs"
+                : "text-muted hover:text-ink"
+            }`}
+          >
+            <Layers className="w-3 h-3" />
+            <span>Satelit</span>
+          </button>
+        </div>
+
+        <div className="pointer-events-none absolute bottom-3 right-3 z-[400] px-3.5 py-1.5 rounded-xl bg-surface/95 border border-line shadow-sm text-[12px] font-medium text-ink tabular-nums">
           <span>{radiusBadgePrefix ?? "Radius:"} </span>
-          <span className="font-semibold text-[var(--hig-accent)]">
+          <span className="font-semibold text-accent">
             {radiusBadgeValue ?? `${radiusMeters}m`}
           </span>
         </div>
@@ -403,19 +415,15 @@ export function MapLocationPicker({
             type="button"
             onClick={() => void handleGetCurrentLocation()}
             disabled={locating}
-            className="w-8 h-8 rounded-lg bg-[var(--hig-surface)]/95 border border-[var(--hig-border)] shadow-sm flex items-center justify-center hover:bg-[var(--hig-surface-alt)] text-[var(--hig-accent)] disabled:opacity-60"
+            className="hig-icon-btn text-accent"
             title="Use Current Location"
           >
-            {locating ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <LocateFixed className="w-4 h-4" />
-            )}
+            {locating ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4" />}
           </button>
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn()}
-            className="w-8 h-8 rounded-lg bg-[var(--hig-surface)]/95 border border-[var(--hig-border)] shadow-sm flex items-center justify-center hover:bg-[var(--hig-surface-alt)]"
+            className="hig-icon-btn"
             title="Zoom in"
           >
             <ZoomIn className="w-4 h-4" />
@@ -423,7 +431,7 @@ export function MapLocationPicker({
           <button
             type="button"
             onClick={() => mapRef.current?.zoomOut()}
-            className="w-8 h-8 rounded-lg bg-[var(--hig-surface)]/95 border border-[var(--hig-border)] shadow-sm flex items-center justify-center hover:bg-[var(--hig-surface-alt)]"
+            className="hig-icon-btn"
             title="Zoom out"
           >
             <ZoomOut className="w-4 h-4" />

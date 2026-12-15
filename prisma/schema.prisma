@@ -156,6 +156,8 @@ model DeviceRegistration {
   lastAuthenticatedAt   DateTime?
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([deviceFingerprint, isActive])
 }
 
 model WebAuthnChallenge {
@@ -225,6 +227,7 @@ model QRChallenge {
   scans        QRScanLog[]
 
   @@index([organizationId])
+  @@index([organizationId, isActive, expiresAt])
 }
 
 model QRScanLog {
@@ -283,6 +286,7 @@ model AttendanceRecord {
   @@unique([employeeId, shiftDate])
   @@index([organizationId])
   @@index([organizationId, shiftDate])
+  @@index([employeeId, status, checkOutTime(sort: Desc)])
 }
 
 model PayrollPeriod {
@@ -367,6 +371,7 @@ model AuditLog {
   outboxItem   AuditOutbox?
 
   @@index([organizationId])
+  @@index([organizationId, timestamp(sort: Desc)])
 }
 
 model AuditOutbox {
@@ -420,6 +425,7 @@ model OfficeConfig {
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
 
   @@index([organizationId])
+  @@index([organizationId, updatedAt(sort: Desc)])
 }
 
 model OwnerInviteCode {

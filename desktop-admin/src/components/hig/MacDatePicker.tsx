@@ -179,14 +179,14 @@ export function MacDatePicker({
 
   return (
     <div ref={wrapperRef} className="relative">
-      <div className="h-[38px] inline-flex items-center rounded-[10px] border border-[var(--hig-border)] bg-[var(--hig-surface)] hover:border-[var(--hig-text-tertiary)] transition-colors">
+      <div className="h-[38px] inline-flex items-center rounded-[10px] border border-line bg-surface hover:border-[var(--hig-text-tertiary)] transition-colors">
         <button
           type="button"
           onClick={() => setOpen((v) => !v)}
-          className="h-full pl-3 pr-2.5 flex items-center gap-2 text-[13px] font-medium text-[var(--hig-text)] tabular-nums"
+          className="h-full pl-3 pr-2.5 flex items-center gap-2 text-[13px] font-medium text-ink tabular-nums"
         >
-          <Calendar className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
-          <span className={parsed ? "text-[var(--hig-text)]" : "text-[var(--hig-text-secondary)]"}>
+          <Calendar className="w-3.5 h-3.5 text-accent shrink-0" />
+          <span className={parsed ? "text-ink" : "text-muted"}>
             {displayLabel}
           </span>
         </button>
@@ -198,7 +198,7 @@ export function MacDatePicker({
               e.stopPropagation();
               onChange("");
             }}
-            className="h-full pr-2.5 pl-1 flex items-center text-[var(--hig-text-tertiary)] hover:text-[var(--hig-text)]"
+            className="h-full pr-2.5 pl-1 flex items-center text-subtle hover:text-ink"
             title={isId ? "Hapus filter tanggal" : "Clear date filter"}
           >
             <X className="w-3.5 h-3.5" />
@@ -207,22 +207,22 @@ export function MacDatePicker({
       </div>
 
       {open && (
-        <div className="absolute right-0 mt-2 w-[272px] rounded-2xl bg-[var(--hig-surface)] border border-[var(--hig-border)] shadow-xl p-3.5 z-[800] select-none">
+        <div className="absolute right-0 mt-2 w-[272px] rounded-2xl bg-surface border border-line shadow-xl p-3.5 z-[800] select-none">
           <div className="flex items-center justify-between mb-3">
             <button
               type="button"
               onClick={prevMonth}
-              className="w-7 h-7 rounded-lg hover:bg-[var(--hig-pill)] flex items-center justify-center text-[var(--hig-text-secondary)]"
+              className="w-7 h-7 rounded-lg hover:bg-pill flex items-center justify-center text-muted"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
-            <div className="text-[13px] font-semibold text-[var(--hig-text)] tabular-nums">
+            <div className="text-[13px] font-semibold text-ink tabular-nums">
               {(isId ? MONTHS_ID : MONTHS_EN)[viewMonth]} {viewYear}
             </div>
             <button
               type="button"
               onClick={nextMonth}
-              className="w-7 h-7 rounded-lg hover:bg-[var(--hig-pill)] flex items-center justify-center text-[var(--hig-text-secondary)]"
+              className="w-7 h-7 rounded-lg hover:bg-pill flex items-center justify-center text-muted"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -232,7 +232,7 @@ export function MacDatePicker({
             {(isId ? DAYS_ID : DAYS_EN).map((d) => (
               <div
                 key={d}
-                className="text-center text-[10.5px] font-semibold text-[var(--hig-text-tertiary)] py-1"
+                className="text-center text-[10.5px] font-semibold text-subtle py-1"
               >
                 {d}
               </div>
@@ -256,10 +256,10 @@ export function MacDatePicker({
                   }}
                   className={`h-8 w-8 mx-auto rounded-full text-[12px] font-medium tabular-nums flex items-center justify-center transition-colors ${
                     isSelected
-                      ? "bg-[var(--hig-accent)] text-white font-semibold"
+                      ? "bg-accent text-white font-semibold"
                       : isToday
-                      ? "ring-1 ring-[var(--hig-accent)] text-[var(--hig-accent)] font-semibold hover:bg-[var(--hig-accent-tint)]"
-                      : "text-[var(--hig-text)] hover:bg-[var(--hig-pill)]"
+                      ? "ring-1 ring-accent text-accent font-semibold hover:bg-accent-tint"
+                      : "text-ink hover:bg-pill"
                   }`}
                 >
                   {cell.day}
@@ -268,14 +268,14 @@ export function MacDatePicker({
             })}
           </div>
 
-          <div className="mt-3 pt-2.5 border-t border-[var(--hig-separator)] flex items-center justify-between">
+          <div className="mt-3 pt-2.5 border-t border-separator flex items-center justify-between">
             <button
               type="button"
               onClick={() => {
                 onChange("");
                 setOpen(false);
               }}
-              className="text-[12px] font-medium text-[var(--hig-text-secondary)] hover:text-[var(--hig-text)] px-2 py-1 rounded-lg hover:bg-[var(--hig-pill)]"
+              className="text-[12px] font-medium text-muted hover:text-ink px-2 py-1 rounded-lg hover:bg-pill"
             >
               {isId ? "Semua Tanggal" : "All Dates"}
             </button>
@@ -285,7 +285,7 @@ export function MacDatePicker({
                 onChange(today.iso);
                 setOpen(false);
               }}
-              className="text-[12px] font-semibold text-[var(--hig-accent)] px-2 py-1 rounded-lg hover:bg-[var(--hig-accent-tint)]"
+              className="text-[12px] font-semibold text-accent px-2 py-1 rounded-lg hover:bg-accent-tint"
             >
               {isId ? "Hari Ini" : "Today"}
             </button>

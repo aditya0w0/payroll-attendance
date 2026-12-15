@@ -14,7 +14,7 @@ export async function GET(req: Request) {
     // Anti-Cheating & Defense-in-Depth:
     // Only authenticated OWNER kiosk sessions may retrieve active dynamic QR challenge tokens.
     // Unauthenticated callers and EMPLOYEE sessions are strictly blocked.
-    const current = await getCurrentUser(req);
+    const current = await getCurrentUser(req, { lean: true });
     if (!current) {
       return NextResponse.json(
         { error: "Unauthorized. Kiosk requires an active Owner session." },
@@ -28,42 +28,45 @@ export async function GET(req: Request) {
       );
     }
 
-    // Dynamic ISP Public IP Auto-Sync via Kiosk Heartbeat
-    // When an authenticated OWNER session polls GET /api/qr/active from the workplace WiFi:
-    try {
-      if (current && current.user.role === "OWNER") {
-        const kioskIp = extractTrustedClientIp(req);
+    const url = new URL(req.url);
+    const includeDataUrl = url.searchParams.get("includeDataUrl") === "true";
 
+    // Run Kiosk WAN IP auto-sync in parallel with QR token lookup/minting (1 RTT instead of 2)
+    const syncKioskIp = async () => {
+      try {
+        const kioskIp = extractTrustedClientIp(req);
         const isLoopback =
           !kioskIp ||
           kioskIp === "127.0.0.1" ||
           kioskIp === "::1" ||
           kioskIp === "localhost" ||
           kioskIp.startsWith("fe80::");
+        if (isLoopback) return;
 
-        if (!isLoopback) {
-          const orgId = current.user.organizationId;
-          const officeConfig = await prisma.officeConfig.findFirst({
-            where: orgId ? { organizationId: orgId } : undefined,
-            orderBy: { updatedAt: "desc" },
-          });
-
-          if (officeConfig && officeConfig.autoSyncIp) {
-            const mergedIpList = mergePrimaryAutoSyncIp(officeConfig.officePublicIp, kioskIp);
-            if (mergedIpList) {
-              await prisma.officeConfig.update({
-                where: { id: officeConfig.id },
-                data: { officePublicIp: mergedIpList },
-              });
-            }
+        const orgId = current.user.organizationId;
+        const officeConfig = await prisma.officeConfig.findFirst({
+          where: orgId ? { organizationId: orgId } : undefined,
+          orderBy: { updatedAt: "desc" },
+          select: { id: true, autoSyncIp: true, officePublicIp: true },
+        });
+        if (officeConfig?.autoSyncIp) {
+          const mergedIpList = mergePrimaryAutoSyncIp(officeConfig.officePublicIp, kioskIp);
+          if (mergedIpList) {
+            await prisma.officeConfig.update({
+              where: { id: officeConfig.id },
+              data: { officePublicIp: mergedIpList },
+            });
           }
         }
+      } catch (ipSyncErr) {
+        console.warn("Kiosk WAN IP auto-sync error:", ipSyncErr);
       }
-    } catch (ipSyncErr) {
-      console.warn("Kiosk WAN IP auto-sync error:", ipSyncErr);
-    }
+    };
 
-    const challenge = await getOrCreateActiveQRChallenge(current.user.organizationId);
+    const [, challenge] = await Promise.all([
+      syncKioskIp(),
+      getOrCreateActiveQRChallenge(current.user.organizationId, { includeDataUrl }),
+    ]);
 
     return NextResponse.json(
       {

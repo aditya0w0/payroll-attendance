@@ -4,15 +4,44 @@ export default {
   darkMode: "class",
   theme: {
     extend: {
+      colors: {
+        canvas: "var(--hig-bg)",
+        surface: "var(--hig-surface)",
+        "surface-alt": "var(--hig-surface-alt)",
+        sidebar: "var(--hig-sidebar)",
+        line: "var(--hig-border)",
+        separator: "var(--hig-separator)",
+        ink: "var(--hig-text)",
+        muted: "var(--hig-text-secondary)",
+        subtle: "var(--hig-text-tertiary)",
+        accent: {
+          DEFAULT: "var(--hig-accent)",
+          hover: "var(--hig-accent-hover)",
+          tint: "var(--hig-accent-tint)",
+        },
+        success: {
+          DEFAULT: "var(--hig-green)",
+          tint: "var(--hig-green-tint)",
+        },
+        warning: {
+          DEFAULT: "var(--hig-orange)",
+          tint: "var(--hig-orange-tint)",
+        },
+        danger: {
+          DEFAULT: "var(--hig-red)",
+          tint: "var(--hig-red-tint)",
+        },
+        pill: "var(--hig-pill)",
+      },
       fontFamily: {
         sans: [
           "-apple-system",
           "BlinkMacSystemFont",
           "SF Pro Text",
           "SF Pro Display",
+          "Segoe UI Variable",
           "Segoe UI",
           "Roboto",
-          "Helvetica Neue",
           "sans-serif",
         ],
         mono: [

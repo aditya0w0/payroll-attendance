@@ -33,7 +33,8 @@ pub struct GeoLocation {
     pub longitude: f64,
     pub label: Option<String>,
     pub accuracy_meters: Option<f64>,
-    pub source: String, // "corelocation" | "ip"
+    pub source: String, // "corelocation" | "winrt" | "ip"
+    pub denied: Option<bool>,
 }
 
 #[cfg(target_os = "macos")]
@@ -52,12 +53,16 @@ extern "C" {
 }
 
 #[cfg(target_os = "macos")]
-async fn detect_macos_corelocation() -> Option<GeoLocation> {
-    let res = tokio::task::spawn_blocking(|| unsafe { airapay_macos_get_location(12) })
-        .await
-        .ok()?;
+async fn detect_macos_corelocation() -> Result<Option<GeoLocation>, bool> {
+    let Ok(res) = tokio::task::spawn_blocking(|| unsafe { airapay_macos_get_location(12) }).await
+    else {
+        return Ok(None);
+    };
+    if res.denied == 1 {
+        return Err(true);
+    }
     if res.ok == 1 && res.latitude.is_finite() && res.longitude.is_finite() {
-        Some(GeoLocation {
+        Ok(Some(GeoLocation {
             latitude: (res.latitude * 1_000_000.0).round() / 1_000_000.0,
             longitude: (res.longitude * 1_000_000.0).round() / 1_000_000.0,
             label: Some("macOS CoreLocation".into()),
@@ -67,9 +72,86 @@ async fn detect_macos_corelocation() -> Option<GeoLocation> {
                 None
             },
             source: "corelocation".into(),
-        })
+            denied: Some(false),
+        }))
     } else {
-        None
+        Ok(None)
+    }
+}
+
+#[cfg(target_os = "windows")]
+async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
+    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator, PositionAccuracy};
+    use windows::Foundation::TimeSpan;
+
+    let res = tokio::task::spawn_blocking(|| -> Result<Option<GeoLocation>, bool> {
+        let access = match Geolocator::RequestAccessAsync().and_then(|op| op.join()) {
+            Ok(status) => status,
+            Err(_) => return Ok(None),
+        };
+        if access == GeolocationAccessStatus::Denied {
+            return Err(true);
+        }
+
+        let Ok(locator) = Geolocator::new() else {
+            return Ok(None);
+        };
+        let _ = locator.SetDesiredAccuracy(PositionAccuracy::High);
+
+        let fetch_once = |max_age_secs: i64, timeout_secs: i64| -> Option<(f64, f64, f64)> {
+            let max_age = TimeSpan {
+                Duration: max_age_secs * 10_000_000,
+            };
+            let timeout = TimeSpan {
+                Duration: timeout_secs * 10_000_000,
+            };
+            let pos = locator
+                .GetGeopositionAsyncWithAgeAndTimeout(max_age, timeout)
+                .ok()?
+                .join()
+                .ok()?;
+            let coord = pos.Coordinate().ok()?;
+            let point = coord.Point().ok()?.Position().ok()?;
+            let acc = coord.Accuracy().unwrap_or(500.0);
+            if point.Latitude.is_finite() && point.Longitude.is_finite() {
+                Some((point.Latitude, point.Longitude, acc))
+            } else {
+                None
+            }
+        };
+
+        let mut best = fetch_once(5, 8);
+
+        // If the first Windows Wi-Fi/GNSS fix is coarse (> 40m), give the OS 1.5s to refine
+        if let Some((_, _, first_acc)) = best {
+            if first_acc > 40.0 {
+                std::thread::sleep(Duration::from_millis(1500));
+                if let Some(second) = fetch_once(0, 6) {
+                    if second.2 < first_acc {
+                        best = Some(second);
+                    }
+                }
+            }
+        }
+
+        Ok(best.map(|(lat, lng, acc)| GeoLocation {
+            latitude: (lat * 1_000_000.0).round() / 1_000_000.0,
+            longitude: (lng * 1_000_000.0).round() / 1_000_000.0,
+            label: Some("Windows Location Service".into()),
+            accuracy_meters: if acc > 0.0 && acc.is_finite() {
+                Some(acc.round())
+            } else {
+                None
+            },
+            source: "winrt".into(),
+            denied: Some(false),
+        }))
+    })
+    .await;
+
+    match res {
+        Ok(inner) => inner,
+        Err(_) => Ok(None),
     }
 }
 
@@ -138,15 +220,31 @@ pub async fn network_detect_public_ip() -> AppResult<String> {
 
 #[tauri::command]
 pub async fn network_detect_location() -> AppResult<GeoLocation> {
-    // 1. On macOS, use native CoreLocation (Apple Wi-Fi Positioning System, ~15-35m accuracy)
+    #[allow(unused_mut)]
+    let mut os_denied = false;
+
+    // 1. Native OS location:
+    //    - macOS: CoreLocation (Apple Wi-Fi Positioning System, ~15-35m accuracy)
+    //    - Windows: WinRT Windows.Devices.Geolocation.Geolocator (Wi-Fi/GNSS, ~15-50m accuracy)
     #[cfg(target_os = "macos")]
     {
-        if let Some(native_loc) = detect_macos_corelocation().await {
-            return Ok(native_loc);
+        match detect_macos_corelocation().await {
+            Ok(Some(native_loc)) => return Ok(native_loc),
+            Err(true) => os_denied = true,
+            _ => {}
         }
     }
 
-    // 2. Fallback to ISP IP geolocation (city-level accuracy only; UI warns user)
+    #[cfg(target_os = "windows")]
+    {
+        match detect_windows_location().await {
+            Ok(Some(native_loc)) => return Ok(native_loc),
+            Err(true) => os_denied = true,
+            _ => {}
+        }
+    }
+
+    // 2. Fallback to ISP IP geolocation (city-level accuracy only; UI must NOT overwrite saved pin)
     let client = Client::builder()
         .timeout(Duration::from_secs(6))
         .user_agent("AiraPayAdminDesktop/1.0")
@@ -169,6 +267,7 @@ pub async fn network_detect_location() -> AppResult<GeoLocation> {
                             label,
                             accuracy_meters: Some(15000.0),
                             source: "ip".into(),
+                            denied: Some(os_denied),
                         });
                     }
                 }
@@ -196,6 +295,7 @@ pub async fn network_detect_location() -> AppResult<GeoLocation> {
                     label,
                     accuracy_meters: Some(15000.0),
                     source: "ip".into(),
+                    denied: Some(os_denied),
                 });
             }
         }
@@ -483,5 +583,30 @@ mod tests {
         );
         assert_eq!(normalize_mac("02:00:00:00:00:00"), None);
         assert_eq!(normalize_mac("<redacted>"), None);
+    }
+
+    #[test]
+    fn rejects_invalid_and_broadcast_mac_addresses() {
+        assert_eq!(normalize_mac("00:00:00:00:00:00"), None);
+        assert_eq!(normalize_mac("ff:ff:ff:ff:ff:ff"), None);
+        assert_eq!(normalize_mac("aa:bb:cc:dd:ee"), None);
+        assert_eq!(normalize_mac("zz:bb:cc:11:22:33"), None);
+        assert_eq!(normalize_mac(""), None);
+    }
+
+    #[test]
+    fn serializes_geo_location_with_camel_case_fields() {
+        let loc = GeoLocation {
+            latitude: -6.930549,
+            longitude: 109.658312,
+            label: Some("Windows Location Service".into()),
+            accuracy_meters: Some(22.0),
+            source: "winrt".into(),
+            denied: Some(false),
+        };
+        let json = serde_json::to_value(&loc).expect("GeoLocation should serialize");
+        assert_eq!(json["accuracyMeters"], 22.0);
+        assert_eq!(json["source"], "winrt");
+        assert_eq!(json["denied"], false);
     }
 }

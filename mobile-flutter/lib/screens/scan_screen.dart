@@ -34,7 +34,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   bool _locationGranted = false;
   bool _locationPermanentlyDenied = false;
   bool _locationServiceEnabled = true;
+  bool _isApproximateLocation = false;
   Position? _cachedPosition;
+  StreamSubscription<Position>? _gpsSub;
+  double? _officeLat;
+  double? _officeLng;
+  int _officeRadiusMeters = 50;
+  int _maxGpsAccuracy = 80;
+  bool _enforceGeofence = true;
   bool _torchOn = false;
   bool _submitting = false;
   String? _statusMessage;
@@ -86,6 +93,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
       // Request Location permission sequentially AFTER Camera dialog closes
       await _requestLocationPermission(promptUser: true);
+      unawaited(_loadOfficeGeofenceMeta());
       if (!mounted) return;
 
       final prev = _scanner;
@@ -110,42 +118,87 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _requestLocationPermission({bool promptUser = true}) async {
+  Future<void> _loadOfficeGeofenceMeta() async {
+    try {
+      final dash = await widget.attendance.getDashboard();
+      final sec = dash['security'];
+      if (sec is! Map<String, dynamic> || !mounted) return;
+      final geo = sec['officeGeofence'];
+      setState(() {
+        _enforceGeofence = sec['enforceGeofence'] != false;
+        if (geo is Map<String, dynamic>) {
+          final lat = (geo['latitude'] as num?)?.toDouble();
+          final lng = (geo['longitude'] as num?)?.toDouble();
+          final rad = (geo['radiusMeters'] as num?)?.toInt();
+          final maxAcc = (geo['maxGpsAccuracy'] as num?)?.toInt();
+          if (lat != null && lng != null) {
+            _officeLat = lat;
+            _officeLng = lng;
+          }
+          if (rad != null && rad > 0) _officeRadiusMeters = rad;
+          if (maxAcc != null && maxAcc > 0) _maxGpsAccuracy = maxAcc;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _requestLocationPermission({bool promptUser = true, bool resetFix = false}) async {
     try {
       var locStatus = await Permission.locationWhenInUse.status;
       if (!locStatus.isGranted && promptUser && !locStatus.isPermanentlyDenied) {
         locStatus = await Permission.locationWhenInUse.request();
       }
       final serviceOn = await Geolocator.isLocationServiceEnabled();
+      final reduced = locStatus.isGranted
+          ? await widget.attendance.isReducedLocationAccuracy()
+          : false;
       if (!mounted) return;
       setState(() {
         _locationGranted = locStatus.isGranted;
         _locationPermanentlyDenied = locStatus.isPermanentlyDenied;
         _locationServiceEnabled = serviceOn;
+        _isApproximateLocation = reduced;
+        if (resetFix || reduced || !locStatus.isGranted || !serviceOn) {
+          _cachedPosition = null;
+        }
       });
 
       await _refreshWifiHardware();
-      if (locStatus.isGranted && serviceOn) {
-        unawaited(_warmUpGps());
+      if (locStatus.isGranted && serviceOn && !reduced) {
+        unawaited(_startLiveGpsStream());
+      } else {
+        await _stopLiveGpsStream();
       }
     } catch (_) {}
   }
 
-  Future<void> _warmUpGps() async {
+  Future<void> _stopLiveGpsStream() async {
+    final sub = _gpsSub;
+    _gpsSub = null;
+    await sub?.cancel();
+  }
+
+  Future<void> _startLiveGpsStream() async {
+    await _stopLiveGpsStream();
     try {
+      // Only pre-seed from OS last known position if it is genuinely fresh & precise (<= 35m)
       final last = await Geolocator.getLastKnownPosition();
-      if (last != null && mounted && _cachedPosition == null) {
+      if (mounted &&
+          _cachedPosition == null &&
+          AttendanceService.isCachedPositionUsable(last, maxAccuracyMeters: 35.0, maxAgeSeconds: 20)) {
         setState(() => _cachedPosition = last);
       }
-      final fresh = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
+
+      if (!mounted) return;
+      _gpsSub = widget.attendance.watchHighPrecisionGps().listen(
+        (pos) {
+          if (!mounted) return;
+          if (AttendanceService.isPositionBetter(_cachedPosition, pos)) {
+            setState(() => _cachedPosition = pos);
+          }
+        },
+        onError: (_) {},
       );
-      if (mounted) {
-        setState(() => _cachedPosition = fresh);
-      }
     } catch (_) {}
   }
 
@@ -172,18 +225,28 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final ctrl = _scanner;
-    if (!_cameraGranted || ctrl == null) return;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      unawaited(ctrl.stop().catchError((_) {}));
+      unawaited(_stopLiveGpsStream());
+      if (_cameraGranted && ctrl != null) {
+        unawaited(ctrl.stop().catchError((_) {}));
+      }
     } else if (state == AppLifecycleState.resumed && mounted) {
+      if (!_cameraGranted) {
+        unawaited(_initPermissionsAndMountScanner());
+        return;
+      }
       unawaited(_requestLocationPermission(promptUser: false));
-      unawaited(ctrl.start().catchError((_) {}));
+      unawaited(_loadOfficeGeofenceMeta());
+      if (ctrl != null) {
+        unawaited(ctrl.start().catchError((_) {}));
+      }
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_stopLiveGpsStream());
     final ctrl = _scanner;
     _scanner = null;
     if (ctrl != null) {
@@ -197,11 +260,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     final raw = capture.barcodes.isEmpty ? null : capture.barcodes.first.rawValue;
     if (raw == null || raw.trim().isEmpty) return;
 
-    // 3.5s anti-spam cooldown so 30fps camera frames never fire duplicate scans
+    // 3.5s anti-spam cooldown for the SAME QR token only; rotated new tokens scan immediately
     final now = DateTime.now();
-    if (_lastAttemptAt != null &&
-        now.difference(_lastAttemptAt!) < const Duration(milliseconds: 3500) &&
-        (_lastAttemptToken == raw.trim() || _pendingEarlyReason == null)) {
+    if (AttendanceService.shouldThrottleQrScan(
+      lastAttemptAt: _lastAttemptAt,
+      lastAttemptToken: _lastAttemptToken,
+      incomingToken: raw,
+      now: now,
+    )) {
       return;
     }
     _lastAttemptAt = now;
@@ -217,12 +283,23 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       // and avoiding the OS fingerprint popup ensures 15s dynamic QR tokens never expire mid-scan.
       Position? pos;
       try {
-        // Use freshly warmed position if < 12 seconds old for instant check-in, otherwise fetch fresh GPS
+        // Reuse live GNSS position ONLY when fresh (<= 15s) and genuinely precise (<= 35m)
         final cached = _cachedPosition;
-        if (cached != null && DateTime.now().difference(cached.timestamp).inSeconds <= 12) {
+        if (!_isApproximateLocation &&
+            AttendanceService.isCachedPositionUsable(
+              cached,
+              maxAccuracyMeters: 35.0,
+              maxAgeSeconds: 15,
+            )) {
           pos = cached;
         } else {
-          pos = await widget.attendance.acquireVerifiedGps();
+          if (mounted) {
+            setState(() => _statusMessage = 'Mengunci sinyal GPS presisi...');
+          }
+          pos = await widget.attendance.acquireVerifiedGps(
+            targetAccuracyMeters: 25.0,
+            maxWait: const Duration(seconds: 4),
+          );
           if (mounted) setState(() => _cachedPosition = pos);
         }
       } catch (gpsErr) {
@@ -264,6 +341,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             _lastAttemptAt = null;
             _statusMessage = 'Alasan tersimpan — arahkan kamera ke QR terbaru untuk Check-Out.';
           });
+        } else if (mounted) {
+          setState(() => _statusMessage = null);
         }
       } else if (mounted) {
         setState(() => _statusMessage = e.message);
@@ -277,34 +356,38 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   Future<String?> _promptEarlyReason(String promptMessage) async {
     final ctrl = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Pulang Lebih Awal'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(promptMessage, style: const TextStyle(fontSize: 13)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Alasan wajib diisi',
-                border: OutlineInputBorder(),
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Pulang Lebih Awal'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(promptMessage, style: const TextStyle(fontSize: 13)),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Alasan wajib diisi',
+                  border: OutlineInputBorder(),
+                ),
               ),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text('Simpan & Pindai Ulang'),
             ),
           ],
         ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('Simpan & Pindai Ulang'),
-          ),
-        ],
-      ),
-    );
+      );
+    } finally {
+      ctrl.dispose();
+    }
   }
 
   Widget _buildCameraBody(BuildContext context) {
@@ -432,12 +515,53 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             ? 'Wi-Fi LAN: ${wifi!.localLanIp}'
             : 'Seluler / Non-Wi-Fi';
 
-    final gpsReady = _locationGranted && _locationServiceEnabled;
-    final gpsLabel = !gpsReady
-        ? (!_locationGranted ? 'Izin Lokasi belum aktif' : 'GPS perangkat mati')
-        : _cachedPosition != null
-            ? 'GPS Siap (±${_cachedPosition!.accuracy.round()}m)'
-            : 'Mencari sinyal GPS...';
+    final gpsReady = _locationGranted && _locationServiceEnabled && !_isApproximateLocation;
+    final pos = _cachedPosition;
+    final posAcc = pos != null ? pos.accuracy.round() : null;
+    final int? distanceToOffice =
+        (pos != null && _officeLat != null && _officeLng != null)
+            ? Geolocator.distanceBetween(
+                pos.latitude,
+                pos.longitude,
+                _officeLat!,
+                _officeLng!,
+              ).round()
+            : null;
+    final bool gpsPreciseLocked =
+        gpsReady && pos != null && pos.accuracy > 0 && pos.accuracy <= _maxGpsAccuracy;
+    final bool outOfOfficeRange = _enforceGeofence &&
+        gpsPreciseLocked &&
+        pos != null &&
+        distanceToOffice != null &&
+        (distanceToOffice - ((pos.accuracy * 0.5).clamp(0, 25))) > _officeRadiusMeters;
+
+    final String gpsLabel;
+    final Color gpsColor;
+    if (!_locationGranted) {
+      gpsLabel = 'Izin Lokasi belum aktif';
+      gpsColor = Colors.orange;
+    } else if (!_locationServiceEnabled) {
+      gpsLabel = 'GPS perangkat mati';
+      gpsColor = Colors.orange;
+    } else if (_isApproximateLocation) {
+      gpsLabel = 'Lokasi Perkiraan aktif — wajib Lokasi Tepat (Precise)';
+      gpsColor = Colors.redAccent;
+    } else if (pos == null) {
+      gpsLabel = 'Mengunci sinyal satelit GPS...';
+      gpsColor = Colors.orange;
+    } else if (!gpsPreciseLocked) {
+      gpsLabel = 'GPS masih kasar (±${posAcc}m) — tunggu stabil...';
+      gpsColor = Colors.orange;
+    } else if (outOfOfficeRange) {
+      gpsLabel = 'GPS ±${posAcc}m • ${distanceToOffice}m dari kantor (batas ${_officeRadiusMeters}m)';
+      gpsColor = Colors.redAccent;
+    } else if (distanceToOffice != null) {
+      gpsLabel = 'GPS Presisi (±${posAcc}m) • ${distanceToOffice}m dari kantor';
+      gpsColor = const Color(0xFF16A34A);
+    } else {
+      gpsLabel = 'GPS Presisi (±${posAcc}m)';
+      gpsColor = const Color(0xFF16A34A);
+    }
 
     return Column(
       children: [
@@ -452,7 +576,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   Icon(
                     gpsReady ? Icons.gps_fixed : Icons.location_off,
                     size: 16,
-                    color: gpsReady ? const Color(0xFF16A34A) : Colors.orange,
+                    color: gpsColor,
                   ),
                   const SizedBox(width: 8),
                   Expanded(
@@ -464,7 +588,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                   ),
                   if (!gpsReady)
                     TextButton(
-                      onPressed: _locationPermanentlyDenied
+                      onPressed: (_locationPermanentlyDenied || _isApproximateLocation)
                           ? openAppSettings
                           : (!_locationServiceEnabled
                               ? Geolocator.openLocationSettings
@@ -474,7 +598,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                         padding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
                       child: Text(
-                        _locationPermanentlyDenied
+                        (_locationPermanentlyDenied || _isApproximateLocation)
                             ? 'Pengaturan'
                             : (!_locationServiceEnabled ? 'Aktifkan GPS' : 'Izinkan Lokasi'),
                         style: const TextStyle(fontSize: 12),
@@ -513,7 +637,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     tooltip: 'Segarkan Wi-Fi & GPS',
                     icon: const Icon(Icons.refresh, size: 16),
                     visualDensity: VisualDensity.compact,
-                    onPressed: () => _requestLocationPermission(promptUser: false),
+                    onPressed: () {
+                      unawaited(_loadOfficeGeofenceMeta());
+                      unawaited(_requestLocationPermission(promptUser: false, resetFix: true));
+                    },
                   ),
                 ],
               ),

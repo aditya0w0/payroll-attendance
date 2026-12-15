@@ -6,6 +6,7 @@ import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { formatIdr, formatTime } from "@/i18n";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/hig/Badge";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
@@ -41,7 +42,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between gap-4">
-        <div className="text-[12px] text-[var(--hig-text-secondary)]">
+        <div className="text-[12px] text-muted">
           {t.dashboard.title}
         </div>
         <SegmentedControl
@@ -62,27 +63,27 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
         <KpiCard
           label={t.dashboard.activeEmployees}
           value={loading ? "—" : String(summary?.totalActiveEmployees ?? 0)}
-          icon={<Users className="w-4 h-4 text-[var(--hig-accent)]" />}
+          icon={<Users className="w-4 h-4 text-accent" />}
         />
         <KpiCard
           label={t.dashboard.presentToday}
           value={loading ? "—" : String(summary?.presentToday ?? 0)}
-          icon={<CheckCircle2 className="w-4 h-4 text-[var(--hig-green)]" />}
+          icon={<CheckCircle2 className="w-4 h-4 text-success" />}
         />
         <KpiCard
           label={t.dashboard.lateToday}
           value={loading ? "—" : String(summary?.lateToday ?? 0)}
-          icon={<Clock className="w-4 h-4 text-[var(--hig-orange)]" />}
+          icon={<Clock className="w-4 h-4 text-warning" />}
         />
         <KpiCard
           label={t.dashboard.attendanceRate}
           value={loading ? "—" : `${Math.round(summary?.averageAttendanceRate ?? 0)}%`}
-          icon={<Percent className="w-4 h-4 text-[var(--hig-accent)]" />}
+          icon={<Percent className="w-4 h-4 text-accent" />}
         />
         <KpiCard
           label={t.dashboard.totalDeductions}
           value={loading ? "—" : formatIdr(summary?.totalDeductionsInRange ?? 0)}
-          icon={<Wallet className="w-4 h-4 text-[var(--hig-red)]" />}
+          icon={<Wallet className="w-4 h-4 text-danger" />}
         />
       </div>
 
@@ -90,7 +91,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
       <Card>
         <div className="flex items-center justify-between mb-4">
           <h2 className="text-[14px] font-semibold tracking-tight">{t.dashboard.trendTitle}</h2>
-          <span className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
+          <span className="text-[11px] text-muted tabular-nums">
             {series.length} {range === "7d" ? t.dashboard.range7d : t.dashboard.range30d}
           </span>
         </div>
@@ -109,10 +110,10 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                   <div className="w-full h-40 xl:h-52 flex items-end justify-center">
                     <div
                       style={{ height: `${heightPct}%` }}
-                      className="w-full max-w-[32px] rounded-t-md bg-[var(--hig-accent)]/85 group-hover:bg-[var(--hig-accent)] transition-all"
+                      className="w-full max-w-[32px] rounded-t-md bg-accent/85 group-hover:bg-accent transition-all"
                     />
                   </div>
-                  <span className="text-[10px] text-[var(--hig-text-tertiary)] truncate max-w-full tabular-nums">
+                  <span className="text-[10px] text-subtle truncate max-w-full tabular-nums">
                     {pt.label}
                   </span>
                 </div>
@@ -124,66 +125,60 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
 
       {/* Today's Roster */}
       <Card padding="none">
-        <div className="px-5 py-3.5 border-b border-[var(--hig-separator)] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-separator flex items-center justify-between">
           <h2 className="text-[14px] font-semibold tracking-tight">{t.dashboard.rosterTitle}</h2>
-          <span className="text-[12px] text-[var(--hig-text-secondary)] tabular-nums">
+          <span className="text-[12px] text-muted tabular-nums">
             {roster.length}
           </span>
         </div>
         {roster.length === 0 ? (
           <EmptyState title={t.dashboard.emptyRoster} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                  <th className="py-2.5 px-5">{t.dashboard.employee}</th>
-                  <th className="py-2.5 px-4">{t.dashboard.shift}</th>
-                  <th className="py-2.5 px-4">{t.app.status}</th>
-                  <th className="py-2.5 px-4">{t.dashboard.checkIn}</th>
-                  <th className="py-2.5 px-4">{t.dashboard.checkOut}</th>
-                  <th className="py-2.5 px-5 text-right">{t.dashboard.lateMin}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                {roster.map((row) => {
-                  const tone =
-                    row.status === "ON_TIME"
-                      ? "green"
-                      : row.status === "LATE"
-                      ? "orange"
-                      : row.status === "CHECKED_IN"
-                      ? "blue"
-                      : "neutral";
-                  return (
-                    <tr key={row.employeeId} className="hover:bg-[var(--hig-surface-alt)]">
-                      <td className="py-2.5 px-5">
-                        <div className="font-medium">{row.fullName}</div>
-                        <div className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
-                          {row.code}
-                        </div>
-                      </td>
-                      <td className="py-2.5 px-4 text-[var(--hig-text-secondary)]">
-                        {row.shiftName}
-                      </td>
-                      <td className="py-2.5 px-4">
-                        <Badge tone={tone}>{row.status}</Badge>
-                      </td>
-                      <td className="py-2.5 px-4 tabular-nums">
-                        {formatTime(row.checkInTime, locale)}
-                      </td>
-                      <td className="py-2.5 px-4 tabular-nums">
-                        {formatTime(row.checkOutTime, locale)}
-                      </td>
-                      <td className="py-2.5 px-5 text-right tabular-nums">
-                        {row.lateMinutes > 0 ? `${row.lateMinutes}m` : "—"}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{t.dashboard.employee}</TableHead>
+                <TableHead>{t.dashboard.shift}</TableHead>
+                <TableHead>{t.app.status}</TableHead>
+                <TableHead>{t.dashboard.checkIn}</TableHead>
+                <TableHead>{t.dashboard.checkOut}</TableHead>
+                <TableHead className="text-right">{t.dashboard.lateMin}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {roster.map((row) => {
+                const tone =
+                  row.status === "ON_TIME"
+                    ? "green"
+                    : row.status === "LATE"
+                    ? "orange"
+                    : row.status === "CHECKED_IN"
+                    ? "blue"
+                    : "neutral";
+                return (
+                  <TableRow key={row.employeeId}>
+                    <TableCell>
+                      <div className="font-medium">{row.fullName}</div>
+                      <div className="text-[11px] text-muted tabular-nums">{row.code}</div>
+                    </TableCell>
+                    <TableCell className="text-muted">{row.shiftName}</TableCell>
+                    <TableCell>
+                      <Badge tone={tone}>{row.status}</Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {formatTime(row.checkInTime, locale)}
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      {formatTime(row.checkOutTime, locale)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {row.lateMinutes > 0 ? `${row.lateMinutes}m` : "—"}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
       </Card>
     </div>
@@ -202,7 +197,7 @@ function KpiCard({
   return (
     <Card padding="sm" className="space-y-2">
       <div className="flex items-center justify-between">
-        <span className="text-[11px] font-medium text-[var(--hig-text-secondary)] truncate">
+        <span className="text-[11px] font-medium text-muted truncate">
           {label}
         </span>
         {icon}

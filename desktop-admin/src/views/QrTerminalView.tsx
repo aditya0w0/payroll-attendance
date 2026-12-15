@@ -94,6 +94,20 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     }
   }, []);
 
+  const fetchRecentScans = useCallback(
+    async (tzOverride?: string) => {
+      try {
+        const tz = tzOverride || orgTimezone;
+        const todayBusiness = formatBusinessDate(tz, new Date(Date.now() + clockOffsetMsRef.current));
+        const recs = await attendanceService.list({ shiftDate: todayBusiness }).catch(() => []);
+        setRecentScans(recs.slice(0, 8));
+      } catch {
+        // Non-blocking
+      }
+    },
+    [formatBusinessDate, orgTimezone]
+  );
+
   const fetchMeta = useCallback(async () => {
     try {
       const [org, cfg] = await Promise.all([
@@ -108,14 +122,11 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
         setWorkspaceLabel(cfg.officeName);
       }
       if (cfg) setOfficeConfig(cfg);
-
-      const todayBusiness = formatBusinessDate(tz, new Date(Date.now() + clockOffsetMsRef.current));
-      const recs = await attendanceService.list({ shiftDate: todayBusiness }).catch(() => []);
-      setRecentScans(recs.slice(0, 8));
+      await fetchRecentScans(tz);
     } catch {
       // Non-blocking
     }
-  }, [formatBusinessDate, orgTimezone]);
+  }, [fetchRecentScans, orgTimezone]);
 
   useEffect(() => {
     void fetchToken();
@@ -182,14 +193,14 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
         Math.ceil((new Date(challenge.expiresAt).getTime() - syncedNow) / 1000)
       );
       setSecondsLeft(remaining);
-      if (!fetchInFlightRef.current) {
-        // Poll every 2.5s while healthy so burned tokens rotate immediately for queued employees
+      if (!fetchInFlightRef.current && !document.hidden) {
+        // Poll every 2.5s while visible so burned tokens rotate immediately for queued employees
         const minGap = error ? 5000 : remaining <= 1 ? 1000 : 2500;
         if (nowMs - lastRetryAtRef.current >= minGap) {
           lastRetryAtRef.current = nowMs;
           void fetchToken();
           if (remaining <= 1) {
-            void fetchMeta();
+            void fetchRecentScans();
           }
         }
       }
@@ -204,7 +215,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       clearInterval(timer);
       window.removeEventListener("online", onOnline);
     };
-  }, [challenge, error, fetchToken, fetchMeta, orgTimezone]);
+  }, [challenge, error, fetchToken, fetchMeta, fetchRecentScans, orgTimezone]);
 
   const enterKioskMode = useCallback(async () => {
     setKioskMode(true);
@@ -257,12 +268,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   // =========================================================================
   if (kioskMode) {
     return (
-      <div className="fixed inset-0 z-[200] bg-[var(--hig-bg)] text-[var(--hig-text)] flex flex-col items-center justify-center p-6 sm:p-10 select-none">
+      <div className="fixed inset-0 z-[200] bg-canvas text-ink flex flex-col items-center justify-center p-6 sm:p-10 select-none">
         {/* Discreet top-right exit button */}
         <button
           type="button"
           onClick={() => void exitKioskMode()}
-          className="fixed top-6 right-6 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-[var(--hig-surface)] border border-[var(--hig-border)] text-[12px] font-medium text-[var(--hig-text-secondary)] hover:text-[var(--hig-text)] opacity-60 hover:opacity-100 transition-opacity shadow-sm"
+          className="fixed top-6 right-6 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-surface border border-line text-[12px] font-medium text-muted hover:text-ink opacity-60 hover:opacity-100 transition-opacity shadow-sm"
         >
           <Minimize2 className="w-3.5 h-3.5" />
           <span>{isId ? "Keluar Kiosk (Esc)" : "Exit Kiosk (Esc)"}</span>
@@ -283,7 +294,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
               style={{ imageRendering: "pixelated" }}
             />
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-[var(--hig-accent)] text-white flex items-center justify-center shadow-lg ring-[6px] ring-white">
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-accent text-white flex items-center justify-center shadow-lg ring-[6px] ring-white">
                 <Shield className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.2]" />
               </div>
             </div>
@@ -306,7 +317,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
           </div>
 
           {/* Minimal status strip beneath the QR */}
-          <div className="flex items-center justify-center flex-wrap gap-5 px-5 py-3 rounded-2xl bg-[var(--hig-surface)] border border-[var(--hig-border)] shadow-sm">
+          <div className="flex items-center justify-center flex-wrap gap-5 px-5 py-3 rounded-2xl bg-surface border border-line shadow-sm">
             <Badge tone="blue">{workspaceLabel}</Badge>
 
             <div className="h-5 w-px bg-[var(--hig-separator)]" />
@@ -333,14 +344,14 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                   strokeDashoffset={ringOffset}
                 />
               </svg>
-              <span className="text-[15px] font-bold text-[var(--hig-accent)] tabular-nums">
+              <span className="text-[15px] font-bold text-accent tabular-nums">
                 {secondsLeft}s
               </span>
             </div>
 
             <div className="h-5 w-px bg-[var(--hig-separator)]" />
 
-            <div className="text-[15px] font-semibold tabular-nums text-[var(--hig-text)]">
+            <div className="text-[15px] font-semibold tabular-nums text-ink">
               {clockText} WIB
             </div>
           </div>
@@ -376,7 +387,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
             <h2 className="text-[24px] font-bold tracking-tight">
               {isId ? "Terminal QR Kiosk Live" : "Live Kiosk QR Terminal"}
             </h2>
-            <p className="text-[13.5px] text-[var(--hig-text-secondary)] max-w-lg mx-auto leading-relaxed">
+            <p className="text-[13.5px] text-muted max-w-lg mx-auto leading-relaxed">
               {isId
                 ? "Karyawan cukup scan QR di bawah dari HP terikat. Token berubah otomatis setiap 15 detik dan langsung hangus setelah sekali scan."
                 : "Employees scan the code below from their bound mobile device. Tokens rotate every 15 seconds and burn immediately after one scan."}
@@ -385,14 +396,14 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
 
           {/* Crisp Scaled QR Container with Centered Shield */}
           <div className="flex justify-center">
-            <div className="relative inline-flex p-5 rounded-3xl bg-white border border-[var(--hig-border)] shadow-md">
+            <div className="relative inline-flex p-5 rounded-3xl bg-white border border-line shadow-md">
               <canvas
                 ref={canvasRef}
                 className="w-[240px] h-[240px] sm:w-[290px] sm:h-[290px] 2xl:w-[340px] 2xl:h-[340px] rounded-xl"
                 style={{ imageRendering: "pixelated" }}
               />
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-12 h-12 rounded-xl bg-[var(--hig-accent)] text-white flex items-center justify-center shadow-md ring-4 ring-white">
+                <div className="w-12 h-12 rounded-xl bg-accent text-white flex items-center justify-center shadow-md ring-4 ring-white">
                   <Shield className="w-6 h-6 stroke-[2.2]" />
                 </div>
               </div>
@@ -424,10 +435,10 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                 />
               </svg>
               <div>
-                <div className="text-[11.5px] text-[var(--hig-text-secondary)]">
+                <div className="text-[11.5px] text-muted">
                   {isId ? "Token berganti dalam" : "Refreshes in"}
                 </div>
-                <div className="text-[15px] font-bold text-[var(--hig-accent)] tabular-nums">
+                <div className="text-[15px] font-bold text-accent tabular-nums">
                   {secondsLeft} {isId ? "detik" : "sec"}
                 </div>
               </div>
@@ -436,7 +447,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
             <div className="h-9 w-px bg-[var(--hig-separator)]" />
 
             <div className="text-left">
-              <div className="text-[11.5px] text-[var(--hig-text-secondary)]">
+              <div className="text-[11.5px] text-muted">
                 {isId ? "Waktu Server Toko" : "Store Server Time"}
               </div>
               <div className="text-[15px] font-bold tabular-nums">{clockText} WIB</div>
@@ -462,7 +473,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
           <Card padding="md" className="space-y-3.5">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-[var(--hig-green)]" />
+                <ShieldCheck className="w-4 h-4 text-success" />
                 <h3 className="text-[13.5px] font-semibold">
                   {isId ? "Proteksi Anti-Spoofing Aktif" : "Active Anti-Spoofing Shield"}
                 </h3>
@@ -471,24 +482,24 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2.5 text-[12.5px]">
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)]">
-                <span className="flex items-center gap-2 text-[var(--hig-text-secondary)]">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-[var(--hig-green)] shrink-0" />
+              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
+                <span className="flex items-center gap-2 text-muted">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
                   <span>{isId ? "QR Dinamis 15s (Sekali Pakai)" : "15s Single-Use Tenant QR"}</span>
                 </span>
-                <span className="font-semibold text-[var(--hig-green)]">ON</span>
+                <span className="font-semibold text-success">ON</span>
               </div>
 
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)]">
-                <span className="flex items-center gap-2 text-[var(--hig-text-secondary)]">
-                  <MapPin className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
+              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
+                <span className="flex items-center gap-2 text-muted">
+                  <MapPin className="w-3.5 h-3.5 text-accent shrink-0" />
                   <span>{isId ? "Geofence & Anti-Fake-GPS" : "Geofence & Anti-Fake-GPS"}</span>
                 </span>
                 <span
                   className={`font-semibold ${
                     officeConfig?.enforceGeofence ?? true
-                      ? "text-[var(--hig-green)]"
-                      : "text-[var(--hig-text-tertiary)]"
+                      ? "text-success"
+                      : "text-subtle"
                   }`}
                 >
                   {officeConfig?.enforceGeofence ?? true
@@ -497,49 +508,49 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                 </span>
               </div>
 
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)]">
-                <span className="flex items-center gap-2 text-[var(--hig-text-secondary)]">
-                  <Wifi className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
+              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
+                <span className="flex items-center gap-2 text-muted">
+                  <Wifi className="w-3.5 h-3.5 text-accent shrink-0" />
                   <span>{isId ? "Validasi WiFi IP Toko" : "Trusted Office WiFi IP"}</span>
                 </span>
                 <span
                   className={`font-semibold ${
                     officeConfig?.enforceWifiIp
-                      ? "text-[var(--hig-green)]"
-                      : "text-[var(--hig-text-tertiary)]"
+                      ? "text-success"
+                      : "text-subtle"
                   }`}
                 >
                   {officeConfig?.enforceWifiIp ? "ON" : "OFF"}
                 </span>
               </div>
 
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)]">
-                <span className="flex items-center gap-2 text-[var(--hig-text-secondary)]">
-                  <Smartphone className="w-3.5 h-3.5 text-[var(--hig-green)] shrink-0" />
+              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
+                <span className="flex items-center gap-2 text-muted">
+                  <Smartphone className="w-3.5 h-3.5 text-success shrink-0" />
                   <span>{isId ? "Kunci 1 HP & Anti-Titip Absen" : "Device Lock & Anti-Buddy-Punch"}</span>
                 </span>
-                <span className="font-semibold text-[var(--hig-green)]">ON</span>
+                <span className="font-semibold text-success">ON</span>
               </div>
             </div>
           </Card>
 
           {/* Recent Scan Activity Card */}
           <Card padding="none">
-            <div className="px-5 py-3.5 border-b border-[var(--hig-separator)] flex items-center justify-between">
+            <div className="px-5 py-3.5 border-b border-separator flex items-center justify-between">
               <h3 className="text-[13.5px] font-semibold">
                 {isId ? "Aktivitas Scan Terbaru" : "Recent Scan Activity"}
               </h3>
-              <span className="text-[11px] text-[var(--hig-text-tertiary)]">
+              <span className="text-[11px] text-subtle">
                 {isId ? "Sinkron otomatis real-time" : "Auto-synced in real time"}
               </span>
             </div>
 
             {recentScans.length === 0 ? (
-              <div className="px-5 py-10 text-center text-[12.5px] text-[var(--hig-text-secondary)]">
+              <div className="px-5 py-10 text-center text-[12.5px] text-muted">
                 {isId ? "Belum ada aktivitas scan hari ini." : "No scan activity recorded today yet."}
               </div>
             ) : (
-              <div className="divide-y divide-[var(--hig-separator)]">
+              <div className="divide-y divide-separator">
                 {recentScans.map((rec) => {
                   const isLate = rec.lateMinutes > 0;
                   return (
@@ -550,12 +561,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                       <div className="flex items-center gap-2.5 min-w-0">
                         <span
                           className={`w-2 h-2 rounded-full shrink-0 ${
-                            isLate ? "bg-[var(--hig-orange)]" : "bg-[var(--hig-green)]"
+                            isLate ? "bg-warning" : "bg-success"
                           }`}
                         />
                         <div className="min-w-0">
                           <div className="font-semibold truncate">{rec.employee.fullName}</div>
-                          <div className="text-[11.5px] text-[var(--hig-text-secondary)]">
+                          <div className="text-[11.5px] text-muted">
                             {rec.checkOutTime
                               ? isId
                                 ? "Absen Pulang"
@@ -577,7 +588,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                             : "On Time"}
                         </Badge>
                         {rec.lateDeduction > 0 && (
-                          <span className="text-[12px] font-semibold text-[var(--hig-red)]">
+                          <span className="text-[12px] font-semibold text-danger">
                             -{formatIdr(rec.lateDeduction)}
                           </span>
                         )}

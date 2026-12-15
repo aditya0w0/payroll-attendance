@@ -239,7 +239,7 @@ function WorkspaceRouter() {
 
   if (booting) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[var(--hig-bg)] text-[13px] text-[var(--hig-text-secondary)]">
+      <div className="h-screen w-screen flex items-center justify-center bg-canvas text-[13px] text-muted">
         {t.app.loading}
       </div>
     );

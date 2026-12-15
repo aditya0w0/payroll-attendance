@@ -31,6 +31,10 @@ export async function GET(req: Request) {
           where: { organizationId: orgId },
           orderBy: { updatedAt: "desc" },
           select: {
+            latitude: true,
+            longitude: true,
+            radiusMeters: true,
+            maxGpsAccuracy: true,
             enforceGeofence: true,
             enforceWifiIp: true,
             allowBssidFallback: true,
@@ -50,35 +54,45 @@ export async function GET(req: Request) {
     orgTimeZone
   );
 
-  // Find attendance for this active shift session
-  let activeRecord = await prisma.attendanceRecord.findUnique({
-    where: {
-      employeeId_shiftDate: {
-        employeeId: employee.id,
-        shiftDate,
+  // Parallel fetch today's shift, yesterday's potential overtime shift, and latest completed payslip in 1 RTT
+  const yesterdayShiftDate = subtractCalendarDay(shiftDate);
+  const [todayRecord, openYesterday, latestCompleted] = await Promise.all([
+    prisma.attendanceRecord.findUnique({
+      where: {
+        employeeId_shiftDate: {
+          employeeId: employee.id,
+          shiftDate,
+        },
       },
-    },
-  });
-
-  // Past-midnight overtime guard: match scan handler so open shifts from yesterday show CHECKED_IN
-  if (!activeRecord) {
-    const yesterdayShiftDate = subtractCalendarDay(shiftDate);
-    const openYesterday = await prisma.attendanceRecord.findUnique({
+    }),
+    prisma.attendanceRecord.findUnique({
       where: {
         employeeId_shiftDate: {
           employeeId: employee.id,
           shiftDate: yesterdayShiftDate,
         },
       },
-    });
-    if (
-      openYesterday &&
-      openYesterday.status === "CHECKED_IN" &&
-      now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
-    ) {
-      activeRecord = openYesterday;
-      shiftDate = yesterdayShiftDate;
-    }
+    }),
+    prisma.attendanceRecord.findFirst({
+      where: {
+        employeeId: employee.id,
+        status: { in: ["COMPLETED", "LATE_COMPLETED"] },
+      },
+      include: { shift: true },
+      orderBy: { checkOutTime: "desc" },
+    }),
+  ]);
+
+  let activeRecord = todayRecord;
+  // Past-midnight overtime guard: match scan handler so open shifts from yesterday show CHECKED_IN
+  if (
+    !activeRecord &&
+    openYesterday &&
+    openYesterday.status === "CHECKED_IN" &&
+    now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
+  ) {
+    activeRecord = openYesterday;
+    shiftDate = yesterdayShiftDate;
   }
 
   const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
@@ -98,16 +112,6 @@ export async function GET(req: Request) {
     }
   }
 
-  // Find latest completed payslip (either today's or most recent completed)
-  const latestCompleted = await prisma.attendanceRecord.findFirst({
-    where: {
-      employeeId: employee.id,
-      status: { in: ["COMPLETED", "LATE_COMPLETED"] },
-    },
-    include: { shift: true },
-    orderBy: { checkOutTime: "desc" },
-  });
-
   return NextResponse.json({
     security: {
       enforceGeofence: officeCfg?.enforceGeofence ?? true,
@@ -119,6 +123,14 @@ export async function GET(req: Request) {
         current.user.deviceRegistration?.credentialId &&
           current.user.deviceRegistration?.isActive
       ),
+      officeGeofence: officeCfg
+        ? {
+            latitude: officeCfg.latitude,
+            longitude: officeCfg.longitude,
+            radiusMeters: officeCfg.radiusMeters,
+            maxGpsAccuracy: officeCfg.maxGpsAccuracy,
+          }
+        : null,
     },
     employee: {
       id: employee.id,

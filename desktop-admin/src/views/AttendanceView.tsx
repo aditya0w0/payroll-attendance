@@ -7,6 +7,7 @@ import { useToast } from "@/state/ToastContext";
 import { formatIdr, formatTime } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge, type BadgeTone } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
@@ -208,62 +209,58 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
           ) : records.length === 0 ? (
             <EmptyState title={t.app.noData} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                    <th className="py-3 px-5">{isId ? "Karyawan" : "Employee"}</th>
-                    <th className="py-3 px-4">{isId ? "Jam Masuk" : "Check In"}</th>
-                    <th className="py-3 px-4">{isId ? "Jam Pulang" : "Check Out"}</th>
-                    <th className="py-3 px-4">{t.app.status}</th>
-                    <th className="py-3 px-4">{isId ? "Potongan" : "Deduction"}</th>
-                    <th className="py-3 px-5 text-right">{t.app.actions}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                  {records.map((rec) => {
-                    const badge = getStatusPresentation(rec);
-                    return (
-                      <tr key={rec.id} className="hover:bg-[var(--hig-surface-alt)]">
-                        <td className="py-3.5 px-5">
-                          <div className="font-semibold">{rec.employee.fullName}</div>
-                          <div className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
-                            {rec.shift.name} · {rec.shiftDate}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums font-medium">
-                          {formatTime(rec.checkInTime, locale)}
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums font-medium">
-                          {rec.checkOutTime ? (
-                            formatTime(rec.checkOutTime, locale)
-                          ) : (
-                            <span className="text-[var(--hig-red)]">—</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <Badge tone={badge.tone}>{badge.label}</Badge>
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums font-semibold">
-                          {rec.lateDeduction > 0 ? (
-                            <span className="text-[var(--hig-red)]">
-                              -{formatIdr(rec.lateDeduction)}
-                            </span>
-                          ) : (
-                            <span className="text-[var(--hig-text-secondary)]">Rp0</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-5 text-right">
-                          <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
-                            {t.attendance.correctButton}
-                          </Button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{isId ? "Karyawan" : "Employee"}</TableHead>
+                  <TableHead>{isId ? "Jam Masuk" : "Check In"}</TableHead>
+                  <TableHead>{isId ? "Jam Pulang" : "Check Out"}</TableHead>
+                  <TableHead>{t.app.status}</TableHead>
+                  <TableHead>{isId ? "Potongan" : "Deduction"}</TableHead>
+                  <TableHead className="text-right">{t.app.actions}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {records.map((rec) => {
+                  const badge = getStatusPresentation(rec);
+                  return (
+                    <TableRow key={rec.id}>
+                      <TableCell>
+                        <div className="font-semibold">{rec.employee.fullName}</div>
+                        <div className="text-[11px] text-muted tabular-nums">
+                          {rec.shift.name} · {rec.shiftDate}
+                        </div>
+                      </TableCell>
+                      <TableCell className="tabular-nums font-medium">
+                        {formatTime(rec.checkInTime, locale)}
+                      </TableCell>
+                      <TableCell className="tabular-nums font-medium">
+                        {rec.checkOutTime ? (
+                          formatTime(rec.checkOutTime, locale)
+                        ) : (
+                          <span className="text-danger">—</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge tone={badge.tone}>{badge.label}</Badge>
+                      </TableCell>
+                      <TableCell className="tabular-nums font-semibold">
+                        {rec.lateDeduction > 0 ? (
+                          <span className="text-danger">-{formatIdr(rec.lateDeduction)}</span>
+                        ) : (
+                          <span className="text-muted">Rp0</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
+                          {t.attendance.correctButton}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           )}
         </Card>
       ) : pendingApprovals.length === 0 ? (
@@ -298,17 +295,17 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[14px] font-semibold">{rec.employee.fullName}</span>
                       <Badge tone={badge.tone}>{badge.label}</Badge>
-                      <span className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
+                      <span className="text-[11px] text-muted tabular-nums">
                         {rec.shiftDate} · {formatTime(rec.checkInTime, locale)}
                       </span>
                     </div>
-                    <p className="text-[12px] text-[var(--hig-text-secondary)]">
+                    <p className="text-[12px] text-muted">
                       {rec.manualCorrectionNote ||
                         (isId
                           ? "Memerlukan verifikasi jam pulang atau pengecualian shift dari pemilik."
                           : "Requires Owner review for shift exception or missing check-out.")}
                     </p>
-                    <div className="text-[12px] font-semibold text-[var(--hig-accent)] tabular-nums">
+                    <div className="text-[12px] font-semibold text-accent tabular-nums">
                       {isId ? "Dampak:" : "Impact:"} {formatIdr(rec.dailySalarySnapshot)}
                     </div>
                   </div>
@@ -325,7 +322,7 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                   <button
                     type="button"
                     onClick={() => void quickResolve(rec, true)}
-                    className="h-8 px-3.5 rounded-[8px] bg-[var(--hig-green)] hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
+                    className="h-8 px-3.5 rounded-[8px] bg-success hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
                   >
                     {isId ? "Setujui" : "Approve"}
                   </button>

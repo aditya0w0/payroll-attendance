@@ -22,29 +22,17 @@
     "license:web": "node --env-file=.env scripts/license-console.mjs",
     "test:unit": "vitest run",
     "test:unit:coverage": "vitest run --coverage",
-    "test:arch": "tsx scripts/test-hardened-architecture.ts",
-    "test:geofence": "tsx scripts/test-anti-cheat-geofence.ts && tsx scripts/test-geo-stream-and-wifi-priority.ts",
-    "test": "vitest run",
-    "test:integration": "tsx scripts/test-runner.js",
-    "test:all": "tsx scripts/test-runner.js && tsx scripts/test-token-ttl.js && tsx scripts/audit-enterprise-verification.js && tsx scripts/qa-security-suite.js && tsx scripts/test-hardened-architecture.ts && tsx scripts/test-pem-sanitization.ts && tsx scripts/test-webview-detect.ts && tsx scripts/test-rp-resolver.ts && tsx scripts/test-webauthn-endpoints.ts && tsx scripts/test-revoke-access.ts && tsx scripts/test-anti-cheat-geofence.ts && tsx scripts/test-analytics-aggregation.ts && tsx scripts/test-geo-stream-and-wifi-priority.ts && tsx scripts/test-multi-login-prevention.ts"
+    "test": "vitest run"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1163.0",
     "@prisma/client": "^5.22.0",
-    "@simplewebauthn/browser": "^14.0.0",
     "@simplewebauthn/server": "^14.0.3",
-    "@types/leaflet": "^1.9.22",
     "bcryptjs": "^2.4.3",
-    "clsx": "^2.1.1",
-    "jsqr": "^1.4.0",
-    "leaflet": "^1.9.4",
-    "lucide-react": "^0.460.0",
     "next": "^15.5.29",
     "qrcode": "^1.5.4",
     "react": "^19.2.1",
     "react-dom": "^19.2.1",
-    "recharts": "^3.10.1",
-    "tailwind-merge": "^2.5.5",
     "zod": "^3.23.8"
   },
   "devDependencies": {

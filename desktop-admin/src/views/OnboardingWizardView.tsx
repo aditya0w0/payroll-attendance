@@ -231,11 +231,11 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
   ];
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[var(--hig-bg)] text-[var(--hig-text)] flex flex-col select-none">
+    <div className="h-screen w-screen overflow-hidden bg-canvas text-ink flex flex-col select-none">
       {/* Top macOS Stepper Bar */}
       <header
         data-tauri-drag-region
-        className="h-14 px-6 border-b border-[var(--hig-separator)] bg-[var(--hig-surface)] flex items-center justify-between shrink-0"
+        className="h-14 px-6 border-b border-separator bg-surface flex items-center justify-between shrink-0"
       >
         <div className="w-20 shrink-0" />
 
@@ -255,10 +255,10 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                 <span
                   className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold tabular-nums ${
                     done
-                      ? "bg-[var(--hig-green)] text-white"
+                      ? "bg-success text-white"
                       : active
-                      ? "bg-[var(--hig-accent)] text-white"
-                      : "bg-[var(--hig-pill)] text-[var(--hig-text-secondary)]"
+                      ? "bg-accent text-white"
+                      : "bg-pill text-muted"
                   }`}
                 >
                   {done ? <Check className="w-3 h-3 stroke-[3]" /> : item.num}
@@ -266,8 +266,8 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                 <span
                   className={
                     active
-                      ? "font-semibold text-[var(--hig-text)]"
-                      : "font-medium text-[var(--hig-text-secondary)]"
+                      ? "font-semibold text-ink"
+                      : "font-medium text-muted"
                   }
                 >
                   {item.label}
@@ -281,7 +281,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
           <button
             type="button"
             onClick={() => onComplete(displayTenantName)}
-            className="text-[12px] font-medium text-[var(--hig-text-secondary)] hover:text-[var(--hig-text)]"
+            className="text-[12px] font-medium text-muted hover:text-ink"
           >
             {t.onboarding.skip}
           </button>
@@ -295,11 +295,11 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
           {step === 1 && (
             <>
               <div className="text-center space-y-2">
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--hig-accent-tint)] text-[var(--hig-accent)]">
+                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
                   {t.onboarding.stepOf.replace("{step}", "1")}
                 </span>
                 <h1 className="text-[26px] font-bold tracking-tight">{t.onboarding.step1Title}</h1>
-                <p className="text-[13px] text-[var(--hig-text-secondary)]">
+                <p className="text-[13px] text-muted">
                   {t.onboarding.step1Desc}
                 </p>
               </div>
@@ -307,7 +307,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
               <Card className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
+                    <label className="hig-label">
                       {isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}
                     </label>
                     <input
@@ -318,7 +318,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
+                    <label className="hig-label">
                       {isId ? "Lokasi / Cabang" : "Branch / Location"}
                     </label>
                     <input
@@ -329,7 +329,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     />
                   </div>
                   <div>
-                    <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
+                    <label className="hig-label">
                       {t.onboarding.step1RadiusLabel}
                     </label>
                     <select
@@ -365,11 +365,11 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     <span className="text-[14px] font-semibold">
                       {t.onboarding.step1AutoSyncTitle}
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[var(--hig-green-tint)] text-[var(--hig-green)]">
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-success-tint text-success">
                       {t.onboarding.step1Recommended}
                     </span>
                   </div>
-                  <p className="text-[12px] text-[var(--hig-text-secondary)] leading-relaxed">
+                  <p className="text-[12px] text-muted leading-relaxed">
                     {t.onboarding.step1AutoSyncDesc}
                   </p>
                 </div>
@@ -386,11 +386,11 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
           {step === 2 && (
             <>
               <div className="text-center space-y-2">
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--hig-accent-tint)] text-[var(--hig-accent)]">
+                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
                   {t.onboarding.stepOf.replace("{step}", "2")}
                 </span>
                 <h1 className="text-[26px] font-bold tracking-tight">{t.onboarding.step2Title}</h1>
-                <p className="text-[13px] text-[var(--hig-text-secondary)]">
+                <p className="text-[13px] text-muted">
                   {t.onboarding.step2Desc}
                 </p>
               </div>
@@ -398,7 +398,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
               <Card className="space-y-4">
                 <div className="flex items-center justify-between">
                   <span className="text-[13px] font-semibold">{t.onboarding.step2SimTitle}</span>
-                  <span className="text-[16px] font-bold text-[var(--hig-orange)] tabular-nums">
+                  <span className="text-[16px] font-bold text-warning tabular-nums">
                     {simLateMinutes} {t.onboarding.step2MinutesUnit}
                   </span>
                 </div>
@@ -410,9 +410,9 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     max={60}
                     value={simLateMinutes}
                     onChange={(e) => setSimLateMinutes(Number(e.target.value))}
-                    className="w-full accent-[var(--hig-accent)] cursor-pointer"
+                    className="w-full accent-accent cursor-pointer"
                   />
-                  <div className="flex justify-between text-[11px] text-[var(--hig-text-tertiary)] tabular-nums mt-1">
+                  <div className="flex justify-between text-[11px] text-subtle tabular-nums mt-1">
                     <span>{t.onboarding.step2OnTimeLabel}</span>
                     <span>
                       {t.onboarding.step2GraceLabel} {graceMinutes}m
@@ -424,7 +424,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
 
                 <div className="grid grid-cols-2 gap-3 pt-1">
                   <div>
-                    <label className="block text-[11px] font-medium text-[var(--hig-text-secondary)] mb-1">
+                    <label className="hig-label">
                       {t.onboarding.step2GraceLabel} ({t.onboarding.step2MinutesUnit})
                     </label>
                     <input
@@ -437,7 +437,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-medium text-[var(--hig-text-secondary)] mb-1">
+                    <label className="hig-label">
                       {t.onboarding.step2RateLabel}
                     </label>
                     <input
@@ -452,8 +452,8 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                 </div>
 
                 {/* Live Calculation Inset Box */}
-                <div className="p-4 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] space-y-2.5">
-                  <div className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
+                <div className="p-4 rounded-xl bg-surface-alt border border-separator space-y-2.5">
+                  <div className="text-[11px] text-muted tabular-nums">
                     {t.onboarding.step2FormulaHeader} ({formatIdr(ratePerMinute)} /{" "}
                     {t.onboarding.step2MinutesUnit}):
                   </div>
@@ -463,30 +463,30 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                         <span>
                           {t.onboarding.step2LatePrefix} <strong>{simLateMinutes}m</strong>
                         </span>
-                        <span className="text-[var(--hig-text-tertiary)]">→</span>
+                        <span className="text-subtle">→</span>
                         <span>
                           {t.onboarding.step2GraceLabel} {graceMinutes}m
                         </span>
-                        <span className="text-[var(--hig-text-tertiary)]">→</span>
+                        <span className="text-subtle">→</span>
                         <span>
                           {t.onboarding.step2DeductionPrefix} {billedLateMinutes}m ={" "}
-                          <span className="text-[var(--hig-red)] font-bold">
+                          <span className="text-danger font-bold">
                             {formatIdr(simulatedDeduction)}
                           </span>
                         </span>
                       </>
                     ) : (
-                      <span className="text-[var(--hig-green)]">{t.onboarding.step2NoDeduction}</span>
+                      <span className="text-success">{t.onboarding.step2NoDeduction}</span>
                     )}
                   </div>
-                  <div className="h-1.5 w-full rounded-full bg-[var(--hig-pill)] overflow-hidden flex">
+                  <div className="h-1.5 w-full rounded-full bg-pill overflow-hidden flex">
                     <div
                       style={{ width: `${graceBarPct}%` }}
-                      className="h-full bg-[var(--hig-green)]"
+                      className="h-full bg-success"
                     />
                     <div
                       style={{ width: `${lateBarPct}%` }}
-                      className="h-full bg-[var(--hig-red)]"
+                      className="h-full bg-danger"
                     />
                   </div>
                 </div>
@@ -495,7 +495,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
               <Card className="flex items-center justify-between gap-4">
                 <div className="space-y-1">
                   <div className="text-[14px] font-semibold">{t.onboarding.step2EarlyTitle}</div>
-                  <p className="text-[12px] text-[var(--hig-text-secondary)] leading-relaxed">
+                  <p className="text-[12px] text-muted leading-relaxed">
                     {t.onboarding.step2EarlyDesc}
                   </p>
                 </div>
@@ -512,11 +512,11 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
           {step === 3 && (
             <>
               <div className="text-center space-y-2">
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-[var(--hig-accent-tint)] text-[var(--hig-accent)]">
+                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
                   {t.onboarding.stepOf.replace("{step}", "3")}
                 </span>
                 <h1 className="text-[26px] font-bold tracking-tight">{t.onboarding.step3Title}</h1>
-                <p className="text-[13px] text-[var(--hig-text-secondary)] max-w-lg mx-auto">
+                <p className="text-[13px] text-muted max-w-lg mx-auto">
                   {t.onboarding.step3Desc}
                 </p>
               </div>
@@ -535,41 +535,41 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
               <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] items-center gap-5 pt-2">
                 {/* Kiosk Display Card */}
                 <Card padding="lg" className="text-center space-y-3">
-                  <div className="text-[10px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-subtle">
                     {t.onboarding.step3KioskLabel}
                   </div>
-                  <div className="relative inline-flex p-3 rounded-2xl bg-white border border-[var(--hig-border)] shadow-xs">
+                  <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
                     <canvas ref={qrCanvasRef} className="rounded-md" />
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-8 h-8 rounded-lg bg-[var(--hig-accent)] text-white flex items-center justify-center shadow-sm">
+                      <div className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center shadow-sm">
                         <Shield className="w-4 h-4 stroke-[2.2]" />
                       </div>
                     </div>
                   </div>
-                  <div className="text-[11px] font-semibold text-[var(--hig-accent)] tabular-nums">
+                  <div className="text-[11px] font-semibold text-accent tabular-nums">
                     {t.onboarding.step3TokenRotate} · {qrCountdown}s
                   </div>
                 </Card>
 
                 {/* Center Scan Indicator */}
-                <div className="flex flex-col items-center justify-center gap-1 text-[var(--hig-text-tertiary)]">
+                <div className="flex flex-col items-center justify-center gap-1 text-subtle">
                   <div className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-[var(--hig-accent)]/40" />
-                    <span className="w-2 h-2 rounded-full bg-[var(--hig-accent)]" />
+                    <span className="w-2 h-2 rounded-full bg-accent/40" />
+                    <span className="w-2 h-2 rounded-full bg-accent" />
                   </div>
                   <span className="text-[10px] font-semibold tracking-wider uppercase">SCAN</span>
                 </div>
 
                 {/* Stylized iPhone Frame */}
-                <div className="rounded-[28px] border-[6px] border-[#1d1d1f] dark:border-[#38383a] bg-[var(--hig-surface)] p-4 shadow-lg space-y-3.5">
+                <div className="rounded-[28px] border-[6px] border-[#1d1d1f] dark:border-[#38383a] bg-surface p-4 shadow-lg space-y-3.5">
                   <div className="w-16 h-3.5 rounded-full bg-[#1d1d1f] dark:bg-[#38383a] mx-auto" />
 
                   <div className="flex items-center gap-2.5">
                     <div
                       className={`w-7 h-7 rounded-full flex items-center justify-center shrink-0 ${
                         previewMode === "ontime"
-                          ? "bg-[var(--hig-green-tint)] text-[var(--hig-green)]"
-                          : "bg-[var(--hig-orange-tint)] text-[var(--hig-orange)]"
+                          ? "bg-success-tint text-success"
+                          : "bg-warning-tint text-warning"
                       }`}
                     >
                       <Check className="w-3.5 h-3.5 stroke-[2.5]" />
@@ -581,8 +581,8 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                       <div
                         className={`text-[11px] font-semibold ${
                           previewMode === "ontime"
-                            ? "text-[var(--hig-green)]"
-                            : "text-[var(--hig-orange)]"
+                            ? "text-success"
+                            : "text-warning"
                         }`}
                       >
                         {previewMode === "ontime"
@@ -592,18 +592,18 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     </div>
                   </div>
 
-                  <div className="p-3.5 rounded-2xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] space-y-2.5">
+                  <div className="p-3.5 rounded-2xl bg-surface-alt border border-separator space-y-2.5">
                     <div>
-                      <div className="text-[10px] text-[var(--hig-text-secondary)]">
+                      <div className="text-[10px] text-muted">
                         {t.onboarding.step3TodayPay}
                       </div>
-                      <div className="text-[20px] font-bold tabular-nums text-[var(--hig-green)]">
+                      <div className="text-[20px] font-bold tabular-nums text-success">
                         +{formatIdr(demoTodayNet)}
                       </div>
                     </div>
 
                     {previewMode === "late" && demoLateCut > 0 && (
-                      <div className="flex items-center justify-between text-[11px] tabular-nums text-[var(--hig-red)]">
+                      <div className="flex items-center justify-between text-[11px] tabular-nums text-danger">
                         <span>
                           {t.onboarding.step3LateCut} ({demoLateBilled}m)
                         </span>
@@ -611,8 +611,8 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                       </div>
                     )}
 
-                    <div className="pt-2 border-t border-[var(--hig-separator)] flex items-center justify-between text-[11px] tabular-nums">
-                      <span className="text-[var(--hig-text-secondary)]">
+                    <div className="pt-2 border-t border-separator flex items-center justify-between text-[11px] tabular-nums">
+                      <span className="text-muted">
                         {t.onboarding.step3MonthAcc}
                       </span>
                       <span className="font-semibold">{formatIdr(demoMonthAcc)}</span>
@@ -627,16 +627,16 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
           {step === 4 && (
             <>
               <div className="text-center space-y-3 pt-2">
-                <div className="w-14 h-14 rounded-full bg-[var(--hig-green-tint)] text-[var(--hig-green)] flex items-center justify-center mx-auto">
+                <div className="w-14 h-14 rounded-full bg-success-tint text-success flex items-center justify-center mx-auto">
                   <Check className="w-7 h-7 stroke-[2.5]" />
                 </div>
                 <h1 className="text-[28px] font-bold tracking-tight">{t.onboarding.step4Title}</h1>
-                <p className="text-[13px] text-[var(--hig-text-secondary)]">
+                <p className="text-[13px] text-muted">
                   {t.onboarding.step4Desc.replace("{office}", displayTenantName)}
                 </p>
               </div>
 
-              <Card padding="none" className="divide-y divide-[var(--hig-separator)]">
+              <Card padding="none" className="divide-y divide-separator">
                 <SummaryRow
                   title={t.onboarding.step4Item1Title}
                   subtitle={`${displayTenantName}${org?.joinCode ? ` · ${org.joinCode}` : ""} · ${user?.email ?? ""}`}
@@ -664,7 +664,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
       </main>
 
       {/* Bottom macOS Footer */}
-      <footer className="h-16 px-6 border-t border-[var(--hig-separator)] bg-[var(--hig-surface)] flex items-center justify-between shrink-0">
+      <footer className="h-16 px-6 border-t border-separator bg-surface flex items-center justify-between shrink-0">
         <div>
           {step > 1 ? (
             <Button
@@ -695,7 +695,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
             <span
               key={n}
               className={`h-1.5 rounded-full transition-all ${
-                step === n ? "w-6 bg-[var(--hig-accent)]" : "w-1.5 bg-[var(--hig-border)]"
+                step === n ? "w-6 bg-accent" : "w-1.5 bg-[var(--hig-border)]"
               }`}
             />
           ))}
@@ -719,12 +719,12 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
 function SummaryRow({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <div className="px-5 py-4 flex items-center gap-3.5">
-      <div className="w-6 h-6 rounded-full bg-[var(--hig-green)] text-white flex items-center justify-center shrink-0">
+      <div className="w-6 h-6 rounded-full bg-success text-white flex items-center justify-center shrink-0">
         <Check className="w-3.5 h-3.5 stroke-[3]" />
       </div>
       <div className="min-w-0">
         <div className="text-[13px] font-semibold">{title}</div>
-        <div className="text-[12px] text-[var(--hig-text-secondary)] truncate tabular-nums mt-0.5">
+        <div className="text-[12px] text-muted truncate tabular-nums mt-0.5">
           {subtitle}
         </div>
       </div>

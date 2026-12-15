@@ -102,13 +102,35 @@ export async function handleAttendanceScan(req: Request) {
     const employee = user.employeeProfile;
     const employeeOrgId = employee.organizationId ?? user.organizationId ?? null;
 
-    // 2. Fetch Active Office Physical & Network Configuration scoped to the employee's tenant
-    const officeConfig = employeeOrgId
-      ? await prisma.officeConfig.findFirst({
-          where: { organizationId: employeeOrgId },
-          orderBy: { updatedAt: "desc" },
-        })
-      : null;
+    const cleanFp = deviceFingerprint?.trim() || "";
+
+    // 2. Parallel Prefetch Wave 1: Fetch office config, org timezone & buddy-punch check in 1 RTT
+    const [officeConfig, orgRecord, otherDeviceOwner] = await Promise.all([
+      employeeOrgId
+        ? prisma.officeConfig.findFirst({
+            where: { organizationId: employeeOrgId },
+            orderBy: { updatedAt: "desc" },
+          })
+        : Promise.resolve(null),
+      employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
+        ? prisma.organization.findUnique({
+            where: { id: employeeOrgId },
+            select: { timezone: true },
+          })
+        : Promise.resolve(null),
+      user.role === "EMPLOYEE" &&
+      cleanFp &&
+      typeof prisma.deviceRegistration?.findFirst === "function"
+        ? prisma.deviceRegistration.findFirst({
+            where: {
+              deviceFingerprint: cleanFp,
+              isActive: true,
+              userId: { not: user.id },
+            },
+            select: { userId: true, deviceName: true },
+          })
+        : Promise.resolve(null),
+    ]);
 
     const activeConfig = officeConfig || {
       officeName: "Kantor Utama",
@@ -236,8 +258,9 @@ export async function handleAttendanceScan(req: Request) {
       const isSyntheticAccuracy =
         typeof accuracy !== "number" || !Number.isFinite(accuracy) || accuracy < 0.5;
       const isExactPinCopy =
-        Math.abs(latitude - activeConfig.latitude) < 1e-6 &&
-        Math.abs(longitude - activeConfig.longitude) < 1e-6;
+        !isWifiMatched &&
+        Math.abs(latitude - activeConfig.latitude) < 1e-7 &&
+        Math.abs(longitude - activeConfig.longitude) < 1e-7;
 
       if (isMockLocation || outOfRange || isNullIsland || isSyntheticAccuracy || isExactPinCopy) {
         const spoofReason = isMockLocation
@@ -280,11 +303,11 @@ export async function handleAttendanceScan(req: Request) {
       }
 
       // Indoor Ruko Fallback (WiFi Priority Balancing):
-      // When an employee is genuinely inside the shop and satellites cannot penetrate the roof:
-      // If WiFi matches 100% and enforceWifiIp == true, tolerate up to 150m accuracy window
-      // because physical attachment to the workplace WiFi network already validates on-site presence.
-      // If WiFi is NOT enforced or does not match, keep the strict configured maxGpsAccuracy (default: 80m).
-      const maxAllowedAccuracy = (activeConfig.enforceWifiIp && isWifiMatched)
+      // When an employee is genuinely inside the office and satellites cannot penetrate the roof:
+      // If the device is verified on the office WiFi network (WAN IP or hardware BSSID match),
+      // tolerate up to 150m GPS accuracy and 50m measurement uncertainty buffer.
+      // Otherwise keep the strict configured maxGpsAccuracy (default: 80m) and 25m buffer.
+      const maxAllowedAccuracy = isWifiMatched
         ? Math.max(activeConfig.maxGpsAccuracy, 150)
         : activeConfig.maxGpsAccuracy;
 
@@ -292,7 +315,7 @@ export async function handleAttendanceScan(req: Request) {
       if (typeof accuracy === "number" && accuracy > maxAllowedAccuracy) {
         return NextResponse.json(
           {
-            error: "Sinyal GPS terlalu lemah atau tidak akurat. Harap tunggu hingga sinyal GPS stabil.",
+            error: `Sinyal GPS belum akurat (±${Math.round(accuracy)}m, batas maksimal ${maxAllowedAccuracy}m). Tunggu beberapa detik hingga sinyal GPS presisi terkunci.`,
             code: "GPS_LOW_ACCURACY",
             accuracy,
             maxAllowedAccuracy,
@@ -311,17 +334,18 @@ export async function handleAttendanceScan(req: Request) {
 
       // Account for standard GPS measurement uncertainty (up to 50% of reported accuracy, capped at 25m or 50m if WiFi verified)
       // This prevents false rejections when employees are inside the building or under concrete roofs
-      const maxBuffer = (activeConfig.enforceWifiIp && isWifiMatched) ? 50 : 25;
+      const maxBuffer = isWifiMatched ? 50 : 25;
       const measurementBuffer = Math.min(Math.max(0, (accuracy || 0) * 0.5), maxBuffer);
       const effectiveDistance = Math.max(0, distanceMeters - measurementBuffer);
 
       if (effectiveDistance > activeConfig.radiusMeters) {
         return NextResponse.json(
           {
-            error: `Lokasi Anda berada di luar area kantor (${distanceMeters}m dari batas ${activeConfig.radiusMeters}m).`,
+            error: `Lokasi Anda terdeteksi ${distanceMeters}m dari titik kantor (batas ${activeConfig.radiusMeters}m, akurasi GPS ±${Math.round(accuracy || 0)}m). Pastikan GPS presisi aktif atau periksa pin kantor di Admin.`,
             code: "GEO_OUT_OF_BOUNDS",
             distance: distanceMeters,
             effectiveDistance,
+            accuracy: accuracy ?? null,
             maxRadius: activeConfig.radiusMeters,
           },
           { status: 403 }
@@ -343,7 +367,6 @@ export async function handleAttendanceScan(req: Request) {
       }
 
       const regFp = user.deviceRegistration.deviceFingerprint;
-      const cleanFp = deviceFingerprint?.trim() || "";
       if (regFp && (!cleanFp || regFp !== cleanFp)) {
         await recordAuditLog({
           organizationId: employeeOrgId,
@@ -377,45 +400,35 @@ export async function handleAttendanceScan(req: Request) {
       }
 
       // Buddy-Punching Defense: Reject if this device fingerprint is actively bound to another employee
-      if (cleanFp && typeof prisma.deviceRegistration?.findFirst === "function") {
-        const otherDeviceOwner = await prisma.deviceRegistration.findFirst({
-          where: {
-            deviceFingerprint: cleanFp,
-            isActive: true,
-            userId: { not: user.id },
+      if (otherDeviceOwner) {
+        await recordAuditLog({
+          organizationId: employeeOrgId,
+          actorId: user.id,
+          actorRole: "EMPLOYEE",
+          actorName: employee.fullName,
+          action: "CHEATING_ALERT_BUDDY_PUNCH",
+          targetEntity: "ATTENDANCE_SECURITY",
+          targetId: user.id,
+          newValues: {
+            attemptedFingerprint: cleanFp,
+            boundToOtherUserId: otherDeviceOwner.userId,
+            boundDeviceName: otherDeviceOwner.deviceName,
+            incident: "Attempted to scan attendance using another employee's bound mobile device.",
           },
-          select: { userId: true, deviceName: true },
+          ipAddress: clientIp,
+          userAgent,
+          reason: "Security Alert: Suspected buddy-punching detected on a device already bound to another employee.",
         });
-        if (otherDeviceOwner) {
-          await recordAuditLog({
-            organizationId: employeeOrgId,
-            actorId: user.id,
-            actorRole: "EMPLOYEE",
-            actorName: employee.fullName,
-            action: "CHEATING_ALERT_BUDDY_PUNCH",
-            targetEntity: "ATTENDANCE_SECURITY",
-            targetId: user.id,
-            newValues: {
-              attemptedFingerprint: cleanFp,
-              boundToOtherUserId: otherDeviceOwner.userId,
-              boundDeviceName: otherDeviceOwner.deviceName,
-              incident: "Attempted to scan attendance using another employee's bound mobile device.",
-            },
-            ipAddress: clientIp,
-            userAgent,
-            reason: "Security Alert: Suspected buddy-punching detected on a device already bound to another employee.",
-          });
 
-          return NextResponse.json(
-            {
-              error: "SHARED_DEVICE_BLOCKED",
-              message:
-                "Presensi ditolak: Perangkat ini sudah terdaftar untuk akun karyawan lain. Insiden ini telah dilaporkan ke Owner.",
-              cheatingDetected: true,
-            },
-            { status: 403 }
-          );
-        }
+        return NextResponse.json(
+          {
+            error: "SHARED_DEVICE_BLOCKED",
+            message:
+              "Presensi ditolak: Perangkat ini sudah terdaftar untuk akun karyawan lain. Insiden ini telah dilaporkan ke Owner.",
+            cheatingDetected: true,
+          },
+          { status: 403 }
+        );
       }
 
       // If registered device has no fingerprint stored yet (bound via passkey), bind it and keep session in sync
@@ -437,13 +450,6 @@ export async function handleAttendanceScan(req: Request) {
 
     const shift = employee.shift;
     const now = new Date();
-    const orgRecord =
-      employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
-        ? await prisma.organization.findUnique({
-            where: { id: employeeOrgId },
-            select: { timezone: true },
-          })
-        : null;
     const orgTimeZone = orgRecord?.timezone || BUSINESS_TIMEZONE;
 
     // 6. Determine Active Shift Date in the organization's timezone (with past-midnight overtime checkout support)
@@ -454,36 +460,38 @@ export async function handleAttendanceScan(req: Request) {
       shift.isOvernight,
       orgTimeZone
     );
+    const yesterdayShiftDate = subtractCalendarDay(shiftDate);
 
-    // 7. Query for existing attendance record for this shift date
-    let existingRecord = await prisma.attendanceRecord.findUnique({
-      where: {
-        employeeId_shiftDate: {
-          employeeId: employee.id,
-          shiftDate,
+    // 7. Parallel Prefetch Wave 2: Fetch today's and yesterday's attendance records in 1 RTT
+    const [todayRecord, openYesterday] = await Promise.all([
+      prisma.attendanceRecord.findUnique({
+        where: {
+          employeeId_shiftDate: {
+            employeeId: employee.id,
+            shiftDate,
+          },
         },
-      },
-    });
-
-    // Past-midnight overtime guard: if no record today, check if yesterday still has an open CHECKED_IN shift within 18h
-    if (!existingRecord) {
-      const yesterdayShiftDate = subtractCalendarDay(shiftDate);
-      const openYesterday = await prisma.attendanceRecord.findUnique({
+      }),
+      prisma.attendanceRecord.findUnique({
         where: {
           employeeId_shiftDate: {
             employeeId: employee.id,
             shiftDate: yesterdayShiftDate,
           },
         },
-      });
-      if (
-        openYesterday &&
-        openYesterday.status === "CHECKED_IN" &&
-        now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
-      ) {
-        existingRecord = openYesterday;
-        shiftDate = yesterdayShiftDate;
-      }
+      }),
+    ]);
+
+    let existingRecord = todayRecord;
+    // Past-midnight overtime guard: if no record today, check if yesterday still has an open CHECKED_IN shift within 18h
+    if (
+      !existingRecord &&
+      openYesterday &&
+      openYesterday.status === "CHECKED_IN" &&
+      now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
+    ) {
+      existingRecord = openYesterday;
+      shiftDate = yesterdayShiftDate;
     }
 
     const { scheduledStart, scheduledEnd } = computeShiftTimestamps(

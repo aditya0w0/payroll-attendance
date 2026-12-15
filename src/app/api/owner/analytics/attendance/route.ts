@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const current = await getCurrentUser(req);
+    const current = await getCurrentUser(req, { lean: true });
     if (!current || current.user.role !== "OWNER") {
       return NextResponse.json(
         { error: "Unauthorized. Owner administrative privileges required." },
@@ -33,8 +33,19 @@ export async function GET(req: Request) {
           user: { status: "ACTIVE" },
           ...(employeeId ? { id: employeeId } : {}),
         },
-        include: {
-          shift: true,
+        select: {
+          id: true,
+          fullName: true,
+          employeeId: true,
+          dailySalary: true,
+          joinedAt: true,
+          shift: {
+            select: {
+              id: true,
+              name: true,
+              applicableDays: true,
+            },
+          },
         },
       }),
       prisma.attendanceRecord.findMany({
@@ -42,6 +53,17 @@ export async function GET(req: Request) {
           organizationId: orgId,
           shiftDate: { in: targetDates },
           ...(employeeId ? { employeeId } : {}),
+        },
+        select: {
+          id: true,
+          employeeId: true,
+          shiftDate: true,
+          checkInTime: true,
+          checkOutTime: true,
+          status: true,
+          lateMinutes: true,
+          lateDeduction: true,
+          netDailyEarnings: true,
         },
         orderBy: {
           checkInTime: "desc",

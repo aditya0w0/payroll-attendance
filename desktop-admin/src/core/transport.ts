@@ -34,7 +34,8 @@ export interface ITransport {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    denied?: boolean | null;
   }>;
   checkForUpdate(): Promise<UpdateInfo>;
   downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean>;
@@ -182,7 +183,8 @@ export class TauriTransport implements ITransport {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    denied?: boolean | null;
   }> {
     try {
       return await invoke<{
@@ -191,6 +193,7 @@ export class TauriTransport implements ITransport {
         label?: string | null;
         accuracyMeters?: number | null;
         source?: string;
+        denied?: boolean | null;
       }>("network_detect_location");
     } catch (err) {
       throw DomainError.fromUnknown(err);
@@ -440,7 +443,8 @@ export class BrowserPreviewTransport implements ITransport {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    denied?: boolean | null;
   }> {
     const res = await this.request<{ latitude: number; longitude: number; city?: string }>({
       method: "GET",
@@ -452,6 +456,7 @@ export class BrowserPreviewTransport implements ITransport {
       label: res.city ?? null,
       accuracyMeters: 15000,
       source: "ip",
+      denied: false,
     };
   }
 

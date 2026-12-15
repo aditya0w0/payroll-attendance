@@ -17,6 +17,7 @@ import { useToast } from "@/state/ToastContext";
 import { formatIdr } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
@@ -371,7 +372,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full sm:w-80">
-          <Search className="w-3.5 h-3.5 text-[var(--hig-text-tertiary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <Search className="w-3.5 h-3.5 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             className="hig-input pl-9"
             value={query}
@@ -414,141 +415,125 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
         ) : filtered.length === 0 ? (
           <EmptyState title={t.app.noData} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                  <th className="py-3 px-5">{isId ? "Karyawan" : "Employee"}</th>
-                  <th className="py-3 px-4">{isId ? "Gaji Pokok" : "Base Salary"}</th>
-                  <th className="py-3 px-4">{isId ? "Jadwal Shift" : "Shift Schedule"}</th>
-                  <th className="py-3 px-4">{isId ? "Perangkat Terikat" : "Bound Device"}</th>
-                  <th className="py-3 px-4">{isId ? "Rekening Gaji" : "Bank Account"}</th>
-                  <th className="py-3 px-5 text-right">{t.app.actions}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                {filtered.map((emp) => {
-                  const dev = emp.user.deviceRegistration;
-                  return (
-                    <tr key={emp.id} className="hover:bg-[var(--hig-surface-alt)] transition-colors">
-                      <td className="py-3.5 px-5">
-                        <div className="flex items-center gap-3">
-                          <div
-                            className={`w-9 h-9 rounded-full text-white text-[12px] font-bold flex items-center justify-center shrink-0 ${avatarColor(
-                              emp.fullName
-                            )}`}
-                          >
-                            {initialsOf(emp.fullName)}
-                          </div>
-                          <div>
-                            <div className="flex items-center gap-1.5">
-                              <span className="font-semibold text-[var(--hig-text)]">
-                                {emp.fullName}
-                              </span>
-                              <span className="text-[11px] text-[var(--hig-text-tertiary)] tabular-nums">
-                                {emp.employeeId}
-                              </span>
-                            </div>
-                            <div className="text-[11.5px] text-[var(--hig-text-secondary)]">
-                              {emp.position || emp.employmentStatus}
-                            </div>
-                          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{isId ? "Karyawan" : "Employee"}</TableHead>
+                <TableHead>{isId ? "Gaji Pokok" : "Base Salary"}</TableHead>
+                <TableHead>{isId ? "Jadwal Shift" : "Shift Schedule"}</TableHead>
+                <TableHead>{isId ? "Perangkat Terikat" : "Bound Device"}</TableHead>
+                <TableHead>{isId ? "Rekening Gaji" : "Bank Account"}</TableHead>
+                <TableHead className="text-right">{t.app.actions}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filtered.map((emp) => {
+                const dev = emp.user.deviceRegistration;
+                return (
+                  <TableRow key={emp.id}>
+                    <TableCell>
+                      <div className="flex items-center gap-3">
+                        <div
+                          className={`w-9 h-9 rounded-full text-white text-[12px] font-bold flex items-center justify-center shrink-0 ${avatarColor(
+                            emp.fullName
+                          )}`}
+                        >
+                          {initialsOf(emp.fullName)}
                         </div>
-                      </td>
-
-                      <td className="py-3.5 px-4 tabular-nums">
-                        <span className="font-semibold text-[var(--hig-text)]">
-                          {formatIdr(emp.dailySalary)}
-                        </span>
-                        <span className="text-[11.5px] text-[var(--hig-text-secondary)]">
-                          {" "}
-                          / {isId ? "hari" : "day"}
-                        </span>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        <Badge tone="blue">{formatShiftPill(emp.shift, isId)}</Badge>
-                      </td>
-
-                      <td className="py-3.5 px-4">
-                        {dev ? (
-                          <div>
-                            <div className="font-medium text-[12.5px] text-[var(--hig-text)]">
-                              {dev.deviceName}
-                            </div>
-                            <div className="flex items-center gap-1.5 text-[11px] mt-0.5">
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full ${
-                                  dev.isActive ? "bg-[var(--hig-green)]" : "bg-[var(--hig-orange)]"
-                                }`}
-                              />
-                              <span
-                                className={
-                                  dev.isActive
-                                    ? "text-[var(--hig-green)] font-medium"
-                                    : "text-[var(--hig-orange)] font-medium"
-                                }
-                              >
-                                {dev.isActive
-                                  ? isId
-                                    ? "Aktif"
-                                    : "Active"
-                                  : isId
-                                  ? "Dicabut"
-                                  : "Revoked"}
-                              </span>
-                            </div>
-                          </div>
-                        ) : (
-                          <span className="text-[12px] text-[var(--hig-text-tertiary)]">
-                            {isId ? "Belum terikat" : "Unbound"}
-                          </span>
-                        )}
-                      </td>
-
-                      <td className="py-3.5 px-4 text-[12.5px] text-[var(--hig-text-secondary)] tabular-nums">
-                        {emp.bankAccount || "—"}
-                      </td>
-
-                      <td className="py-3.5 px-5 text-right">
-                        <div className="inline-flex items-center justify-end gap-1.5">
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            loading={issuingPairingForId === emp.id}
-                            onClick={() => void handleIssuePairingCode(emp)}
-                            title={
-                              dev?.isActive
-                                ? isId
-                                  ? "Buat Kode Ganti HP / Login"
-                                  : "Generate Phone-Switch Login Code"
-                                : isId
-                                ? "Tampilkan QR & Kode Login Karyawan"
-                                : "Show Employee Pairing QR & Code"
-                            }
-                          >
-                            <KeyRound className="w-3.5 h-3.5" />
-                            <span>
-                              {dev?.isActive
-                                ? isId
-                                  ? "Ganti HP"
-                                  : "Switch Phone"
-                                : isId
-                                ? "Kode Login"
-                                : "Login Code"}
+                        <div>
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-semibold text-ink">{emp.fullName}</span>
+                            <span className="text-[11px] text-subtle tabular-nums">
+                              {emp.employeeId}
                             </span>
-                          </Button>
-                          <Button size="sm" variant="ghost" onClick={() => openEdit(emp)}>
-                            <Pencil className="w-3.5 h-3.5" />
-                          </Button>
+                          </div>
+                          <div className="text-[11.5px] text-muted">
+                            {emp.position || emp.employmentStatus}
+                          </div>
                         </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+                      </div>
+                    </TableCell>
+                    <TableCell className="tabular-nums">
+                      <span className="font-semibold text-ink">{formatIdr(emp.dailySalary)}</span>
+                      <span className="text-[11.5px] text-muted"> / {isId ? "hari" : "day"}</span>
+                    </TableCell>
+                    <TableCell>
+                      <Badge tone="blue">{formatShiftPill(emp.shift, isId)}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      {dev ? (
+                        <div>
+                          <div className="font-medium text-[12.5px] text-ink">{dev.deviceName}</div>
+                          <div className="flex items-center gap-1.5 text-[11px] mt-0.5">
+                            <span
+                              className={`w-1.5 h-1.5 rounded-full ${
+                                dev.isActive ? "bg-success" : "bg-warning"
+                              }`}
+                            />
+                            <span
+                              className={
+                                dev.isActive
+                                  ? "text-success font-medium"
+                                  : "text-warning font-medium"
+                              }
+                            >
+                              {dev.isActive
+                                ? isId
+                                  ? "Aktif"
+                                  : "Active"
+                                : isId
+                                ? "Dicabut"
+                                : "Revoked"}
+                            </span>
+                          </div>
+                        </div>
+                      ) : (
+                        <span className="text-[12px] text-subtle">
+                          {isId ? "Belum terikat" : "Unbound"}
+                        </span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-[12.5px] text-muted tabular-nums">
+                      {emp.bankAccount || "—"}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <div className="inline-flex items-center justify-end gap-1.5">
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          loading={issuingPairingForId === emp.id}
+                          onClick={() => void handleIssuePairingCode(emp)}
+                          title={
+                            dev?.isActive
+                              ? isId
+                                ? "Buat Kode Ganti HP / Login"
+                                : "Generate Phone-Switch Login Code"
+                              : isId
+                              ? "Tampilkan QR & Kode Login Karyawan"
+                              : "Show Employee Pairing QR & Code"
+                          }
+                        >
+                          <KeyRound className="w-3.5 h-3.5" />
+                          <span>
+                            {dev?.isActive
+                              ? isId
+                                ? "Ganti HP"
+                                : "Switch Phone"
+                              : isId
+                              ? "Kode Login"
+                              : "Login Code"}
+                          </span>
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => openEdit(emp)}>
+                          <Pencil className="w-3.5 h-3.5" />
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
       </Card>
 
@@ -591,27 +576,27 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
 
           {createTab === "invite" ? (
             <div className="space-y-4 text-center pt-1">
-              <p className="text-[12.5px] text-[var(--hig-text-secondary)] leading-relaxed">
+              <p className="text-[12.5px] text-muted leading-relaxed">
                 {isId
                   ? "Bagikan kode gabung atau QR ini ke WhatsApp karyawan. Mereka daftar sendiri dari HP dan perangkat langsung terikat otomatis tanpa perlu ketik password satu per satu."
                   : "Share this join code or QR with your staff. They register on their phone and their device binds automatically."}
               </p>
 
-              <div className="relative inline-flex p-3 rounded-2xl bg-white border border-[var(--hig-border)] shadow-xs">
+              <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
                 <canvas ref={inviteCanvasRef} className="rounded-md" />
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                  <div className="w-8 h-8 rounded-lg bg-[var(--hig-accent)] text-white flex items-center justify-center shadow-sm ring-2 ring-white">
+                  <div className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center shadow-sm ring-2 ring-white">
                     <Shield className="w-4 h-4 stroke-[2.2]" />
                   </div>
                 </div>
               </div>
 
-              <div className="p-3.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] flex items-center justify-between gap-3 text-left">
+              <div className="p-3.5 rounded-xl bg-surface-alt border border-separator flex items-center justify-between gap-3 text-left">
                 <div>
-                  <div className="text-[11px] text-[var(--hig-text-secondary)]">
+                  <div className="text-[11px] text-muted">
                     {isId ? "Kode Gabung Toko" : "Store Join Code"}
                   </div>
-                  <div className="text-[18px] font-bold tracking-wider text-[var(--hig-accent)] font-mono">
+                  <div className="text-[18px] font-bold tracking-wider text-accent font-mono">
                     {joinCode}
                   </div>
                 </div>
@@ -734,11 +719,11 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
               </div>
 
               {/* Optional Login Credentials Drawer */}
-              <div className="pt-2 border-t border-[var(--hig-separator)]">
+              <div className="pt-2 border-t border-separator">
                 <button
                   type="button"
                   onClick={() => setShowLoginFields((v) => !v)}
-                  className="w-full flex items-center justify-between text-[12px] font-medium text-[var(--hig-text-secondary)] hover:text-[var(--hig-text)] py-1"
+                  className="w-full flex items-center justify-between text-[12px] font-medium text-muted hover:text-ink py-1"
                 >
                   <span>
                     {isId
@@ -977,7 +962,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
         {pairingModal && (
           <div className="space-y-4 text-center pt-1">
             <div className="flex items-center justify-center gap-2 flex-wrap">
-              <span className="text-[15px] font-semibold text-[var(--hig-text)]">
+              <span className="text-[15px] font-semibold text-ink">
                 {pairingModal.employeeName}
               </span>
               {pairingModal.employeeCode && (
@@ -996,7 +981,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
               </Badge>
             </div>
 
-            <p className="text-[12.5px] text-[var(--hig-text-secondary)] leading-relaxed">
+            <p className="text-[12.5px] text-muted leading-relaxed">
               {pairingModal.pairingCode.purpose === "DEVICE_SWITCH"
                 ? isId
                   ? "Minta karyawan buka aplikasi AiraPay di HP barunya lalu pindai QR ini atau masukkan kode di bawah. Perangkat lama & Passkey lama akan langsung dicabut otomatis."
@@ -1006,21 +991,21 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 : "Ask the employee to open AiraPay on their phone and tap Scan Login QR or enter the code below. Once signed in, they can enable Passkey for instant recovery if they reinstall the app."}
             </p>
 
-            <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-[var(--hig-border)] shadow-xs">
+            <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-line shadow-xs">
               <canvas ref={pairingCanvasRef} className="rounded-md" />
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                <div className="w-8 h-8 rounded-lg bg-[var(--hig-accent)] text-white flex items-center justify-center shadow-sm ring-2 ring-white">
+                <div className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center shadow-sm ring-2 ring-white">
                   <KeyRound className="w-4 h-4 stroke-[2.2]" />
                 </div>
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] flex items-center justify-between gap-3 text-left">
+            <div className="p-3.5 rounded-xl bg-surface-alt border border-separator flex items-center justify-between gap-3 text-left">
               <div>
-                <div className="text-[11px] text-[var(--hig-text-secondary)]">
+                <div className="text-[11px] text-muted">
                   {isId ? "Kode Login Sekali Pakai" : "Single-Use Login Code"}
                 </div>
-                <div className="text-[20px] font-bold tracking-widest text-[var(--hig-accent)] font-mono tabular-nums">
+                <div className="text-[20px] font-bold tracking-widest text-accent font-mono tabular-nums">
                   {pairingModal.pairingCode.formattedCode}
                 </div>
               </div>

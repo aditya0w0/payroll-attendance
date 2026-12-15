@@ -8,6 +8,7 @@ import { useToast } from "@/state/ToastContext";
 import { formatDateTime } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge, type BadgeTone } from "@/components/hig/Badge";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
@@ -388,7 +389,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
             ]}
           />
           <div className="relative w-64">
-            <Search className="w-3.5 h-3.5 text-[var(--hig-text-tertiary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               className="hig-input pl-9"
               value={query}
@@ -401,7 +402,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${
-              isHealthy ? "text-[var(--hig-green)]" : "text-[var(--hig-orange)]"
+              isHealthy ? "text-success" : "text-warning"
             }`}
           >
             {isHealthy ? (
@@ -442,47 +443,38 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         ) : logs.length === 0 ? (
           <EmptyState title={t.app.noData} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                  <th className="py-3 px-5">{isId ? "Waktu" : t.audit.timestamp}</th>
-                  <th className="py-3 px-4">{isId ? "Aktor" : t.audit.actor}</th>
-                  <th className="py-3 px-4">{isId ? "Peristiwa" : t.audit.action}</th>
-                  <th className="py-3 px-5">{isId ? "Keterangan" : "Details"}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                {logs.map((log) => {
-                  const evt = humanizeAuditEvent(log, isId);
-                  return (
-                    <tr
-                      key={log.id}
-                      className="hover:bg-[var(--hig-surface-alt)] transition-colors"
-                    >
-                      <td className="py-3.5 px-5 tabular-nums whitespace-nowrap text-[12px] text-[var(--hig-text-secondary)]">
-                        {formatDateTime(log.timestamp, locale)}
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-semibold text-[var(--hig-text)]">
-                          {log.actorName}
-                        </div>
-                        <div className="text-[11.5px] text-[var(--hig-text-secondary)]">
-                          {humanizeRole(log.actorRole, isId)}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <Badge tone={evt.tone}>{evt.label}</Badge>
-                      </td>
-                      <td className="py-3.5 px-5 text-[13px] text-[var(--hig-text)]">
-                        {evt.description}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{isId ? "Waktu" : t.audit.timestamp}</TableHead>
+                <TableHead>{isId ? "Aktor" : t.audit.actor}</TableHead>
+                <TableHead>{isId ? "Peristiwa" : t.audit.action}</TableHead>
+                <TableHead>{isId ? "Keterangan" : "Details"}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {logs.map((log) => {
+                const evt = humanizeAuditEvent(log, isId);
+                return (
+                  <TableRow key={log.id}>
+                    <TableCell className="tabular-nums whitespace-nowrap text-[12px] text-muted">
+                      {formatDateTime(log.timestamp, locale)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <div className="font-semibold text-ink">{log.actorName}</div>
+                      <div className="text-[11.5px] text-muted">
+                        {humanizeRole(log.actorRole, isId)}
+                      </div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <Badge tone={evt.tone}>{evt.label}</Badge>
+                    </TableCell>
+                    <TableCell>{evt.description}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
       </Card>
     </div>
