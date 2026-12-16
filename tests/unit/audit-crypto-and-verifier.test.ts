@@ -188,5 +188,33 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
       expect(result.brokenSequence).toBe(1);
       expect(result.error).toContain("Cryptographic signature forgery detected");
     });
+
+    it("verifies bounded tail window with maxRecords while checking genesis anchor", async () => {
+      const rec1 = buildSignedRecord(1, GENESIS_HASH);
+      const rec2 = buildSignedRecord(2, rec1.currentHash);
+      const rec3 = buildSignedRecord(3, rec2.currentHash);
+      // 1st call: genesis asc take 1; 2nd call: tail desc take maxRecords
+      findManyMock
+        .mockResolvedValueOnce([rec1])
+        .mockResolvedValueOnce([rec3, rec2]);
+
+      const result = await verifyAuditChainIntegrity({ maxRecords: 2 });
+      expect(result.valid).toBe(true);
+      expect(result.totalRecordsChecked).toBe(2);
+      expect(result.latestSequence).toBe(3);
+    });
+
+    it("flags genesis mismatch and empty ledger in bounded maxRecords mode", async () => {
+      findManyMock.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+      const empty = await verifyAuditChainIntegrity({ maxRecords: 10 });
+      expect(empty.valid).toBe(true);
+      expect(empty.totalRecordsChecked).toBe(0);
+
+      const badGenesis = buildSignedRecord(1, "BAD_GENESIS");
+      findManyMock.mockResolvedValueOnce([badGenesis]).mockResolvedValueOnce([badGenesis]);
+      const bad = await verifyAuditChainIntegrity({ maxRecords: 10 });
+      expect(bad.valid).toBe(false);
+      expect(bad.error).toContain("Genesis anchor mismatch");
+    });
   });
 });
