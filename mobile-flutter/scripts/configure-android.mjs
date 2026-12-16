@@ -392,7 +392,7 @@ class MainActivity : FlutterFragmentActivity() {
             val selection = AuthenticatorSelectionCriteria.Builder()
                 .setAttachment(Attachment.PLATFORM)
                 .setRequireResidentKey(true)
-                .setResidentKeyRequirement(ResidentKeyRequirement.RESIDENT_KEY_REQUIREMENT_REQUIRED)
+                .setResidentKeyRequirement(ResidentKeyRequirement.fromString("required"))
                 .build()
 
             val builder = PublicKeyCredentialCreationOptions.Builder()
