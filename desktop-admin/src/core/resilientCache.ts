@@ -22,6 +22,7 @@ export class ResilientRequestCache {
   private readonly inFlight = new Map<string, Promise<unknown>>();
   private readonly listeners = new Set<NetworkHealthListener>();
   private health: NetworkHealth = "online";
+  private mutationEpoch = 0;
 
   constructor(
     private readonly freshTtlMs = 4_000,
@@ -55,17 +56,26 @@ export class ResilientRequestCache {
   }
 
   invalidateAll(): void {
+    this.mutationEpoch++;
     this.cache.clear();
+    this.inFlight.clear();
   }
 
   async run<T>(method: string, path: string, fetcher: () => Promise<T>): Promise<T> {
     if (!this.isCacheableGet(method, path)) {
-      if (method.toUpperCase() !== "GET") {
+      const isMutation = method.toUpperCase() !== "GET";
+      if (isMutation) {
         this.invalidateAll();
       }
-      const res = await fetcher();
-      this.setHealth("online");
-      return res;
+      try {
+        const res = await fetcher();
+        this.setHealth("online");
+        return res;
+      } finally {
+        if (isMutation) {
+          this.invalidateAll();
+        }
+      }
     }
 
     const now = Date.now();
@@ -79,10 +89,14 @@ export class ResilientRequestCache {
       return pending;
     }
 
-    const promise = (async () => {
+    const epochAtStart = this.mutationEpoch;
+    let promise!: Promise<T>;
+    promise = (async () => {
       try {
         const data = await fetcher();
-        this.cache.set(path, { data, storedAt: Date.now() });
+        if (this.mutationEpoch === epochAtStart) {
+          this.cache.set(path, { data, storedAt: Date.now() });
+        }
         this.setHealth("online");
         return data;
       } catch (err) {
@@ -92,13 +106,20 @@ export class ResilientRequestCache {
           domainErr.retryable ||
           (domainErr.status !== undefined && domainErr.status >= 500);
 
-        if (isTransient && existing && Date.now() - existing.storedAt <= this.staleFallbackMaxAgeMs) {
+        if (
+          this.mutationEpoch === epochAtStart &&
+          isTransient &&
+          existing &&
+          Date.now() - existing.storedAt <= this.staleFallbackMaxAgeMs
+        ) {
           this.setHealth("degraded");
           return existing.data;
         }
         throw domainErr;
       } finally {
-        this.inFlight.delete(path);
+        if (this.inFlight.get(path) === promise) {
+          this.inFlight.delete(path);
+        }
       }
     })();
 

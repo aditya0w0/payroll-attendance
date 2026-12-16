@@ -132,15 +132,18 @@ export async function getCurrentUser(
         return null;
       }
 
-      return {
-        sessionToken: leanSession.sessionToken,
-        user: {
-          ...leanSession.user,
-          employeeProfile: null,
-          deviceRegistration: null,
-        },
-        deviceFingerprint: leanSession.deviceFingerprint,
-      };
+      // Lean fast-path is strictly for OWNER sessions; EMPLOYEE sessions fall through to full device-revocation checks
+      if (leanSession.user.role === "OWNER") {
+        return {
+          sessionToken: leanSession.sessionToken,
+          user: {
+            ...leanSession.user,
+            employeeProfile: null,
+            deviceRegistration: null,
+          },
+          deviceFingerprint: leanSession.deviceFingerprint,
+        };
+      }
     }
 
     const session = await prisma.session.findUnique({

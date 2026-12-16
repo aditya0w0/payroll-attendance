@@ -527,13 +527,20 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                 _officeLng!,
               ).round()
             : null;
+    final bool hasOfficeWifiSignal =
+        wifi?.hasWifiBssid == true || wifi?.hasLocalLanIp == true;
+    final int effectiveMaxAccuracy = hasOfficeWifiSignal && _maxGpsAccuracy < 150
+        ? 150
+        : _maxGpsAccuracy;
+    final double effectiveBuffer = pos != null
+        ? (pos.accuracy * 0.5).clamp(0, hasOfficeWifiSignal ? 50 : 25).toDouble()
+        : 0.0;
     final bool gpsPreciseLocked =
-        gpsReady && pos != null && pos.accuracy > 0 && pos.accuracy <= _maxGpsAccuracy;
+        gpsReady && pos != null && pos.accuracy > 0 && pos.accuracy <= effectiveMaxAccuracy;
     final bool outOfOfficeRange = _enforceGeofence &&
         gpsPreciseLocked &&
-        pos != null &&
         distanceToOffice != null &&
-        (distanceToOffice - ((pos.accuracy * 0.5).clamp(0, 25))) > _officeRadiusMeters;
+        (distanceToOffice - effectiveBuffer) > _officeRadiusMeters;
 
     final String gpsLabel;
     final Color gpsColor;

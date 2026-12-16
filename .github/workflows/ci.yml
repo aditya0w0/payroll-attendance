@@ -108,7 +108,9 @@ jobs:
 
       - name: Create frontendDist placeholder for tauri-build check
         shell: bash
-        run: mkdir -p desktop-admin/dist
+        run: |
+          mkdir -p desktop-admin/dist
+          printf '<!doctype html><html><body></body></html>\n' > desktop-admin/dist/index.html
 
       - name: Compile & run Rust native unit tests (WinRT / CoreLocation)
         working-directory: desktop-admin/src-tauri

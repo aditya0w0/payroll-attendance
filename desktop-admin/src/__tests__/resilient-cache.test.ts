@@ -80,4 +80,47 @@ describe("ResilientRequestCache bad-connection fallback & deduplication", () => 
     const afterWrite = await cache.run("GET", "/api/owner/shifts", async () => ({ version }));
     expect(afterWrite.version).toBe(2);
   });
+
+  it("prevents an in-flight GET started before a POST mutation from poisoning the cache with stale data", async () => {
+    const cache = new ResilientRequestCache(60_000, 60_000);
+    let resolveStaleGet!: (val: { name: string }) => void;
+
+    // Slow GET starts BEFORE mutation
+    const staleGetPromise = cache.run(
+      "GET",
+      "/api/owner/office-config",
+      () =>
+        new Promise<{ name: string }>((resolve) => {
+          resolveStaleGet = resolve;
+        })
+    );
+
+    // Concurrent POST mutation completes while GET is still in-flight
+    await cache.run("POST", "/api/owner/office-config", async () => ({ ok: true }));
+
+    // Now the stale GET finally arrives — it must NOT populate the cache
+    resolveStaleGet({ name: "Old Office" });
+    await staleGetPromise;
+
+    // Next GET must fetch fresh post-mutation state instead of serving "Old Office"
+    const fresh = await cache.run("GET", "/api/owner/office-config", async () => ({
+      name: "New Office",
+    }));
+    expect(fresh.name).toBe("New Office");
+  });
+
+  it("never serves stale fallback data from a previous session after invalidateAll()", async () => {
+    const cache = new ResilientRequestCache(0, 60_000);
+    await cache.run("GET", "/api/owner/employees", async () => ({ tenant: "Owner-A" }));
+
+    // Simulate session expiration or account switch
+    cache.invalidateAll();
+
+    // Even on a transient network error, Owner-B must NOT receive Owner-A's cached response
+    await expect(
+      cache.run("GET", "/api/owner/employees", async () => {
+        throw new DomainError("Network down", "NETWORK_ERROR", true);
+      })
+    ).rejects.toThrow("Network down");
+  });
 });

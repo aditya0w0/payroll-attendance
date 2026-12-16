@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
@@ -6,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:airapay_employee/core/api_client.dart';
 import 'package:airapay_employee/services/attendance_service.dart';
+import 'package:airapay_employee/services/update_service.dart';
 import 'package:airapay_employee/services/wifi_hardware_service.dart';
 
 class _MemoryApiClient extends ApiClient {
@@ -160,6 +162,79 @@ void main() {
       final offline = await svc.getDashboard();
       expect(offline['_offlineCache'], true);
       expect((offline['employee'] as Map)['fullName'], 'Aditya');
+    });
+
+    test('reconciles cold-start timeout scan via server checkInAtIso without prior cache', () {
+      final scanStarted = DateTime.utc(2026, 12, 16, 1, 0, 0);
+      final recovered = AttendanceService.reconcileTimedOutScan(
+        previousDashboard: null,
+        liveDashboard: {
+          'today': {
+            'shiftDate': '2026-12-16',
+            'state': 'CHECKED_IN',
+            'activeRecord': {
+              'checkInAtIso': '2026-12-16T01:00:02.000Z',
+            },
+          },
+        },
+        scanStartedAtUtc: scanStarted,
+      );
+      expect(recovered, isNotNull);
+      expect(recovered!['recoveredFromTimeout'], true);
+      expect(recovered['action'], 'CHECK_IN');
+    });
+
+    test('does NOT falsely recover on cold-start when activeRecord is hours old', () {
+      final scanStarted = DateTime.utc(2026, 12, 16, 5, 0, 0);
+      final recovered = AttendanceService.reconcileTimedOutScan(
+        previousDashboard: null,
+        liveDashboard: {
+          'today': {
+            'shiftDate': '2026-12-16',
+            'state': 'CHECKED_IN',
+            'activeRecord': {
+              'checkInAtIso': '2026-12-16T01:00:02.000Z',
+            },
+          },
+        },
+        scanStartedAtUtc: scanStarted,
+      );
+      expect(recovered, isNull);
+    });
+
+    test('prevents cross-day stale cache false-positive when server punch timestamp is old', () {
+      final scanStarted = DateTime.utc(2026, 12, 16, 1, 0, 0);
+      final recovered = AttendanceService.reconcileTimedOutScan(
+        previousDashboard: {
+          'today': {'shiftDate': '2026-12-15', 'state': 'COMPLETED'},
+        },
+        liveDashboard: {
+          'today': {
+            'shiftDate': '2026-12-16',
+            'state': 'CHECKED_IN',
+            'activeRecord': {
+              'checkInAtIso': '2026-12-15T20:00:00.000Z',
+            },
+          },
+        },
+        scanStartedAtUtc: scanStarted,
+      );
+      expect(recovered, isNull);
+    });
+  });
+
+  group('UpdateService OTA APK SHA-256 verification', () {
+    test('parses sha256sum sidecar text and verifies matching vs corrupted APK bytes', () {
+      const samplePayload = 'AiraPay-Employee-Release-Binary-Payload';
+      // SHA-256 of samplePayload
+      const expectedHash = 'd35eae1ed6a3f5da14fdedea39f68d7e54fb9c9540d15ac40afc6772762ae51b';
+      final parsed = UpdateService.parseSha256Text('$expectedHash  AiraPay-Employee-v1.0.6.apk\n');
+      expect(parsed, expectedHash);
+      expect(UpdateService.parseSha256Text('invalid-checksum'), isNull);
+
+      final bytes = utf8.encode(samplePayload);
+      expect(UpdateService.verifyBytesSha256(bytes, expectedHash), true);
+      expect(UpdateService.verifyBytesSha256(utf8.encode('corrupted'), expectedHash), false);
     });
   });
 }

@@ -159,6 +159,10 @@ export async function GET(req: Request) {
             id: activeRecord.id,
             checkInTime: formatJakartaDateTime(activeRecord.checkInTime, orgTimeZone),
             checkOutTime: formatJakartaDateTime(activeRecord.checkOutTime, orgTimeZone),
+            checkInAtIso: activeRecord.checkInTime.toISOString(),
+            checkOutAtIso: activeRecord.checkOutTime
+              ? activeRecord.checkOutTime.toISOString()
+              : null,
             status: activeRecord.status,
             lateMinutes: activeRecord.lateMinutes,
             lateDeduction: activeRecord.lateDeduction,

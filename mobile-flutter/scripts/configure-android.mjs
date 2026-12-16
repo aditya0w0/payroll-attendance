@@ -46,6 +46,13 @@ if (missingPermissions.length > 0) {
 
 manifest = manifest.replace(/android:label="[^"]*"/, 'android:label="AiraPay"');
 
+// Harden Android backup policy so session tokens / offline caches are never backed up to ADB/cloud
+if (manifest.includes("android:allowBackup=")) {
+  manifest = manifest.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');
+} else {
+  manifest = manifest.replace("<application", '<application\n        android:allowBackup="false"');
+}
+
 // Add Digital Asset Links meta-data inside <application> for Android Credential Manager Passkeys across all OEMs
 if (!manifest.includes('android:name="asset_statements"')) {
   manifest = manifest.replace(

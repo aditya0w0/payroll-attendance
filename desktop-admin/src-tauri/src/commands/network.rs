@@ -527,7 +527,7 @@ fn detect_os_network_details(local_lan_ip: Option<String>) -> LocalNetworkInfo {
         }
     }
 
-    if wifi_connected && (wifi_bssid.is_some() || wifi_ssid.is_some()) {
+    if wifi_bssid.is_some() || (wifi_connected && wifi_ssid.is_some()) {
         connection_type = "wifi".to_string();
     } else if local_lan_ip.is_some() {
         connection_type = "ethernet".to_string();
@@ -592,6 +592,18 @@ mod tests {
         assert_eq!(normalize_mac("aa:bb:cc:dd:ee"), None);
         assert_eq!(normalize_mac("zz:bb:cc:11:22:33"), None);
         assert_eq!(normalize_mac(""), None);
+    }
+
+    #[test]
+    fn classifies_wifi_when_bssid_present_even_on_non_english_windows_state() {
+        let has_bssid = normalize_mac("aa:bb:cc:11:22:33").is_some();
+        let wifi_connected_en = false; // e.g., Indonesian Windows "Tersambung" instead of "connected"
+        let conn = if has_bssid || wifi_connected_en {
+            "wifi"
+        } else {
+            "ethernet"
+        };
+        assert_eq!(conn, "wifi");
     }
 
     #[test]

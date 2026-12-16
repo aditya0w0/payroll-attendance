@@ -503,6 +503,14 @@ export async function handleAttendanceScan(req: Request) {
     }
 
     const orgTimeZone = orgRecord?.timezone || BUSINESS_TIMEZONE;
+    const tzLabel =
+      orgTimeZone === "Asia/Jakarta"
+        ? "WIB"
+        : orgTimeZone === "Asia/Makassar"
+        ? "WITA"
+        : orgTimeZone === "Asia/Jayapura"
+        ? "WIT"
+        : orgTimeZone;
 
     // 6. Determine Active Shift Date in the organization's timezone (with past-midnight overtime checkout support)
     let shiftDate = determineActiveShiftDate(
@@ -659,8 +667,8 @@ export async function handleAttendanceScan(req: Request) {
             {
               error: "Shift kerja Anda belum berakhir.",
               code: "EARLY_CHECKOUT_RESTRICTED",
-              message: `Shift Anda dijadwalkan selesai pukul ${formatJakartaTime(existingRecord.scheduledEndTime)} WIB (${minutesEarly} menit lagi). Pulang lebih awal memerlukan konfirmasi alasan dan izin atasan.`,
-              scheduledEndTime: formatJakartaTime(existingRecord.scheduledEndTime),
+              message: `Shift Anda dijadwalkan selesai pukul ${formatJakartaTime(existingRecord.scheduledEndTime, true, orgTimeZone)} ${tzLabel} (${minutesEarly} menit lagi). Pulang lebih awal memerlukan konfirmasi alasan dan izin atasan.`,
+              scheduledEndTime: formatJakartaTime(existingRecord.scheduledEndTime, true, orgTimeZone),
               minutesEarly,
               checkInTime: existingRecord.checkInTime,
             },
@@ -833,10 +841,10 @@ export async function handleAttendanceScan(req: Request) {
           id: updatedRecord.id,
           shiftName: shift.name,
           shiftDate,
-          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime),
-          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime),
-          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime),
-          actualCheckOut: formatJakartaDateTime(now),
+          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime, orgTimeZone),
+          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime, orgTimeZone),
+          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime, orgTimeZone),
+          actualCheckOut: formatJakartaDateTime(now, orgTimeZone),
           lateMinutes: updatedRecord.lateMinutes,
           dailySalary: updatedRecord.dailySalarySnapshot,
           lateDeduction: updatedRecord.lateDeduction,
@@ -849,10 +857,10 @@ export async function handleAttendanceScan(req: Request) {
           shiftName: shift.name,
           shiftDate,
           dailySalary: updatedRecord.dailySalarySnapshot,
-          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime),
-          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime),
-          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime),
-          actualCheckOut: formatJakartaDateTime(now),
+          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime, orgTimeZone),
+          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime, orgTimeZone),
+          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime, orgTimeZone),
+          actualCheckOut: formatJakartaDateTime(now, orgTimeZone),
           lateDurationMinutes: updatedRecord.lateMinutes,
           deductionPolicy: `${policyConfig.mode === "PER_HOUR" ? "Rp" + policyConfig.rate.toLocaleString() + "/hour" : "Rp" + policyConfig.rate.toLocaleString() + "/min"}`,
           lateDeduction: updatedRecord.lateDeduction,
@@ -974,9 +982,9 @@ export async function handleAttendanceScan(req: Request) {
         id: newRecord.id,
         shiftName: shift.name,
         shiftDate,
-        scheduledCheckIn: formatJakartaDateTime(scheduledStart),
-        actualCheckIn: formatJakartaDateTime(now),
-        scheduledCheckOut: formatJakartaDateTime(scheduledEnd),
+        scheduledCheckIn: formatJakartaDateTime(scheduledStart, orgTimeZone),
+        actualCheckIn: formatJakartaDateTime(now, orgTimeZone),
+        scheduledCheckOut: formatJakartaDateTime(scheduledEnd, orgTimeZone),
         isLate: latePreview.isLate,
         lateMinutes: latePreview.lateMinutes,
         dailySalary: employee.dailySalary,

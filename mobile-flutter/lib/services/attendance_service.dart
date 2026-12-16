@@ -312,6 +312,63 @@ class AttendanceService {
     return trimmed;
   }
 
+  /// Reconciles whether a timed-out/interrupted `POST /api/qr/scan` actually
+  /// committed on the server by comparing pre-scan and post-scan dashboard state
+  /// across same-day, cross-day, and cold-start (no prior cache) scenarios.
+  static Map<String, dynamic>? reconcileTimedOutScan({
+    required Map<String, dynamic>? previousDashboard,
+    required Map<String, dynamic> liveDashboard,
+    required DateTime scanStartedAtUtc,
+  }) {
+    final prevToday = previousDashboard?['today'] as Map<String, dynamic>?;
+    final liveToday = liveDashboard['today'] as Map<String, dynamic>?;
+    if (liveToday == null) return null;
+
+    final prevState = prevToday?['state']?.toString();
+    final prevShiftDate = prevToday?['shiftDate']?.toString();
+    final nextState = liveToday['state']?.toString();
+    final nextShiftDate = liveToday['shiftDate']?.toString();
+
+    if (nextState != 'CHECKED_IN' && nextState != 'COMPLETED') {
+      return null;
+    }
+
+    final activeRec = liveToday['activeRecord'] as Map<String, dynamic>?;
+    final relevantIso = nextState == 'COMPLETED'
+        ? activeRec?['checkOutAtIso']?.toString()
+        : activeRec?['checkInAtIso']?.toString();
+    final parsedPunchUtc = relevantIso != null ? DateTime.tryParse(relevantIso)?.toUtc() : null;
+
+    final bool punchRecordedDuringScan = parsedPunchUtc != null &&
+        !parsedPunchUtc.isBefore(scanStartedAtUtc.subtract(const Duration(seconds: 30))) &&
+        !parsedPunchUtc.isAfter(scanStartedAtUtc.add(const Duration(minutes: 2)));
+
+    bool transitioned = false;
+    if (prevState != null) {
+      final sameShift = prevShiftDate == null || nextShiftDate == null || prevShiftDate == nextShiftDate;
+      if (sameShift) {
+        transitioned = nextState != prevState;
+      } else {
+        // Cross-day cache (e.g. yesterday's shift): only confirm if server timestamp proves fresh punch
+        // or if server doesn't expose ISO timestamps yet and state transitioned cleanly
+        transitioned = parsedPunchUtc != null ? punchRecordedDuringScan : nextState != prevState;
+      }
+    } else {
+      // Cold start (no memory or disk cache before scan): require fresh server ISO timestamp match
+      transitioned = punchRecordedDuringScan;
+    }
+
+    if (!transitioned) return null;
+
+    return {
+      'success': true,
+      'recoveredFromTimeout': true,
+      'action': nextState == 'COMPLETED' ? 'CHECK_OUT' : 'CHECK_IN',
+      'message':
+          'Koneksi sempat terputus, tetapi presensi Anda (${nextState == 'COMPLETED' ? 'Check-Out' : 'Check-In'}) sudah tercatat di server!',
+    };
+  }
+
   Future<Map<String, dynamic>> submitQrScan({
     required String rawQrValue,
     Position? position,
@@ -343,8 +400,9 @@ class AttendanceService {
       payload['earlyCheckoutReason'] = earlyCheckoutReason.trim();
     }
 
-    // Snapshot previous attendance state before posting so we can reconcile lost-response timeouts
-    final previousState = (_memoryDashboardCache?['today'] as Map<String, dynamic>?)?['state']?.toString();
+    // Snapshot previous attendance state (RAM or disk cache) & UTC start timestamp before posting
+    final previousDashboard = await getCachedDashboard();
+    final scanStartedAtUtc = DateTime.now().toUtc();
 
     try {
       return await api.request('POST', '/api/qr/scan', body: payload);
@@ -354,19 +412,13 @@ class AttendanceService {
       if (e.code == 'NETWORK_TIMEOUT' || e.code == 'NETWORK_INTERRUPTED') {
         try {
           final liveDash = await getDashboard(allowStaleFallback: false);
-          final nextState = (liveDash['today'] as Map<String, dynamic>?)?['state']?.toString();
-          final transitioned = previousState != null &&
-              nextState != null &&
-              nextState != previousState &&
-              (nextState == 'CHECKED_IN' || nextState == 'COMPLETED');
-          if (transitioned) {
-            return {
-              'success': true,
-              'recoveredFromTimeout': true,
-              'action': nextState == 'COMPLETED' ? 'CHECK_OUT' : 'CHECK_IN',
-              'message':
-                  'Koneksi sempat terputus, tetapi presensi Anda (${nextState == 'COMPLETED' ? 'Check-Out' : 'Check-In'}) sudah tercatat di server!',
-            };
+          final recovered = reconcileTimedOutScan(
+            previousDashboard: previousDashboard,
+            liveDashboard: liveDash,
+            scanStartedAtUtc: scanStartedAtUtc,
+          );
+          if (recovered != null) {
+            return recovered;
           }
         } catch (_) {
           // Still offline; rethrow original network error so user knows to retry
