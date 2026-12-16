@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { calculateLateDeduction, type DeductionPolicyConfig } from "@/lib/payroll";
+import {
+  calculateEarlyCheckOutDeduction,
+  calculateLateDeduction,
+  type DeductionPolicyConfig,
+} from "@/lib/payroll";
 
 const SCHEDULED_0800_WIB = new Date("2026-11-23T01:00:00.000Z"); // 08:00:00 WIB
 
@@ -138,6 +142,78 @@ describe("calculateLateDeduction (production src/lib/payroll.ts)", () => {
 
       expect(result.lateDeduction).toBe(150_000);
       expect(result.netDailyEarnings).toBe(0);
+    });
+  });
+
+  describe("calculateEarlyCheckOutDeduction", () => {
+    it("skips early deduction when disabled or earlyMinutes <= 0", () => {
+      const disabled = calculateEarlyCheckOutDeduction(30, 150_000, 10_000, {
+        mode: "PER_MINUTE",
+        rate: 500,
+        gracePeriodMinutes: 10,
+        enableEarlyCheckOutDeduction: false,
+      });
+      expect(disabled).toEqual({
+        earlyDeduction: 0,
+        totalDeduction: 10_000,
+        netDailyEarnings: 140_000,
+      });
+    });
+
+    it("applies PER_MINUTE and PER_HOUR rounding modes with maxDeductionPercent cap", () => {
+      const perMin = calculateEarlyCheckOutDeduction(20, 150_000, 5_000, {
+        mode: "PER_MINUTE",
+        rate: 500,
+        gracePeriodMinutes: 0,
+        enableEarlyCheckOutDeduction: true,
+        maxDeductionPercent: 100,
+      });
+      expect(perMin).toEqual({
+        earlyDeduction: 10_000,
+        totalDeduction: 15_000,
+        netDailyEarnings: 135_000,
+      });
+
+      const perHourUp = calculateEarlyCheckOutDeduction(75, 100_000, 10_000, {
+        mode: "PER_HOUR",
+        rate: 30_000,
+        hourlyRounding: "ROUND_UP",
+        gracePeriodMinutes: 0,
+        enableEarlyCheckOutDeduction: true,
+        maxDeductionPercent: 50,
+      });
+      expect(perHourUp).toEqual({
+        earlyDeduction: 40_000,
+        totalDeduction: 50_000,
+        netDailyEarnings: 50_000,
+      });
+
+      const perHourDown = calculateEarlyCheckOutDeduction(75, 150_000, 0, {
+        mode: "PER_HOUR",
+        rate: 20_000,
+        hourlyRounding: "ROUND_DOWN",
+        gracePeriodMinutes: 0,
+        enableEarlyCheckOutDeduction: true,
+      });
+      expect(perHourDown.earlyDeduction).toBe(20_000);
+
+      const perHourNearest = calculateEarlyCheckOutDeduction(45, 150_000, 0, {
+        mode: "PER_HOUR",
+        rate: 20_000,
+        hourlyRounding: "ROUND_NEAREST",
+        gracePeriodMinutes: 0,
+        enableEarlyCheckOutDeduction: true,
+      });
+      expect(perHourNearest.earlyDeduction).toBe(20_000);
+
+      const perHourExact = calculateEarlyCheckOutDeduction(30, 150_000, 0, {
+        mode: "PER_HOUR",
+        rate: 20_000,
+        hourlyRounding: "EXACT",
+        gracePeriodMinutes: 0,
+        enableEarlyCheckOutDeduction: true,
+      });
+      expect(perHourExact.earlyDeduction).toBe(10_000);
     });
   });
 });
