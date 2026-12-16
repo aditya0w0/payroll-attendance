@@ -1,7 +1,7 @@
 # AiraPay Design Direction (`DESIGN.md`)
 
 > Design Read: Operational workforce attendance and daily payroll suite (Admin Desktop for macOS/Windows, Employee Android app, and minimal Web handoff) built on Apple Human Interface Guidelines (explicit owner direction, overriding R-30).
-> Dial: ENERGY 1 / RHYTHM 2 / MOTION 1
+> Dial: ENERGY 1 / RHYTHM 2 / MOTION 2 (Intro Assistant uses choreographed single-play Apple spring transitions; data views stay MOTION 1)
 
 ## Brand & Visual Identity
 - **Style Foundation**: Apple HIG (native desktop & mobile clarity, high-contrast system colors, crisp Hairline surfaces, tabular numerals for all timestamps and currency).
@@ -46,6 +46,7 @@
 ## Accessibility & Motion Locks
 - Base CSS layer sets `cursor: pointer` on enabled interactive elements and `cursor: not-allowed` on disabled controls.
 - Every interactive control exposes a high-contrast `:focus-visible` ring (`2px` solid accent) in both themes; never `outline: none` without a visible replacement.
-- Global `@media (prefers-reduced-motion: reduce)` suppresses non-essential transitions and animations.
+- Global `@media (prefers-reduced-motion: reduce)` and `<MotionConfig reducedMotion="user">` suppress non-essential transitions and animations.
+- Intro Assistant motion purposes (R-19): directional slide transition (`±32px`, Apple cubic-bezier `[0.22, 1, 0.36, 1]`) conveys step orientation; single-play stagger (55ms) leads eye from artwork to heading to detail; shared `layoutId` spring pill anchors step progress; zero endless loops or floating glows.
 - Mobile/touch targets meet `44x44px` minimum with clear separation; desktop compact icon controls meet at least `32x32px`.
 - Every data view ships explicit loading (contextual), empty (cause + next action), and error (cause + retry) states.

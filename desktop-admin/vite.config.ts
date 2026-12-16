@@ -36,6 +36,7 @@ export default defineConfig({
           "vendor-leaflet": ["leaflet"],
           "vendor-qrcode": ["qrcode"],
           "vendor-icons": ["lucide-react"],
+          "vendor-motion": ["motion"],
           "vendor-pdf": ["jspdf"],
         },
       },

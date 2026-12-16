@@ -1,6 +1,6 @@
 {
   "name": "airapay-admin-desktop",
-  "version": "1.0.22-beta.8",
+  "version": "1.0.22-beta.9",
   "private": true,
   "license": "SEE LICENSE IN LICENSE",
   "type": "module",
@@ -29,6 +29,7 @@
     "jspdf": "^4.2.1",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.460.0",
+    "motion": "^15.0.3",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
