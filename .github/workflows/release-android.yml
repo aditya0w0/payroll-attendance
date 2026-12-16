@@ -7,13 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. 1.0.0)"
+        description: "Release tag version (e.g. 1.0.7-beta.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.7-beta.1"
       notes:
         description: "Release notes for the Android Employee APK"
         required: false
         default: "AiraPay Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)"
+      prerelease:
+        description: "Mark as GitHub Pre-release (Beta) so stable mobile OTA ignores it"
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   build-android:
@@ -138,6 +143,7 @@ jobs:
           MIRROR_TOKEN: ${{ secrets.RELEASES_PAT }}
           RELEASE_TAG: ${{ steps.pkg.outputs.tag }}
           RELEASE_VERSION: ${{ steps.pkg.outputs.version }}
+          IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
           RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)' }}
         run: |
           node -e '
@@ -145,6 +151,7 @@ jobs:
           const path = require("path");
           const tag = process.env.RELEASE_TAG;
           const version = process.env.RELEASE_VERSION;
+          const isPrerelease = process.env.IS_PRERELEASE === "true" || version.includes("-");
           const notes = process.env.RELEASE_NOTES;
           const dir = path.resolve("release-apk");
           const files = fs.readdirSync(dir).map((name) => ({
@@ -182,7 +189,7 @@ jobs:
                   name: `AiraPay Employee Android v${version}`,
                   body: notes,
                   draft: false,
-                  prerelease: false,
+                  prerelease: isPrerelease,
                   make_latest: "false",
                 }),
               });

@@ -10,6 +10,11 @@ on:
         description: "Release notes shown on GitHub Release and AiraPay OTA notification"
         required: false
         default: "AiraPay Admin Desktop multi-platform release (macOS + Windows)"
+      prerelease:
+        description: "Mark as GitHub Pre-release (Beta) so stable OTA Latest is untouched"
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   build:
@@ -38,7 +43,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
           cache-dependency-path: desktop-admin/package-lock.json
 
@@ -120,6 +125,7 @@ jobs:
           CURRENT_REPO_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MIRROR_REPO: aditya0w0/airapay-releases
           MIRROR_TOKEN: ${{ secrets.RELEASES_PAT }}
+          IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
           RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Admin Desktop multi-platform release (macOS Intel, macOS Apple Silicon, Windows x64)' }}
         run: |
           node -e '
@@ -127,6 +133,7 @@ jobs:
           const path = require("path");
           const version = require("./desktop-admin/src-tauri/tauri.conf.json").version;
           const tag = `v${version}`;
+          const isPrerelease = process.env.IS_PRERELEASE === "true" || version.includes("-");
           const notes = process.env.RELEASE_NOTES;
           const dir = "all-artifacts";
 
@@ -167,7 +174,13 @@ jobs:
               relRes = await gh(`https://api.github.com/repos/${repo}/releases`, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ tag_name: tag, name: `AiraPay Admin ${tag}`, body: notes }),
+                body: JSON.stringify({
+                  tag_name: tag,
+                  name: `AiraPay Admin ${tag}`,
+                  body: notes,
+                  prerelease: isPrerelease,
+                  make_latest: isPrerelease ? "false" : "true",
+                }),
               });
               if (!relRes.ok) throw new Error(`Create release failed for ${repo}: ` + await relRes.text());
               rel = await relRes.json();

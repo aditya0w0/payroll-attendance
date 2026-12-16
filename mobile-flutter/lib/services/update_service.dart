@@ -61,7 +61,7 @@ class UpdateService {
       final info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '1.0.6';
+      return '1.0.7-beta.1';
     }
   }
 
