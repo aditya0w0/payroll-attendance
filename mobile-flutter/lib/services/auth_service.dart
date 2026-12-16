@@ -49,7 +49,12 @@ class AuthService {
     final token = await api.getToken();
     if (token == null || token.isEmpty) return false;
     try {
-      await api.request('GET', '/api/auth/me');
+      final me = await api.request('GET', '/api/auth/me');
+      final user = me['user'];
+      if (user is Map) {
+        final hint = (user['email'] ?? user['username'])?.toString();
+        await api.saveLastUserIdentifier(hint);
+      }
       return true;
     } on ApiException catch (e) {
       // Only revoke local session on explicit auth rejection; keep token on 5xx / transient errors
@@ -105,6 +110,11 @@ class AuthService {
       throw ApiException(statusCode: 500, message: 'Server tidak mengembalikan token sesi.');
     }
     await api.saveToken(token);
+    final user = res['user'];
+    if (user is Map) {
+      final hint = (user['email'] ?? user['username'])?.toString();
+      await api.saveLastUserIdentifier(hint);
+    }
     return res;
   }
 
@@ -269,7 +279,7 @@ class AuthService {
     final fp = await api.getOrCreateDeviceFingerprint();
     final deviceName = await _resolveDeviceName();
 
-    return api.request(
+    final verifyRes = await api.request(
       'POST',
       '/api/auth/webauthn/register-verify',
       body: {
@@ -278,20 +288,78 @@ class AuthService {
         'deviceName': deviceName,
       },
     );
+
+    await api.saveLastPasskeyCredentialId(payload['id']?.toString());
+    final rawUser = rawOptions['user'];
+    if (rawUser is Map) {
+      await api.saveLastUserIdentifier(rawUser['name']?.toString());
+    }
+    return verifyRes;
   }
 
-  /// Usernameless 1-tap Passkey recovery login (for accidental app uninstall/reinstall on same phone).
-  Future<Map<String, dynamic>> loginWithPasskey() async {
-    final optionsRes = await api.request(
-      'POST',
-      '/api/auth/webauthn/login-options',
-      authenticated: false,
-      body: {},
-    );
+  /// Usernameless or allowList-assisted 1-tap Passkey login (works after logout or reinstall,
+  /// including OEM Android ROMs that use direct GMS Fido2ApiClient).
+  Future<Map<String, dynamic>> loginWithPasskey({String? identifier}) async {
+    final fp = await api.getOrCreateDeviceFingerprint();
+    final cachedIdentifier = await api.getLastUserIdentifier();
+    final effectiveIdentifier = (identifier != null && identifier.trim().isNotEmpty)
+        ? identifier.trim()
+        : cachedIdentifier;
+    final cachedCredId = await api.getLastPasskeyCredentialId();
+
+    Map<String, dynamic> optionsRes;
+    try {
+      optionsRes = await api.request(
+        'POST',
+        '/api/auth/webauthn/login-options',
+        authenticated: false,
+        body: {
+          if (effectiveIdentifier != null && effectiveIdentifier.isNotEmpty)
+            'identifier': effectiveIdentifier,
+          if (fp.isNotEmpty) 'deviceFingerprint': fp,
+        },
+      );
+    } on ApiException catch (e) {
+      // If a stale cached identifier returned 404 (not user-entered), fall back to discoverable options
+      if (e.statusCode == 404 && (identifier == null || identifier.trim().isEmpty)) {
+        optionsRes = await api.request(
+          'POST',
+          '/api/auth/webauthn/login-options',
+          authenticated: false,
+          body: {},
+        );
+      } else {
+        rethrow;
+      }
+    }
+
     final challenge = optionsRes['challenge']?.toString();
     final rpId = optionsRes['rpId']?.toString();
     if (challenge == null || challenge.isEmpty || rpId == null || rpId.isEmpty) {
       throw ApiException(statusCode: 500, message: 'Gagal memuat tantangan Passkey dari server.');
+    }
+
+    final rawAllow = (optionsRes['allowCredentials'] as List?) ?? const [];
+    final allowCredentials = rawAllow
+        .whereType<Map>()
+        .where((e) => e['id'] != null && e['id'].toString().trim().isNotEmpty)
+        .map(
+          (e) => <String, dynamic>{
+            'id': e['id'].toString().trim(),
+            'type': (e['type'] ?? 'public-key').toString(),
+            'transports': e['transports'] is List && (e['transports'] as List).isNotEmpty
+                ? e['transports']
+                : const ['internal'],
+          },
+        )
+        .toList();
+
+    if (allowCredentials.isEmpty && cachedCredId != null && cachedCredId.isNotEmpty) {
+      allowCredentials.add(<String, dynamic>{
+        'id': cachedCredId,
+        'type': 'public-key',
+        'transports': const ['internal'],
+      });
     }
 
     late final Map<String, dynamic> responsePayload;
@@ -300,7 +368,8 @@ class AuthService {
         'challenge': challenge,
         'rpId': rpId,
         'timeout': 180000,
-        'userVerification': 'preferred',
+        'userVerification': 'required',
+        if (allowCredentials.isNotEmpty) 'allowCredentials': allowCredentials,
       });
       try {
         final rawResp = await _nativePasskeyChannel.invokeMethod<String>(
@@ -318,7 +387,21 @@ class AuthService {
         if (e.code == 'CANCELLED') {
           throw ApiException(statusCode: 400, message: 'Login Passkey dibatalkan.');
         }
+        if (e.code == 'NEEDS_IDENTIFIER') {
+          throw ApiException(
+            statusCode: 404,
+            code: 'PASSKEY_NEEDS_IDENTIFIER',
+            message: 'Masukkan email atau username akun Anda untuk memanggil Passkey perangkat ini.',
+          );
+        }
         if (e.code == 'NO_CREDENTIAL') {
+          if (allowCredentials.isEmpty) {
+            throw ApiException(
+              statusCode: 404,
+              code: 'PASSKEY_NEEDS_IDENTIFIER',
+              message: 'Masukkan email atau username akun Anda untuk memanggil Passkey perangkat ini.',
+            );
+          }
           throw ApiException(
             statusCode: 404,
             message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
@@ -381,13 +464,14 @@ class AuthService {
       responsePayload = Map<String, dynamic>.from(passkeyCred.toJson());
     }
 
-    final fp = await api.getOrCreateDeviceFingerprint();
     final deviceName = await _resolveDeviceName();
     final verifyRes = await api.request(
       'POST',
       '/api/auth/webauthn/login-verify',
       authenticated: false,
       body: {
+        if (effectiveIdentifier != null && effectiveIdentifier.isNotEmpty)
+          'identifier': effectiveIdentifier,
         'response': responsePayload,
         'deviceFingerprint': fp,
         'deviceName': deviceName,
@@ -399,6 +483,11 @@ class AuthService {
       throw ApiException(statusCode: 500, message: 'Verifikasi Passkey berhasil, namun token sesi kosong.');
     }
     await api.saveToken(token);
+    await api.saveLastPasskeyCredentialId(responsePayload['id']?.toString());
+    final user = verifyRes['user'];
+    if (user is Map) {
+      await api.saveLastUserIdentifier((user['email'] ?? user['username'])?.toString());
+    }
     return verifyRes;
   }
 

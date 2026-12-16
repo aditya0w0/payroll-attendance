@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../core/api_client.dart';
 import '../services/auth_service.dart';
 import '../theme/apple_hig.dart';
 
@@ -311,26 +312,108 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
-  Future<void> _loginPasskey() async {
+  Future<void> _loginPasskey([String? identifier]) async {
     setState(() {
       _passkeyBusy = true;
       _error = null;
     });
     try {
-      await widget.auth.loginWithPasskey();
+      await widget.auth.loginWithPasskey(identifier: identifier);
       if (mounted) widget.onAuthenticated();
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      if (e.code == 'PASSKEY_NEEDS_IDENTIFIER' && (identifier == null || identifier.trim().isEmpty)) {
+        setState(() => _passkeyBusy = false);
+        final entered = await _promptPasskeyIdentifier();
+        if (entered != null && entered.isNotEmpty && mounted) {
+          await _loginPasskey(entered);
+        }
+        return;
+      }
+      setState(() => _error = e.message);
     } catch (e) {
       if (mounted) {
-        final msg = e.toString();
-        setState(() {
-          _error = msg.contains('cancel') || msg.contains('Cancel')
-              ? 'Login Passkey dibatalkan.'
-              : msg;
-        });
+        setState(() => _error = e.toString());
       }
     } finally {
       if (mounted) setState(() => _passkeyBusy = false);
     }
+  }
+
+  Future<String?> _promptPasskeyIdentifier() async {
+    final ctrl = TextEditingController();
+    String? err;
+    final res = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                20,
+                20,
+                20,
+                MediaQuery.of(ctx).viewInsets.bottom + 24,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    'Identitas Akun Passkey',
+                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Masukkan email, username, atau ID karyawan untuk memuat Passkey perangkat ini.',
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: ctrl,
+                    autofocus: true,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: InputDecoration(
+                      labelText: 'Email / Username / ID Karyawan',
+                      hintText: 'contoh@perusahaan.com atau EMP-001',
+                      errorText: err,
+                      border: const OutlineInputBorder(),
+                    ),
+                    onSubmitted: (_) {
+                      final v = ctrl.text.trim();
+                      if (v.length < 2) {
+                        setModalState(() => err = 'Masukkan email, username, atau ID karyawan.');
+                      } else {
+                        Navigator.pop(ctx, v);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 48,
+                    child: FilledButton.icon(
+                      onPressed: () {
+                        final v = ctrl.text.trim();
+                        if (v.length < 2) {
+                          setModalState(() => err = 'Masukkan email, username, atau ID karyawan.');
+                          return;
+                        }
+                        Navigator.pop(ctx, v);
+                      },
+                      icon: const Icon(Icons.fingerprint_rounded, size: 20),
+                      label: const Text('Lanjutkan dengan Passkey'),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+    ctrl.dispose();
+    return res;
   }
 
   @override

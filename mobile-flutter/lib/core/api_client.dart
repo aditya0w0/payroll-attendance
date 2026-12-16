@@ -30,6 +30,8 @@ class ApiClient {
   static const _tokenKey = 'airapay_session_token';
   static const _fpKey = 'airapay_device_fingerprint';
   static const _updateChannelKey = 'airapay_update_channel';
+  static const _passkeyCredIdKey = 'airapay_passkey_cred_id';
+  static const _lastIdentifierKey = 'airapay_last_user_identifier';
 
   final FlutterSecureStorage _storage;
   final http.Client _http;
@@ -64,6 +66,40 @@ class ApiClient {
       _storage.write(key: _tokenKey, value: token);
 
   Future<void> clearToken() => _storage.delete(key: _tokenKey);
+
+  Future<String?> getLastPasskeyCredentialId() async {
+    try {
+      final v = await _storage.read(key: _passkeyCredIdKey);
+      return (v != null && v.trim().isNotEmpty) ? v.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveLastPasskeyCredentialId(String? credentialId) async {
+    final clean = credentialId?.trim();
+    if (clean == null || clean.isEmpty || clean.endsWith('...')) return;
+    try {
+      await _storage.write(key: _passkeyCredIdKey, value: clean);
+    } catch (_) {}
+  }
+
+  Future<String?> getLastUserIdentifier() async {
+    try {
+      final v = await _storage.read(key: _lastIdentifierKey);
+      return (v != null && v.trim().isNotEmpty) ? v.trim() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveLastUserIdentifier(String? identifier) async {
+    final clean = identifier?.trim();
+    if (clean == null || clean.isEmpty) return;
+    try {
+      await _storage.write(key: _lastIdentifierKey, value: clean);
+    } catch (_) {}
+  }
 
   Future<String> getUpdateChannel() async {
     try {

@@ -126,6 +126,7 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.fido.Fido
+import com.google.android.gms.fido.common.Transport
 import com.google.android.gms.fido.fido2.api.common.Attachment
 import com.google.android.gms.fido.fido2.api.common.AttestationConveyancePreference
 import com.google.android.gms.fido.fido2.api.common.AuthenticatorAssertionResponse
@@ -154,10 +155,20 @@ class MainActivity : FlutterFragmentActivity() {
         private const val PASSKEY_CHANNEL = "airapay/passkey"
         private const val REQ_FIDO2_REGISTER = 41001
         private const val REQ_FIDO2_SIGN = 41002
+        private const val PREFS_NAME = "airapay_passkey_prefs"
+        private const val KEY_PREFER_FIDO2 = "prefer_fido2"
     }
 
     private var pendingFidoResult: MethodChannel.Result? = null
     private var pendingFidoAction: String? = null
+
+    private fun prefersDirectFido2(): Boolean {
+        return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_PREFER_FIDO2, false)
+    }
+
+    private fun setPrefersDirectFido2(value: Boolean) {
+        getSharedPreferences(PREFS_NAME, MODE_PRIVATE).edit().putBoolean(KEY_PREFER_FIDO2, value).apply()
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -243,6 +254,7 @@ class MainActivity : FlutterFragmentActivity() {
                 )
                 val pubKeyResponse = response as? CreatePublicKeyCredentialResponse
                 if (pubKeyResponse != null) {
+                    setPrefersDirectFido2(false)
                     result.success(pubKeyResponse.registrationResponseJson)
                 } else {
                     result.error(
@@ -300,12 +312,31 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun handleGetPasskey(requestJson: String, result: MethodChannel.Result) {
+        val hasAllowList = try {
+            val arr = JSONObject(requestJson).optJSONArray("allowCredentials")
+            arr != null && arr.length() > 0
+        } catch (_: Throwable) {
+            false
+        }
+
+        // Fast path: if this device enrolled its passkey via Tier-2 GMS Fido2ApiClient (e.g. RedMagic OS),
+        // go straight to direct GMS FIDO2 signing when allowCredentials is present.
+        if (prefersDirectFido2() && hasAllowList && gmsStatusCode() == ConnectionResult.SUCCESS) {
+            startFido2Sign(requestJson, result)
+            return
+        }
+
         val credentialManager = CredentialManager.create(this)
         lifecycleScope.launch {
             try {
                 // Tier 1: Standard Android Jetpack Credential Manager
+                // preferImmediatelyAvailableCredentials=true prevents broken OEM ROMs from stalling
+                // on a useless "Use another device / USB" screen when no local AOSP passkey exists.
                 val option = GetPublicKeyCredentialOption(requestJson = requestJson)
-                val request = GetCredentialRequest(listOf(option))
+                val request = GetCredentialRequest.Builder()
+                    .addCredentialOption(option)
+                    .setPreferImmediatelyAvailableCredentials(true)
+                    .build()
                 val response = credentialManager.getCredential(
                     context = this@MainActivity,
                     request = request
@@ -474,21 +505,27 @@ class MainActivity : FlutterFragmentActivity() {
                             PublicKeyCredentialDescriptor(
                                 PublicKeyCredentialType.PUBLIC_KEY.toString(),
                                 base64UrlDecode(idStr),
-                                null
+                                listOf(Transport.INTERNAL)
                             )
                         )
                     }
                 }
             }
 
+            if (allowList.isEmpty()) {
+                result.error(
+                    "NEEDS_IDENTIFIER",
+                    "Identitas akun diperlukan untuk memanggil Passkey perangkat ini",
+                    buildFidoDiagnostics("EMPTY_ALLOW_LIST", "fido2_sign")
+                )
+                return
+            }
+
             val builder = PublicKeyCredentialRequestOptions.Builder()
                 .setRpId(rpId)
                 .setChallenge(challengeBytes)
                 .setTimeoutSeconds(timeoutSec)
-
-            if (allowList.isNotEmpty()) {
-                builder.setAllowList(allowList)
-            }
+                .setAllowList(allowList)
 
             pendingFidoResult = result
             pendingFidoAction = "fido2_sign"
@@ -566,6 +603,7 @@ class MainActivity : FlutterFragmentActivity() {
                         }
                     }
                     is AuthenticatorAttestationResponse -> {
+                        setPrefersDirectFido2(true)
                         val rawIdBytes = cred.rawId
                         val credId = if (rawIdBytes != null && rawIdBytes.isNotEmpty()) base64UrlEncode(rawIdBytes) else (cred.id ?: "")
                         val responseObj = JSONObject().apply {

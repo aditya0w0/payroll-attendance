@@ -12,8 +12,32 @@ export const dynamic = "force-dynamic";
  * - With identifier: scoped to that employee's registered Passkey credential.
  * - Without identifier: usernameless/discoverable Passkey challenge for 1-tap Android/iOS recovery.
  */
-async function handleLoginOptions(identifier: string | null | undefined, hostHeader: string | null) {
+async function handleLoginOptions(
+  identifier: string | null | undefined,
+  deviceFingerprint: string | null | undefined,
+  hostHeader: string | null
+) {
   if (!identifier || typeof identifier !== "string" || !identifier.trim()) {
+    const cleanFp = typeof deviceFingerprint === "string" ? deviceFingerprint.trim() : "";
+    if (cleanFp.length >= 8) {
+      const boundDevice = await prisma.deviceRegistration.findFirst({
+        where: {
+          deviceFingerprint: cleanFp,
+          isActive: true,
+          credentialId: { not: null },
+        },
+        include: { user: true },
+      });
+      if (boundDevice?.user && boundDevice.credentialId) {
+        const options = await createPasskeyAuthenticationOptions(boundDevice.user, hostHeader);
+        return NextResponse.json({
+          ...options,
+          options,
+          userId: boundDevice.user.id,
+        });
+      }
+    }
+
     const options = await createDiscoverablePasskeyAuthOptions(hostHeader);
     return NextResponse.json({
       ...options,
@@ -62,8 +86,9 @@ export async function GET(req: Request) {
   try {
     const url = new URL(req.url);
     const identifier = url.searchParams.get("identifier");
+    const deviceFingerprint = url.searchParams.get("deviceFingerprint");
     const hostHeader = req.headers.get("host");
-    return await handleLoginOptions(identifier, hostHeader);
+    return await handleLoginOptions(identifier, deviceFingerprint, hostHeader);
   } catch (error: any) {
     console.error("WebAuthn login options GET error:", error);
     return NextResponse.json(
@@ -78,8 +103,9 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const url = new URL(req.url);
     const identifier = body?.identifier || url.searchParams.get("identifier");
+    const deviceFingerprint = body?.deviceFingerprint || url.searchParams.get("deviceFingerprint");
     const hostHeader = req.headers.get("host");
-    return await handleLoginOptions(identifier, hostHeader);
+    return await handleLoginOptions(identifier, deviceFingerprint, hostHeader);
   } catch (error: any) {
     console.error("WebAuthn login options POST error:", error);
     return NextResponse.json(
