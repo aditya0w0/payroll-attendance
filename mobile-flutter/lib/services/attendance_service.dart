@@ -99,9 +99,9 @@ class AttendanceService {
 
   Future<Map<String, dynamic>> getDashboard({
     bool allowStaleFallback = true,
-    bool forceRefresh = false,
+    bool useMemoryTtl = false,
   }) async {
-    if (!forceRefresh &&
+    if (useMemoryTtl &&
         allowStaleFallback &&
         _memoryDashboardCache != null &&
         _dashboardFetchedAt != null &&
@@ -129,9 +129,9 @@ class AttendanceService {
 
   Future<Map<String, dynamic>> getHistory({
     bool allowStaleFallback = true,
-    bool forceRefresh = false,
+    bool useMemoryTtl = false,
   }) async {
-    if (!forceRefresh &&
+    if (useMemoryTtl &&
         allowStaleFallback &&
         _memoryHistoryCache != null &&
         _historyFetchedAt != null &&
@@ -455,7 +455,7 @@ class AttendanceService {
       // check live dashboard once to see whether the server actually committed the punch.
       if (e.code == 'NETWORK_TIMEOUT' || e.code == 'NETWORK_INTERRUPTED') {
         try {
-          final liveDash = await getDashboard(allowStaleFallback: false, forceRefresh: true);
+          final liveDash = await getDashboard(allowStaleFallback: false);
           final recovered = reconcileTimedOutScan(
             previousDashboard: previousDashboard,
             liveDashboard: liveDash,

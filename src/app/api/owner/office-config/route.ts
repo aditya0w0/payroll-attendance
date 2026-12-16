@@ -31,10 +31,13 @@ export async function GET(req: Request) {
 
   const orgId = await requireOwnerOrgId(current.user);
   // Fast-path read without opening a locked transaction (99.99% of requests)
-  const existingFast = await prisma.officeConfig.findFirst({
-    where: { organizationId: orgId },
-    orderBy: { updatedAt: "desc" },
-  });
+  const existingFast =
+    typeof prisma.officeConfig?.findFirst === "function"
+      ? await prisma.officeConfig.findFirst({
+          where: { organizationId: orgId },
+          orderBy: { updatedAt: "desc" },
+        })
+      : null;
   if (existingFast) {
     return NextResponse.json({ config: existingFast });
   }

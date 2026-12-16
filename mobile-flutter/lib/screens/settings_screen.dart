@@ -63,7 +63,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Permission.locationWhenInUse.status,
       Geolocator.isLocationServiceEnabled(),
       widget.attendance.captureWifiHardware(),
-      widget.attendance.getDashboard().catchError((_) => <String, dynamic>{}),
+      widget.attendance.getDashboard(useMemoryTtl: true).catchError((_) => <String, dynamic>{}),
     ]);
 
     final ver = results[0] as String;

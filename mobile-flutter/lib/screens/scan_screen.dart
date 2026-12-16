@@ -121,7 +121,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   Future<void> _loadOfficeGeofenceMeta() async {
     try {
-      final dash = await widget.attendance.getDashboard();
+      final dash = await widget.attendance.getDashboard(useMemoryTtl: true);
       final sec = dash['security'];
       if (sec is! Map<String, dynamic> || !mounted) return;
       final geo = sec['officeGeofence'];
@@ -330,7 +330,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         }
       } catch (gpsErr) {
         // Check if workspace actually requires GPS geofencing before failing closed
-        final dash = await widget.attendance.getDashboard().catchError((_) => <String, dynamic>{});
+        final dash = await widget.attendance.getDashboard(useMemoryTtl: true).catchError((_) => <String, dynamic>{});
         final enforceGeo = (dash['security'] as Map<String, dynamic>?)?['enforceGeofence'] != false;
         if (enforceGeo) {
           await _requestLocationPermission(promptUser: false);

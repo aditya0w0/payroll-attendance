@@ -47,7 +47,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
 
     try {
-      final res = await widget.attendance.getHistory(forceRefresh: forceRefresh);
+      final res = await widget.attendance.getHistory(useMemoryTtl: !forceRefresh);
       if (mounted) {
         setState(() {
           _records = (res['records'] as List<dynamic>?) ?? [];

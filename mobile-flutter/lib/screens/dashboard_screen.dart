@@ -58,7 +58,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     try {
-      final res = await widget.attendance.getDashboard(forceRefresh: forceRefresh);
+      final res = await widget.attendance.getDashboard(useMemoryTtl: !forceRefresh);
       if (mounted) {
         setState(() {
           _data = res;
