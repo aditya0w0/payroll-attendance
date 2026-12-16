@@ -334,9 +334,10 @@ class AttendanceService {
     }
 
     final activeRec = liveToday['activeRecord'] as Map<String, dynamic>?;
-    final relevantIso = nextState == 'COMPLETED'
-        ? activeRec?['checkOutAtIso']?.toString()
-        : activeRec?['checkInAtIso']?.toString();
+    final dynamic rawIso = activeRec == null
+        ? null
+        : (nextState == 'COMPLETED' ? activeRec['checkOutAtIso'] : activeRec['checkInAtIso']);
+    final relevantIso = rawIso?.toString();
     final parsedPunchUtc = relevantIso != null ? DateTime.tryParse(relevantIso)?.toUtc() : null;
 
     final bool punchRecordedDuringScan = parsedPunchUtc != null &&

@@ -82,11 +82,7 @@ typedef struct {
     CLAuthorizationStatus status = manager.authorizationStatus;
     if (status == kCLAuthorizationStatusDenied || status == kCLAuthorizationStatusRestricted) {
         [self finishWithOk:0 denied:1 lat:0 lng:0 acc:-1];
-    } else if (status == kCLAuthorizationStatusAuthorizedAlways
-#if defined(__MAC_OS_X_VERSION_MAX_ALLOWED) && __MAC_OS_X_VERSION_MAX_ALLOWED >= 101500
-               || status == kCLAuthorizationStatusAuthorizedWhenInUse
-#endif
-    ) {
+    } else if (status == kCLAuthorizationStatusAuthorizedAlways) {
         [manager startUpdatingLocation];
     }
 }
