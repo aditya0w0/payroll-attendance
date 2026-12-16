@@ -311,6 +311,7 @@ pub async fn network_detect_location() -> AppResult<GeoLocation> {
                     label,
                     accuracy_meters: Some(15000.0),
                     source: "ip".into(),
+                    position_source: Some("ip".into()),
                     denied: Some(os_denied),
                 });
             }
