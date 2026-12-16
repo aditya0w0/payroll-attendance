@@ -74,6 +74,14 @@ export class EmployeeService {
       body: input,
     });
   }
+
+  remove(id: string, reason?: string): Promise<{ success: boolean; message: string }> {
+    return this.transport.request<{ success: boolean; message: string }>({
+      method: "DELETE",
+      path: `/api/owner/employees/${encodeURIComponent(id)}`,
+      body: reason ? { reason } : {},
+    });
+  }
 }
 
 export const employeeService = new EmployeeService();

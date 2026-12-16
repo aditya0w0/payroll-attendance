@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { ChevronDown, ChevronUp, Copy, KeyRound, Pencil, Plus, RefreshCw, Search, Shield } from "lucide-react";
+import { ChevronDown, ChevronUp, Copy, KeyRound, Plus, RefreshCw, Search, Shield, SlidersHorizontal, Trash2 } from "lucide-react";
 import type {
   AccountStatus,
   EmployeeItem,
@@ -21,6 +21,7 @@ import { Badge } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
+import { ConfirmSheet } from "@/components/hig/ConfirmSheet";
 import { QrCodeImage } from "@/components/hig/QrCodeImage";
 
 const AVATAR_BG = [
@@ -79,6 +80,8 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
   const [createTab, setCreateTab] = useState<"invite" | "manual">("invite");
   const [showLoginFields, setShowLoginFields] = useState(false);
   const [editing, setEditing] = useState<EmployeeItem | null>(null);
+  const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<EmployeeItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [issuingPairingForId, setIssuingPairingForId] = useState<string | null>(null);
   const [pairingModal, setPairingModal] = useState<{
@@ -348,6 +351,30 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     }
   };
 
+  const handleConfirmDelete = async () => {
+    if (!confirmDeleteTarget) return;
+    setDeleting(true);
+    try {
+      await employeeService.remove(
+        confirmDeleteTarget.id,
+        editReason.trim() || undefined
+      );
+      showToast(
+        isId
+          ? `Karyawan ${confirmDeleteTarget.fullName} berhasil dihapus.`
+          : `Employee ${confirmDeleteTarget.fullName} deleted.`,
+        "success"
+      );
+      setConfirmDeleteTarget(null);
+      setEditing(null);
+      await load();
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setDeleting(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -477,37 +504,14 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                       {emp.bankAccount || "—"}
                     </TableCell>
                     <TableCell className="text-right">
-                      <div className="inline-flex items-center justify-end gap-1.5">
-                        <Button
-                          size="sm"
-                          variant="secondary"
-                          loading={issuingPairingForId === emp.id}
-                          onClick={() => void handleIssuePairingCode(emp)}
-                          title={
-                            dev?.isActive
-                              ? isId
-                                ? "Buat Kode Ganti HP / Login"
-                                : "Generate Phone-Switch Login Code"
-                              : isId
-                              ? "Tampilkan QR & Kode Login Karyawan"
-                              : "Show Employee Pairing QR & Code"
-                          }
-                        >
-                          <KeyRound className="w-3.5 h-3.5" />
-                          <span>
-                            {dev?.isActive
-                              ? isId
-                                ? "Ganti HP"
-                                : "Switch Phone"
-                              : isId
-                              ? "Kode Login"
-                              : "Login Code"}
-                          </span>
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => openEdit(emp)}>
-                          <Pencil className="w-3.5 h-3.5" />
-                        </Button>
-                      </div>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => openEdit(emp)}
+                      >
+                        <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" />
+                        <span>{isId ? "Kelola" : "Manage"}</span>
+                      </Button>
                     </TableCell>
                   </TableRow>
                 );
@@ -799,23 +803,80 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
         </div>
       </Sheet>
 
-      {/* Edit Employee Sheet */}
+      {/* Manage Employee Sheet (Edit + Pairing/Switch Phone + Delete) */}
       <Sheet
         open={Boolean(editing)}
         onClose={() => setEditing(null)}
-        title={t.employees.editEmployee}
+        title={isId ? "Kelola Karyawan" : "Manage Employee"}
         subtitle={editing?.employeeId}
         footer={
-          <>
-            <Button variant="secondary" onClick={() => setEditing(null)}>
-              {t.app.cancel}
+          <div className="flex items-center justify-between gap-2 w-full">
+            <Button
+              type="button"
+              variant="ghost"
+              className="text-danger hover:bg-danger/10 hover:text-danger"
+              onClick={() => {
+                if (editing) setConfirmDeleteTarget(editing);
+              }}
+            >
+              <Trash2 className="w-3.5 h-3.5 shrink-0" />
+              <span>{isId ? "Hapus" : "Delete"}</span>
             </Button>
-            <Button type="submit" form="edit-emp-form" variant="primary" loading={submitting}>
-              {t.app.save}
-            </Button>
-          </>
+            <div className="flex items-center gap-2">
+              <Button variant="secondary" onClick={() => setEditing(null)}>
+                {t.app.cancel}
+              </Button>
+              <Button type="submit" form="edit-emp-form" variant="primary" loading={submitting}>
+                {t.app.save}
+              </Button>
+            </div>
+          </div>
         }
       >
+        {editing && (
+          <div className="mb-4 p-3.5 rounded-xl bg-surface-alt border border-separator flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[12.5px] font-semibold text-ink">
+                {editing.user.deviceRegistration?.isActive
+                  ? isId
+                    ? "Perangkat Terikat Aktif"
+                    : "Active Bound Device"
+                  : isId
+                  ? "Belum Ada Perangkat Terikat"
+                  : "No Bound Device Yet"}
+              </div>
+              <div className="text-[11.5px] text-muted truncate">
+                {editing.user.deviceRegistration?.isActive
+                  ? editing.user.deviceRegistration.deviceName
+                  : isId
+                  ? "Buat QR & kode login sekali pakai untuk karyawan ini."
+                  : "Generate a single-use login QR & code for this employee."}
+              </div>
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              loading={issuingPairingForId === editing.id}
+              onClick={async () => {
+                const target = editing;
+                await handleIssuePairingCode(target);
+                setEditing(null);
+              }}
+            >
+              <KeyRound className="w-3.5 h-3.5 shrink-0" />
+              <span>
+                {editing.user.deviceRegistration?.isActive
+                  ? isId
+                    ? "Ganti HP"
+                    : "Switch Phone"
+                  : isId
+                  ? "Kode Login"
+                  : "Login Code"}
+              </span>
+            </Button>
+          </div>
+        )}
         <form id="edit-emp-form" onSubmit={handleUpdate} className="space-y-3.5">
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -1030,6 +1091,21 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
           </div>
         )}
       </Sheet>
+      <ConfirmSheet
+        open={Boolean(confirmDeleteTarget)}
+        onClose={() => setConfirmDeleteTarget(null)}
+        title={isId ? "Hapus Karyawan Permanen?" : "Permanently Delete Employee?"}
+        description={
+          isId
+            ? `Karyawan "${confirmDeleteTarget?.fullName || ""}" (${confirmDeleteTarget?.employeeId || ""}) beserta sesi login, perangkat terikat, dan riwayat presensinya akan dihapus dari workspace. Log audit kriptografi tetap terjaga.`
+            : `Employee "${confirmDeleteTarget?.fullName || ""}" (${confirmDeleteTarget?.employeeId || ""}) along with active sessions, bound device, and attendance history will be removed from this workspace. Cryptographic audit logs remain intact.`
+        }
+        confirmLabel={isId ? "Ya, Hapus Karyawan" : "Yes, Delete Employee"}
+        cancelLabel={t.app.cancel}
+        destructive
+        loading={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+      />
     </div>
   );
 }

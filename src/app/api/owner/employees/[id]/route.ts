@@ -163,3 +163,112 @@ export async function PATCH(
 }
 
 export const PUT = PATCH;
+
+const deleteSchema = z
+  .object({
+    reason: z.string().trim().max(300).optional(),
+  })
+  .optional();
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const current = await getCurrentUser(req, { lean: true });
+  if (!current || current.user.role !== "OWNER") {
+    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
+  }
+
+  try {
+    const { id: employeeProfileId } = await params;
+    const rawBody = await req.json().catch(() => undefined);
+    const parsed = deleteSchema.safeParse(rawBody);
+    const reason = parsed.success ? parsed.data?.reason : undefined;
+
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
+    const currentProfile = await prisma.employeeProfile.findUnique({
+      where: { id: employeeProfileId },
+      include: { user: true },
+    });
+
+    if (!currentProfile || currentProfile.organizationId !== orgId) {
+      return NextResponse.json({ error: "Employee profile not found" }, { status: 404 });
+    }
+
+    if (currentProfile.user.role !== "EMPLOYEE") {
+      return NextResponse.json({ error: "Cannot delete an owner account." }, { status: 400 });
+    }
+
+    const previousValues = {
+      employeeId: currentProfile.employeeId,
+      fullName: currentProfile.fullName,
+      position: currentProfile.position,
+      dailySalary: currentProfile.dailySalary,
+      email: currentProfile.user.email,
+      username: currentProfile.user.username,
+    };
+
+    const userId = currentProfile.userId;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.session.deleteMany({ where: { userId } });
+      await tx.deviceRegistration.deleteMany({ where: { userId } });
+      await tx.deviceUnlockRequest.deleteMany({ where: { userId } });
+      await tx.employeeLoginCode.deleteMany({ where: { userId } });
+      if (tx.webAuthnChallenge && typeof tx.webAuthnChallenge.deleteMany === "function") {
+        await tx.webAuthnChallenge.deleteMany({ where: { userId } });
+      }
+      if (tx.payrollAdjustment && typeof tx.payrollAdjustment.deleteMany === "function") {
+        await tx.payrollAdjustment.deleteMany({ where: { employeeId: employeeProfileId } });
+      }
+
+      // Cascades AttendanceRecord, PayrollRecord, EmployeeSalaryHistory cleanly
+      await tx.employeeProfile.delete({ where: { id: employeeProfileId } });
+
+      // Preserve WORM AuditLog immutability trigger:
+      // PostgreSQL forbids UPDATE on AuditLog (which User ON DELETE SET NULL would trigger).
+      // Hard-delete User only when zero AuditLog rows reference this actor; otherwise detach & anonymize.
+      const auditRefCount = await tx.auditLog.count({ where: { actorId: userId } });
+      if (auditRefCount === 0) {
+        await tx.user.delete({ where: { id: userId } });
+      } else {
+        const tombstone = `deleted_${userId}`;
+        await tx.user.update({
+          where: { id: userId },
+          data: {
+            organizationId: null,
+            status: "INACTIVE",
+            email: `${tombstone}@deleted.local`,
+            username: tombstone,
+          },
+        });
+      }
+    });
+
+    await recordAuditLog({
+      actorId: current.user.id,
+      actorRole: "OWNER",
+      actorName: current.user.username,
+      action: "EMPLOYEE_DELETED",
+      targetEntity: "EMPLOYEE",
+      targetId: employeeProfileId,
+      previousValues,
+      reason: reason || "Owner permanently removed employee from workspace",
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Karyawan ${currentProfile.fullName} berhasil dihapus.`,
+    });
+  } catch (error: any) {
+    console.error("Delete employee error:", error);
+    return NextResponse.json(
+      { error: error.message || "Failed to delete employee" },
+      { status: 500 }
+    );
+  }
+}
