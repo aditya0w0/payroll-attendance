@@ -39,7 +39,7 @@ function initialsOf(name: string): string {
 
 function formatRelativeSeen(iso: string, locale: "en" | "id"): string {
   const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return "—";
+  if (Number.isNaN(dt.getTime())) return "-";
   const diffMin = Math.floor((Date.now() - dt.getTime()) / 60000);
   if (diffMin < 1) return locale === "id" ? "Baru saja" : "Just now";
   if (diffMin < 60) {
@@ -208,9 +208,6 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
                           </div>
                           <div>
                             <div className="font-medium text-ink">{d.deviceName}</div>
-                            <div className="text-[11px] text-subtle">
-                              {d.assuranceTier || "STANDARD"}
-                            </div>
                           </div>
                         </div>
                       </TableCell>
@@ -233,7 +230,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
                           </Badge>
                         ) : (
                           <Badge tone="green">
-                            {isId ? "Terikat Aman" : "Securely Bound"}
+                            {isId ? "Aktif" : "Active"}
                           </Badge>
                         )}
                       </TableCell>

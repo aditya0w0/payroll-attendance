@@ -17,8 +17,9 @@ const createEmployeeSchema = z.object({
   dailySalary: z
     .number()
     .int()
-    .positive("Daily salary must be a positive integer in IDR")
-    .max(50_000_000, "Daily salary exceeds maximum allowed limit"),
+    .min(0, "Daily salary must be a non-negative integer in IDR")
+    .max(50_000_000, "Daily salary exceeds maximum allowed limit")
+    .default(100_000),
   shiftId: z.string().min(1, "Shift must be selected"),
   employmentStatus: z.enum(["PERMANENT", "CONTRACT", "PROBATION"]).default("PERMANENT"),
   position: z.string().trim().max(60).nullable().optional(),

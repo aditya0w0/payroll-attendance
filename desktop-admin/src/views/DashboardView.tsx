@@ -11,29 +11,56 @@ import { Badge } from "@/components/hig/Badge";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
 
+function formatRosterStatus(
+  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN",
+  isId: boolean
+): string {
+  if (status === "ON_TIME") return isId ? "Tepat Waktu" : "On Time";
+  if (status === "LATE") return isId ? "Terlambat" : "Late";
+  if (status === "CHECKED_IN") return isId ? "Sedang Bekerja" : "Checked In";
+  return isId ? "Belum Hadir" : "Absent";
+}
+
 export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
   const { t, locale } = usePreferences();
+  const isId = locale === "id";
   const [range, setRange] = useState<"7d" | "30d">("7d");
   const [data, setData] = useState<AttendanceAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const res = await dashboardService.getAnalytics(range);
       setData(res);
     } catch (err) {
-      setError(DomainError.fromUnknown(err).message);
+      if (!silent) setError(DomainError.fromUnknown(err).message);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [range]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load, refreshSignal]);
+
+  // Live silent refresh every 15s and on window focus so new check-ins appear without switching tabs
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load({ silent: true });
+    }, 15000);
+    const onFocus = () => void load({ silent: true });
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [load]);
 
   const summary = data?.summary;
   const series = data?.dailySeries ?? [];
@@ -62,27 +89,27 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
         <KpiCard
           label={t.dashboard.activeEmployees}
-          value={loading ? "—" : String(summary?.totalActiveEmployees ?? 0)}
+          value={loading ? "-" : String(summary?.totalActiveEmployees ?? 0)}
           icon={<Users className="w-4 h-4 text-accent" />}
         />
         <KpiCard
           label={t.dashboard.presentToday}
-          value={loading ? "—" : String(summary?.presentToday ?? 0)}
+          value={loading ? "-" : String(summary?.presentToday ?? 0)}
           icon={<CheckCircle2 className="w-4 h-4 text-success" />}
         />
         <KpiCard
           label={t.dashboard.lateToday}
-          value={loading ? "—" : String(summary?.lateToday ?? 0)}
+          value={loading ? "-" : String(summary?.lateToday ?? 0)}
           icon={<Clock className="w-4 h-4 text-warning" />}
         />
         <KpiCard
           label={t.dashboard.attendanceRate}
-          value={loading ? "—" : `${Math.round(summary?.averageAttendanceRate ?? 0)}%`}
+          value={loading ? "-" : `${Math.round(summary?.averageAttendanceRate ?? 0)}%`}
           icon={<Percent className="w-4 h-4 text-accent" />}
         />
         <KpiCard
           label={t.dashboard.totalDeductions}
-          value={loading ? "—" : formatIdr(summary?.totalDeductionsInRange ?? 0)}
+          value={loading ? "-" : formatIdr(summary?.totalDeductionsInRange ?? 0)}
           icon={<Wallet className="w-4 h-4 text-danger" />}
         />
       </div>
@@ -163,7 +190,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                     </TableCell>
                     <TableCell className="text-muted">{row.shiftName}</TableCell>
                     <TableCell>
-                      <Badge tone={tone}>{row.status}</Badge>
+                      <Badge tone={tone}>{formatRosterStatus(row.status, isId)}</Badge>
                     </TableCell>
                     <TableCell className="tabular-nums">
                       {formatTime(row.checkInTime, locale)}
@@ -172,7 +199,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                       {formatTime(row.checkOutTime, locale)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {row.lateMinutes > 0 ? `${row.lateMinutes}m` : "—"}
+                      {row.lateMinutes > 0 ? `${row.lateMinutes}m` : "-"}
                     </TableCell>
                   </TableRow>
                 );

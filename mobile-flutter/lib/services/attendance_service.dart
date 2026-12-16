@@ -70,6 +70,19 @@ class AttendanceService {
     return null;
   }
 
+  Future<void> invalidateAttendanceCaches() async {
+    _memoryDashboardCache = null;
+    _memoryHistoryCache = null;
+    for (final name in const ['airapay_cache_dashboard.json', 'airapay_cache_history.json']) {
+      try {
+        final file = await _cacheFile(name);
+        if (file != null && await file.exists()) {
+          await file.delete();
+        }
+      } catch (_) {}
+    }
+  }
+
   Future<Map<String, dynamic>?> getCachedDashboard() async {
     return _memoryDashboardCache ?? await _readCache('airapay_cache_dashboard.json');
   }
@@ -406,7 +419,9 @@ class AttendanceService {
     final scanStartedAtUtc = DateTime.now().toUtc();
 
     try {
-      return await api.request('POST', '/api/qr/scan', body: payload);
+      final res = await api.request('POST', '/api/qr/scan', body: payload);
+      await invalidateAttendanceCaches();
+      return res;
     } on ApiException catch (e) {
       // Lost-response recovery on flaky Wi-Fi/4G: if POST timed out or connection dropped mid-flight,
       // check live dashboard once to see whether the server actually committed the punch.

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FileDown, FileText, Lock, Plus, Printer, Shield, Trash2 } from "lucide-react";
+import { Download, FileDown, FileText, Lock, Plus, Printer, Shield, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { OrganizationInfo, PayrollResponse, PayrollSummaryItem } from "@/domain/models";
-import { organizationService, payrollService } from "@/services";
+import { employeeService, organizationService, payrollService } from "@/services";
 import { downloadAllPayslipsPdf, downloadEmployeePayslipPdf } from "@/lib/payslipPdf";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
@@ -78,12 +78,18 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
   const loadSeqRef = useRef(0);
   const deletingAdjRef = useRef<Set<string>>(new Set());
 
-  // Bonus / Other Deduction Sheet state (persisted in Supabase Postgres!)
+  // Unified Compensation Sheet state (Bonus/Deduction + Base Salary & Bank Account)
   const [adjTargetId, setAdjTargetId] = useState<string | null>(null);
+  const [compTab, setCompTab] = useState<"bonus" | "salary">("bonus");
   const [adjKind, setAdjKind] = useState<"bonus" | "deduction">("bonus");
   const [adjLabel, setAdjLabel] = useState("");
   const [adjAmount, setAdjAmount] = useState("");
   const [savingAdj, setSavingAdj] = useState(false);
+
+  const [salaryScheme, setSalaryScheme] = useState<"DAILY" | "MONTHLY">("DAILY");
+  const [salaryAmount, setSalaryAmount] = useState("");
+  const [bankAccountInput, setBankAccountInput] = useState("");
+  const [savingSalary, setSavingSalary] = useState(false);
 
   // Slip PDF Sheet state
   const [slipTargetId, setSlipTargetId] = useState<string | null>(null);
@@ -162,12 +168,50 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
       });
       setAdjLabel("");
       setAdjAmount("");
-      showToast(isId ? "Tambahan gaji disimpan ke database." : "Payroll adjustment saved.", "success");
+      showToast(isId ? "Tersimpan." : "Saved.", "success");
       await load();
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
       setSavingAdj(false);
+    }
+  };
+
+  const openCompensationSheet = (item: PayrollSummaryItem, initialTab: "bonus" | "salary" = "bonus") => {
+    setAdjTargetId(item.employeeId);
+    setCompTab(initialTab);
+    setAdjKind("bonus");
+    setAdjLabel("");
+    setAdjAmount("");
+    setSalaryScheme("DAILY");
+    setSalaryAmount(String(item.dailySalary || 0));
+    setBankAccountInput(item.bankAccount || "");
+  };
+
+  const saveSalaryAndBank = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!adjTarget) return;
+    const rawNum = parseInt(salaryAmount.replace(/[^0-9]/g, ""), 10);
+    if (!Number.isFinite(rawNum) || rawNum <= 0) {
+      showToast(
+        isId ? "Nominal gaji harus lebih dari Rp 0." : "Salary amount must be greater than Rp 0.",
+        "error"
+      );
+      return;
+    }
+    const dailySalary = salaryScheme === "MONTHLY" ? Math.round(rawNum / 22) : rawNum;
+    setSavingSalary(true);
+    try {
+      await employeeService.update(adjTarget.employeeId, {
+        dailySalary,
+        bankAccount: bankAccountInput.trim() || null,
+      });
+      showToast(isId ? "Gaji dan rekening diperbarui." : "Salary and bank updated.", "success");
+      await load();
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setSavingSalary(false);
     }
   };
 
@@ -311,10 +355,12 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
           {data && (
             <Badge tone={data.isFinalized ? "green" : "blue"}>
               {data.isFinalized
-                ? t.payroll.statusFinalized
+                ? isId
+                  ? "Final"
+                  : "Finalized"
                 : isId
-                ? "Live Preview · Otomatis"
-                : "Live Preview · Auto"}
+                ? "Draft"
+                : "Draft"}
             </Badge>
           )}
         </div>
@@ -373,7 +419,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
 
         <Card padding="sm" className="p-4">
           <div className="text-[12px] font-medium text-muted">
-            {isId ? "Tambahan / Bonus / THR" : "Bonuses & Adjustments"}
+            {isId ? "Bonus & Penyesuaian" : "Bonuses & Adjustments"}
           </div>
           <div className="text-[22px] font-semibold tabular-nums tracking-tight text-accent mt-1.5">
             {totals.bonusNet > 0
@@ -381,11 +427,6 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
               : totals.bonusNet < 0
               ? `-${formatIdr(Math.abs(totals.bonusNet))}`
               : formatIdr(0)}
-          </div>
-          <div className="text-[11px] text-subtle mt-1">
-            {isId
-              ? "Fleksibel di luar absensi (owner bebas atur)"
-              : "Flexible owner-defined adjustments"}
           </div>
         </Card>
 
@@ -429,8 +470,11 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                         {s.bankAccount || s.code}
                       </div>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums font-medium">
-                      {formatIdr(s.grossEarnings)}
+                    <TableCell className="text-right tabular-nums">
+                      <div className="font-medium">{formatIdr(s.grossEarnings)}</div>
+                      <div className="text-[11px] text-muted">
+                        {formatIdr(s.dailySalary)}/{isId ? "hari" : "day"}
+                      </div>
                     </TableCell>
                     <TableCell
                       className={`text-right tabular-nums font-medium ${
@@ -464,21 +508,14 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                     </TableCell>
                     <TableCell className="text-right whitespace-nowrap">
                       <div className="inline-flex items-center gap-1.5">
-                        {!data.isFinalized && (
-                          <Button
-                            size="sm"
-                            variant="secondary"
-                            onClick={() => {
-                              setAdjTargetId(s.employeeId);
-                              setAdjKind("bonus");
-                              setAdjLabel("");
-                              setAdjAmount("");
-                            }}
-                          >
-                            <Plus className="w-3 h-3" />
-                            <span>{isId ? "Bonus / Potongan" : "Adjust"}</span>
-                          </Button>
-                        )}
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => openCompensationSheet(s, data.isFinalized ? "salary" : "bonus")}
+                        >
+                          <SlidersHorizontal className="w-3 h-3" />
+                          <span>{isId ? "Atur Gaji & Bonus" : "Pay & Bonus"}</span>
+                        </Button>
                         <Button
                           size="sm"
                           variant="primary"
@@ -497,11 +534,11 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
         )}
       </Card>
 
-      {/* Bonus / Other Deduction Sheet (DB-Persisted) */}
+      {/* Unified Salary, Bank & Bonus Sheet */}
       <Sheet
         open={Boolean(adjTarget)}
         onClose={() => setAdjTargetId(null)}
-        title={isId ? "Tambah Bonus / Potongan Lain" : "Add Bonus or Other Deduction"}
+        title={isId ? "Atur Gaji & Bonus" : "Manage Pay & Bonus"}
         subtitle={adjTarget ? `${adjTarget.fullName} · ${periodLabel}` : undefined}
         footer={
           <Button variant="secondary" onClick={() => setAdjTargetId(null)}>
@@ -511,102 +548,187 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
       >
         {adjTarget && (
           <div className="space-y-4">
-            <form onSubmit={addAdjustment} className="space-y-3">
+            <div className="grid grid-cols-1">
               <SegmentedControl
                 size="sm"
-                value={adjKind}
-                onChange={setAdjKind}
+                value={compTab}
+                onChange={setCompTab}
                 options={[
                   {
                     value: "bonus",
-                    label: isId ? "Bonus / THR (+)" : "Bonus / Allowance (+)",
+                    label: isId ? "Bonus & Potongan" : "Bonus & Deductions",
                   },
                   {
-                    value: "deduction",
-                    label: isId ? "Kasbon / Potongan (-)" : "Advance / Deduction (-)",
+                    value: "salary",
+                    label: isId ? "Gaji Pokok & Rekening" : "Base Salary & Bank",
                   },
                 ]}
               />
+            </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {compTab === "salary" ? (
+              <form onSubmit={saveSalaryAndBank} className="space-y-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1.5">
+                      {isId ? "Skema Gaji" : "Pay Scheme"}
+                    </label>
+                    <select
+                      className="hig-input"
+                      value={salaryScheme}
+                      onChange={(e) => {
+                        const next = e.target.value as "DAILY" | "MONTHLY";
+                        setSalaryScheme(next);
+                        const baseDaily = adjTarget.dailySalary || 0;
+                        setSalaryAmount(
+                          next === "MONTHLY" ? String(baseDaily * 22) : String(baseDaily)
+                        );
+                      }}
+                    >
+                      <option value="DAILY">{isId ? "Harian" : "Daily"}</option>
+                      <option value="MONTHLY">{isId ? "Bulanan (÷ 22 hari)" : "Monthly (÷ 22d)"}</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1.5">
+                      {isId ? "Nominal Gaji (IDR)" : "Salary Amount (IDR)"}
+                    </label>
+                    <input
+                      className="hig-input tabular-nums"
+                      type="number"
+                      min={1000}
+                      step={5000}
+                      value={salaryAmount}
+                      onChange={(e) => setSalaryAmount(e.target.value)}
+                      required
+                    />
+                  </div>
+                </div>
+
                 <div>
                   <label className="block text-[12px] font-medium mb-1.5">
-                    {isId ? "Keterangan" : "Description"}
+                    {isId ? "Rekening Transfer" : "Bank Account"}
                   </label>
                   <input
                     className="hig-input"
-                    value={adjLabel}
-                    onChange={(e) => setAdjLabel(e.target.value)}
-                    placeholder={
-                      adjKind === "bonus"
-                        ? isId
-                          ? "Contoh: Bonus Target / THR"
-                          : "e.g. Sales Bonus"
-                        : isId
-                        ? "Contoh: Kasbon Minggu 2"
-                        : "e.g. Cash Advance"
-                    }
-                    required
+                    value={bankAccountInput}
+                    onChange={(e) => setBankAccountInput(e.target.value)}
+                    placeholder="BCA 1234567890"
                   />
                 </div>
-                <div>
-                  <label className="block text-[12px] font-medium mb-1.5">
-                    {isId ? "Nominal (IDR)" : "Amount (IDR)"}
-                  </label>
-                  <input
-                    className="hig-input tabular-nums"
-                    type="number"
-                    min={1000}
-                    step={500}
-                    value={adjAmount}
-                    onChange={(e) => setAdjAmount(e.target.value)}
-                    placeholder="100000"
-                    required
+
+                <div className="flex justify-end pt-1">
+                  <Button type="submit" variant="primary" size="sm" loading={savingSalary}>
+                    <span>{isId ? "Simpan Gaji & Rekening" : "Save Salary & Bank"}</span>
+                  </Button>
+                </div>
+              </form>
+            ) : data?.isFinalized ? (
+              <p className="text-[12.5px] text-muted py-2">
+                {isId
+                  ? "Periode ini sudah final. Bonus dan potongan tidak dapat diubah."
+                  : "This period is finalized. Bonuses and deductions are locked."}
+              </p>
+            ) : (
+              <>
+                <form onSubmit={addAdjustment} className="space-y-3">
+                  <SegmentedControl
+                    size="sm"
+                    value={adjKind}
+                    onChange={setAdjKind}
+                    options={[
+                      {
+                        value: "bonus",
+                        label: isId ? "Bonus / THR (+)" : "Bonus / Allowance (+)",
+                      },
+                      {
+                        value: "deduction",
+                        label: isId ? "Kasbon / Potongan (-)" : "Advance / Deduction (-)",
+                      },
+                    ]}
                   />
-                </div>
-              </div>
 
-              <div className="flex justify-end">
-                <Button type="submit" variant="primary" size="sm" loading={savingAdj}>
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>{isId ? "Tambahkan" : "Add Item"}</span>
-                </Button>
-              </div>
-            </form>
-
-            {(adjTarget.adjustments ?? []).length > 0 && (
-              <div className="pt-3 border-t border-separator space-y-2">
-                <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-                  {isId ? "Item Aktif Bulan Ini" : "Active Adjustments"}
-                </div>
-                {(adjTarget.adjustments ?? []).map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-alt border border-separator"
-                  >
-                    <div className="text-[13px] font-medium">{item.reason}</div>
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`text-[13px] font-semibold tabular-nums ${
-                          item.amount >= 0 ? "text-success" : "text-warning"
-                        }`}
-                      >
-                        {item.amount >= 0
-                          ? `+${formatIdr(item.amount)}`
-                          : `-${formatIdr(Math.abs(item.amount))}`}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => void removeAdjustment(item.id)}
-                        className="p-1 rounded-md text-subtle hover:text-danger"
-                        title={t.app.delete}
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[12px] font-medium mb-1.5">
+                        {isId ? "Keterangan" : "Description"}
+                      </label>
+                      <input
+                        className="hig-input"
+                        value={adjLabel}
+                        onChange={(e) => setAdjLabel(e.target.value)}
+                        placeholder={
+                          adjKind === "bonus"
+                            ? isId
+                              ? "Contoh: Bonus Target / THR"
+                              : "e.g. Sales Bonus"
+                            : isId
+                            ? "Contoh: Kasbon Minggu 2"
+                            : "e.g. Cash Advance"
+                        }
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[12px] font-medium mb-1.5">
+                        {isId ? "Nominal (IDR)" : "Amount (IDR)"}
+                      </label>
+                      <input
+                        className="hig-input tabular-nums"
+                        type="number"
+                        min={1000}
+                        step={500}
+                        value={adjAmount}
+                        onChange={(e) => setAdjAmount(e.target.value)}
+                        placeholder="100000"
+                        required
+                      />
                     </div>
                   </div>
-                ))}
-              </div>
+
+                  <div className="flex justify-end">
+                    <Button type="submit" variant="primary" size="sm" loading={savingAdj}>
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{isId ? "Tambahkan" : "Add Item"}</span>
+                    </Button>
+                  </div>
+                </form>
+
+                {(adjTarget.adjustments ?? []).length > 0 && (
+                  <div className="pt-3 border-t border-separator space-y-2">
+                    <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
+                      {isId ? "Item Aktif Bulan Ini" : "Active Adjustments"}
+                    </div>
+                    {(adjTarget.adjustments ?? []).map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-alt border border-separator"
+                      >
+                        <div className="text-[13px] font-medium">{item.reason}</div>
+                        <div className="flex items-center gap-2">
+                          <span
+                            className={`text-[13px] font-semibold tabular-nums ${
+                              item.amount >= 0 ? "text-success" : "text-warning"
+                            }`}
+                          >
+                            {item.amount >= 0
+                              ? `+${formatIdr(item.amount)}`
+                              : `-${formatIdr(Math.abs(item.amount))}`}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => void removeAdjustment(item.id)}
+                            className="p-1 rounded-md text-subtle hover:text-danger"
+                            title={t.app.delete}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

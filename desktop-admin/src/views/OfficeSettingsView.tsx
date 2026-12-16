@@ -432,8 +432,8 @@ export function OfficeSettingsView({
           title={isId ? "Wajib di Dalam Radius GPS" : t.office.enforceGeofence}
           description={
             isId
-              ? `Tolak absensi jika posisi HP di luar radius ${parsedRadius}m atau terdeteksi Fake GPS.`
-              : `Reject attendance if phone GPS is outside ${parsedRadius}m radius or Fake GPS is detected.`
+              ? `Batas jarak maksimal ${parsedRadius}m dari titik kantor.`
+              : `Must be within ${parsedRadius}m of the office pin.`
           }
           action={
             <ToggleSwitch
@@ -447,8 +447,8 @@ export function OfficeSettingsView({
           title={isId ? "Wajib Wi-Fi Kantor" : t.office.enforceWifi}
           description={
             isId
-              ? `Karyawan harus terhubung ke jaringan Wi-Fi ${storeLabel} saat memindai QR.`
-              : `Employees must be connected to ${storeLabel}'s office Wi-Fi when scanning QR.`
+              ? `Hanya izinkan presensi dari jaringan Wi-Fi ${storeLabel}.`
+              : `Require ${storeLabel} Wi-Fi when scanning.`
           }
           action={
             <ToggleSwitch
@@ -460,7 +460,7 @@ export function OfficeSettingsView({
 
         <SettingRow
           className="flex-wrap sm:flex-nowrap"
-          title={isId ? "Auto-Sync IP Publik Dinamis" : "Auto-Sync Dynamic Public IP"}
+          title={isId ? "Auto-Sync IP Publik" : "Auto-Sync Public IP"}
           badge={
             <Badge tone={draft.autoSyncIp ? "green" : "neutral"}>
               {draft.autoSyncIp ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
@@ -468,16 +468,8 @@ export function OfficeSettingsView({
           }
           description={
             <span className="tabular-nums">
-              {isId ? "IP Tersinkron:" : "Synced IP:"}{" "}
-              <strong className="font-semibold text-ink">
-                {draft.officePublicIp || (isId ? "Belum terdeteksi" : "Not detected")}
-              </strong>
-              {lastSyncedAt && (
-                <span>
-                  {" "}
-                  · {isId ? "Diperbarui:" : "Updated:"} {lastSyncedAt} WIB
-                </span>
-              )}
+              {draft.officePublicIp || (isId ? "Belum terdeteksi" : "Not detected")}
+              {lastSyncedAt && <span> · {lastSyncedAt}</span>}
             </span>
           }
           action={
@@ -498,24 +490,22 @@ export function OfficeSettingsView({
           }
         />
 
-        {/* Row 4: Native Wi-Fi Hardware BSSID Fallback + LAN Detection */}
+        {/* Row 4: Router Wi-Fi BSSID Fallback */}
         <div className="px-5 py-4 space-y-3">
           <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
                 <span className="text-[13.5px] font-semibold text-ink">
-                  {isId
-                    ? "Fallback BSSID Wi-Fi Hardware (Aplikasi Native)"
-                    : "Native Wi-Fi Hardware BSSID Fallback"}
+                  {isId ? "Cadangan BSSID Router Wi-Fi" : "Wi-Fi Router BSSID Fallback"}
                 </span>
                 <Badge tone={draft.allowBssidFallback ? "green" : "neutral"}>
                   {draft.allowBssidFallback ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
                 </Badge>
               </div>
-              <p className="text-[12.5px] text-muted mt-0.5 leading-relaxed">
+              <p className="text-[12.5px] text-muted mt-0.5">
                 {isId
-                  ? "Jika IP publik ISP berubah saat router restart, aplikasi native Flutter tetap mengizinkan presensi apabila MAC BSSID router Wi-Fi cocok (pisahkan koma untuk 2.4G/5G/Mesh)."
-                  : "If your dynamic ISP IP rotates after a router reboot, the native Flutter app still verifies attendance when the Wi-Fi AP hardware BSSID matches (comma-separated for 2.4G/5G/Mesh)."}
+                  ? "Tetap verifikasi Wi-Fi kantor saat IP router berubah. Pisahkan beberapa BSSID dengan koma."
+                  : "Keep verifying office Wi-Fi when router IP changes. Separate multiple BSSIDs with commas."}
               </p>
             </div>
             <div className="shrink-0">

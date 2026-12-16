@@ -1,17 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
-  CheckCircle2,
   Maximize2,
   Minimize2,
   RefreshCw,
   Shield,
-  ShieldCheck,
-  Smartphone,
-  Wifi,
-  MapPin,
 } from "lucide-react";
-import type { AttendanceRecordItem, OfficeConfig, QrChallengeResponse } from "@/domain/models";
+import type { AttendanceRecordItem, QrChallengeResponse } from "@/domain/models";
 import {
   attendanceService,
   officeConfigService,
@@ -36,8 +31,8 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const [challenge, setChallenge] = useState<QrChallengeResponse | null>(null);
   const [workspaceLabel, setWorkspaceLabel] = useState("AiraPay");
   const [orgTimezone, setOrgTimezone] = useState("Asia/Jakarta");
-  const [officeConfig, setOfficeConfig] = useState<OfficeConfig | null>(null);
   const [recentScans, setRecentScans] = useState<AttendanceRecordItem[]>([]);
+  const lastTokenRef = useRef<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(15);
   const [totalTtl, setTotalTtl] = useState<number>(15);
   const [clockText, setClockText] = useState<string>("--:--:--");
@@ -67,13 +62,32 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     }
   }, []);
 
+  const fetchRecentScans = useCallback(
+    async (tzOverride?: string) => {
+      try {
+        const tz = tzOverride || orgTimezone;
+        const todayBusiness = formatBusinessDate(tz, new Date(Date.now() + clockOffsetMsRef.current));
+        const recs = await attendanceService.list({ shiftDate: todayBusiness }).catch(() => []);
+        setRecentScans(recs.slice(0, 8));
+      } catch {
+        // Non-blocking
+      }
+    },
+    [formatBusinessDate, orgTimezone]
+  );
+
   const fetchToken = useCallback(async () => {
     if (fetchInFlightRef.current) return;
     fetchInFlightRef.current = true;
     try {
       const res = await qrTerminalService.getActiveChallenge();
       setError(null);
+      const tokenChanged = lastTokenRef.current !== null && lastTokenRef.current !== res.token;
+      lastTokenRef.current = res.token;
       setChallenge((prev) => (prev?.token === res.token && prev?.expiresAt === res.expiresAt ? prev : res));
+      if (tokenChanged) {
+        void fetchRecentScans();
+      }
       const serverAnchor = res.serverTime || res.issuedAt;
       const serverNowMs = serverAnchor ? new Date(serverAnchor).getTime() : Date.now();
       if (Number.isFinite(serverNowMs)) {
@@ -91,21 +105,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     } finally {
       fetchInFlightRef.current = false;
     }
-  }, []);
-
-  const fetchRecentScans = useCallback(
-    async (tzOverride?: string) => {
-      try {
-        const tz = tzOverride || orgTimezone;
-        const todayBusiness = formatBusinessDate(tz, new Date(Date.now() + clockOffsetMsRef.current));
-        const recs = await attendanceService.list({ shiftDate: todayBusiness }).catch(() => []);
-        setRecentScans(recs.slice(0, 8));
-      } catch {
-        // Non-blocking
-      }
-    },
-    [formatBusinessDate, orgTimezone]
-  );
+  }, [fetchRecentScans]);
 
   const fetchMeta = useCallback(async () => {
     try {
@@ -120,7 +120,6 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       } else if (cfg?.officeName) {
         setWorkspaceLabel(cfg.officeName);
       }
-      if (cfg) setOfficeConfig(cfg);
       await fetchRecentScans(tz);
     } catch {
       // Non-blocking
@@ -297,11 +296,11 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                 <span className="text-[15px] font-semibold">
                   {error
                     ? isId
-                      ? "Koneksi Terputus — Menyambungkan Ulang..."
-                      : "Connection Lost — Reconnecting..."
+                      ? "Koneksi terputus, menyambungkan ulang..."
+                      : "Connection lost, reconnecting..."
                     : isId
-                    ? "Memperbarui Kode QR..."
-                    : "Refreshing QR Code..."}
+                    ? "Memperbarui kode QR..."
+                    : "Refreshing QR code..."}
                 </span>
                 <span className="text-[12px] text-white/70 max-w-xs">
                   {error || (isId ? "Mohon tunggu sebentar." : "Please wait a moment.")}
@@ -369,25 +368,15 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       )}
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-        {/* Left 7 cols: Generously Scaled Primary QR Terminal Card */}
+        {/* Left 7 cols: Clean Primary QR Terminal Card */}
         <Card padding="lg" className="xl:col-span-7 text-center space-y-6">
           <div className="flex items-center justify-center gap-2 flex-wrap">
             <Badge tone="blue">{workspaceLabel}</Badge>
-            <Badge tone="green">
-              {isId ? "Anti-Foto · Anti-Fake-GPS · Anti-Joki" : "Anti-Photo · Anti-Spoof · Anti-Proxy"}
-            </Badge>
           </div>
 
-          <div className="space-y-1.5">
-            <h2 className="text-[24px] font-bold tracking-tight">
-              {isId ? "Terminal QR Kiosk Live" : "Live Kiosk QR Terminal"}
-            </h2>
-            <p className="text-[13.5px] text-muted max-w-lg mx-auto leading-relaxed">
-              {isId
-                ? "Karyawan cukup scan QR di bawah dari HP terikat. Token berubah otomatis setiap 15 detik dan langsung hangus setelah sekali scan."
-                : "Employees scan the code below from their bound mobile device. Tokens rotate every 15 seconds and burn immediately after one scan."}
-            </p>
-          </div>
+          <h2 className="text-[22px] font-bold tracking-tight">
+            {isId ? "QR Presensi" : "Attendance QR"}
+          </h2>
 
           {/* Crisp Scaled QR Container with Centered Shield */}
           <div className="flex justify-center">
@@ -433,10 +422,10 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
               </svg>
               <div>
                 <div className="text-[11.5px] text-muted">
-                  {isId ? "Token berganti dalam" : "Refreshes in"}
+                  {isId ? "Ganti kode" : "Refreshes in"}
                 </div>
                 <div className="text-[15px] font-bold text-accent tabular-nums">
-                  {secondsLeft} {isId ? "detik" : "sec"}
+                  {secondsLeft}s
                 </div>
               </div>
             </div>
@@ -445,7 +434,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
 
             <div className="text-left">
               <div className="text-[11.5px] text-muted">
-                {isId ? "Waktu Server Toko" : "Store Server Time"}
+                {isId ? "Waktu server" : "Server time"}
               </div>
               <div className="text-[15px] font-bold tabular-nums">{clockText} {tzLabel}</div>
             </div>
@@ -455,90 +444,24 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
           <div className="flex items-center justify-center gap-3 pt-1 flex-wrap">
             <Button variant="secondary" onClick={fetchToken}>
               <RefreshCw className="w-3.5 h-3.5" />
-              <span>{isId ? "Refresh Token" : "Refresh Token"}</span>
+              <span>{isId ? "Perbarui QR" : "Refresh QR"}</span>
             </Button>
             <Button variant="primary" onClick={() => void enterKioskMode()}>
               <Maximize2 className="w-3.5 h-3.5" />
-              <span>{isId ? "Mode Fullscreen Kiosk (QR Saja)" : "Fullscreen Kiosk Mode (QR Only)"}</span>
+              <span>{isId ? "Layar Penuh Kiosk" : "Fullscreen Kiosk"}</span>
             </Button>
           </div>
         </Card>
 
-        {/* Right 5 cols: Active Anti-Spoofing Shield + Live Recent Scans */}
-        <div className="xl:col-span-5 space-y-5">
-          {/* Active Anti-Spoofing Protection Status */}
-          <Card padding="md" className="space-y-3.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4 text-success" />
-                <h3 className="text-[13.5px] font-semibold">
-                  {isId ? "Proteksi Anti-Spoofing Aktif" : "Active Anti-Spoofing Shield"}
-                </h3>
-              </div>
-              <Badge tone="green">{isId ? "Terlindungi" : "Protected"}</Badge>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-1 gap-2.5 text-[12.5px]">
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
-                <span className="flex items-center gap-2 text-muted">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-success shrink-0" />
-                  <span>{isId ? "QR Dinamis 15s (Sekali Pakai)" : "15s Single-Use Tenant QR"}</span>
-                </span>
-                <span className="font-semibold text-success">ON</span>
-              </div>
-
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
-                <span className="flex items-center gap-2 text-muted">
-                  <MapPin className="w-3.5 h-3.5 text-accent shrink-0" />
-                  <span>{isId ? "Geofence & Anti-Fake-GPS" : "Geofence & Anti-Fake-GPS"}</span>
-                </span>
-                <span
-                  className={`font-semibold ${
-                    officeConfig?.enforceGeofence ?? true
-                      ? "text-success"
-                      : "text-subtle"
-                  }`}
-                >
-                  {officeConfig?.enforceGeofence ?? true
-                    ? `${officeConfig?.radiusMeters ?? 50}m`
-                    : "OFF"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
-                <span className="flex items-center gap-2 text-muted">
-                  <Wifi className="w-3.5 h-3.5 text-accent shrink-0" />
-                  <span>{isId ? "Validasi WiFi IP Toko" : "Trusted Office WiFi IP"}</span>
-                </span>
-                <span
-                  className={`font-semibold ${
-                    officeConfig?.enforceWifiIp
-                      ? "text-success"
-                      : "text-subtle"
-                  }`}
-                >
-                  {officeConfig?.enforceWifiIp ? "ON" : "OFF"}
-                </span>
-              </div>
-
-              <div className="flex items-center justify-between px-3 py-2.5 rounded-xl bg-surface-alt border border-separator">
-                <span className="flex items-center gap-2 text-muted">
-                  <Smartphone className="w-3.5 h-3.5 text-success shrink-0" />
-                  <span>{isId ? "Kunci 1 HP & Anti-Titip Absen" : "Device Lock & Anti-Buddy-Punch"}</span>
-                </span>
-                <span className="font-semibold text-success">ON</span>
-              </div>
-            </div>
-          </Card>
-
-          {/* Recent Scan Activity Card */}
+        {/* Right 5 cols: Live Recent Scans */}
+        <div className="xl:col-span-5">
           <Card padding="none">
             <div className="px-5 py-3.5 border-b border-separator flex items-center justify-between">
               <h3 className="text-[13.5px] font-semibold">
-                {isId ? "Aktivitas Scan Terbaru" : "Recent Scan Activity"}
+                {isId ? "Scan Terbaru" : "Recent Scans"}
               </h3>
               <span className="text-[11px] text-subtle">
-                {isId ? "Sinkron otomatis real-time" : "Auto-synced in real time"}
+                {isId ? "Hari ini" : "Today"}
               </span>
             </div>
 

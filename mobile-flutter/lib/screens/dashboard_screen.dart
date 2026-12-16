@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:intl/intl.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../services/update_service.dart';
@@ -28,11 +27,8 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _data;
   bool _loading = true;
-  bool _enrollingPasskey = false;
   bool _isOfflineCache = false;
   String? _error;
-
-  final _idr = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
 
   @override
   void initState() {
@@ -80,40 +76,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
-  Future<void> _enrollPasskey() async {
-    setState(() => _enrollingPasskey = true);
-    try {
-      await widget.auth.enrollPasskey();
-      if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Passkey pemulihan aktif! Jika aplikasi terhapus, Anda bisa masuk kembali dengan 1 ketukan.',
-          ),
-        ),
-      );
-      await _load();
-    } catch (e) {
-      if (!mounted) return;
-      final isNoOption = e.toString().contains('NO_CREATE_OPTION') ||
-          e.toString().contains('PROVIDER_CONFIG');
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          duration: Duration(seconds: isNoOption ? 10 : 5),
-          content: Text('Gagal mengaktifkan Passkey: $e'),
-          action: isNoOption
-              ? SnackBarAction(
-                  label: 'Pengaturan',
-                  onPressed: () => widget.auth.openPasskeySettings(),
-                )
-              : null,
-        ),
-      );
-    } finally {
-      if (mounted) setState(() => _enrollingPasskey = false);
-    }
-  }
-
   String _initialsOf(String name) {
     final parts = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
     if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
@@ -158,15 +120,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final emp = (_data?['employee'] as Map<String, dynamic>?) ?? {};
     final shift = (emp['shift'] as Map<String, dynamic>?) ?? {};
     final today = (_data?['today'] as Map<String, dynamic>?) ?? {};
-    final security = (_data?['security'] as Map<String, dynamic>?) ?? {};
-    final hasPasskey = security['hasPasskey'] == true;
     final state = today['state']?.toString() ?? 'NOT_CHECKED_IN';
     final active = today['activeRecord'] as Map<String, dynamic>?;
     final fullName = emp['fullName']?.toString() ?? 'Karyawan';
     final empCode = emp['employeeId']?.toString() ?? '';
-    final shiftName = shift['name']?.toString() ?? 'Shift';
-    final shiftTime = '${shift['startTime'] ?? '--:--'} – ${shift['endTime'] ?? '--:--'}';
-    final dailySalary = (emp['dailySalary'] as num?)?.toInt() ?? 0;
+    final shiftName = shift['name']?.toString().split('—').first.trim() ?? 'Shift';
+    final shiftTime = '${shift['startTime'] ?? '--:--'} - ${shift['endTime'] ?? '--:--'}';
+    final lateMins = (active?['lateMinutes'] as num?)?.toInt() ?? 0;
 
     final Color statusColor = state == 'COMPLETED'
         ? p.green
@@ -200,7 +160,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: Text(
-                      'Mode offline — menampilkan data terakhir. Tarik ke bawah untuk sinkron.',
+                      'Offline, menampilkan data terakhir. Tarik ke bawah untuk menyegarkan.',
                       style: TextStyle(fontSize: 12, color: p.ink, fontWeight: FontWeight.w500),
                     ),
                   ),
@@ -226,7 +186,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Pembaruan v${widget.updateInfo!.latestVersion} Tersedia',
+                            'Pembaruan v${widget.updateInfo!.latestVersion}',
                             style: TextStyle(
                               fontSize: 13.5,
                               fontWeight: FontWeight.w600,
@@ -235,7 +195,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                           ),
                           const SizedBox(height: 1),
                           Text(
-                            'Ketuk untuk mengunduh & memasang pembaruan.',
+                            'Ketuk untuk memasang.',
                             style: TextStyle(fontSize: 12, color: p.muted),
                           ),
                         ],
@@ -289,7 +249,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '$empCode · $shiftName',
+                        empCode.isNotEmpty ? '$empCode · $shiftName' : shiftName,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 12.5, color: p.muted),
@@ -308,7 +268,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
           const SizedBox(height: 14),
 
-          // Primary Attendance Hero Card
+          // Primary Attendance Hero Card (focused purely on attendance, no salary hero)
           HigCard(
             padding: const EdgeInsets.all(20),
             child: Column(
@@ -333,23 +293,27 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
                 Text(
-                  active != null
-                      ? _idr.format(active['netDailyEarnings'] ?? 0)
-                      : _idr.format(dailySalary),
+                  shiftName,
                   style: TextStyle(
-                    fontSize: 30,
+                    fontSize: 22,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: -0.9,
-                    color: active != null ? p.green : p.ink,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+                    letterSpacing: -0.5,
+                    color: p.ink,
                   ),
                 ),
-                const SizedBox(height: 2),
+                const SizedBox(height: 3),
                 Text(
-                  active != null ? 'Estimasi upah bersih hari ini' : 'Tarif upah harian shift Anda',
-                  style: TextStyle(fontSize: 12.5, color: p.muted),
+                  lateMins > 0
+                      ? 'Jadwal $shiftTime · Terlambat ${lateMins}m'
+                      : 'Jadwal $shiftTime',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: lateMins > 0 ? p.orange : p.muted,
+                    fontWeight: lateMins > 0 ? FontWeight.w600 : FontWeight.w400,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
                 const SizedBox(height: 18),
                 Row(
@@ -357,7 +321,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     Expanded(
                       child: _TimeTile(
                         label: 'Masuk',
-                        value: active?['checkInTime']?.toString() ?? '—',
+                        value: active?['checkInTime']?.toString() ?? '--:--',
                         icon: Icons.login_rounded,
                         color: p.green,
                       ),
@@ -369,7 +333,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         value: (active?['checkOutTime'] != null &&
                                 active?['checkOutTime'] != '--')
                             ? active!['checkOutTime'].toString()
-                            : '—',
+                            : '--:--',
                         icon: Icons.logout_rounded,
                         color: p.accent,
                       ),
@@ -392,83 +356,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ],
               ],
             ),
-          ),
-
-          const SizedBox(height: 20),
-          const HigSectionHeader('Keamanan Perangkat'),
-
-          // Compact Apple-style Passkey Row
-          HigCard(
-            padding: const EdgeInsets.all(16),
-            child: hasPasskey
-                ? Row(
-                    children: [
-                      HigIconBadge(icon: Icons.verified_user_rounded, color: p.green, size: 36),
-                      const SizedBox(width: 13),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'Passkey Pemulihan Aktif',
-                              style: TextStyle(
-                                fontSize: 14,
-                                fontWeight: FontWeight.w600,
-                                color: p.ink,
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              'Akun terlindungi — dapat masuk ulang dengan biometrik jika aplikasi terhapus.',
-                              style: TextStyle(fontSize: 12, color: p.muted, height: 1.35),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  )
-                : Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          HigIconBadge(icon: Icons.fingerprint_rounded, color: p.accent, size: 36),
-                          const SizedBox(width: 13),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Aktifkan Passkey Pemulihan',
-                                  style: TextStyle(
-                                    fontSize: 14,
-                                    fontWeight: FontWeight.w600,
-                                    color: p.ink,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  'Masuk ulang tanpa minta kode Admin jika aplikasi terhapus.',
-                                  style: TextStyle(fontSize: 12, color: p.muted),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 14),
-                      SizedBox(
-                        width: double.infinity,
-                        height: 44,
-                        child: OutlinedButton(
-                          onPressed: _enrollingPasskey ? null : _enrollPasskey,
-                          child: Text(
-                            _enrollingPasskey ? 'Mengaktifkan...' : 'Aktifkan Passkey Sekarang',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
           ),
         ],
       ),

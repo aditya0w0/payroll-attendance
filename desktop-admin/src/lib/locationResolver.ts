@@ -444,7 +444,7 @@ export async function resolveDesktopLocationFix(params: {
         action: "keep_pin",
         notice: {
           tone: "warning",
-          text: `Izin Lokasi ${providerName} aktif, namun PC ini tidak memiliki Wi-Fi/GPS sehingga OS hanya membaca lokasi IP (±${accNum ?? 50000}m). Pin & peta tetap dipertahankan — klik atap kantor di mode Satelit atau tempel koordinat Google Maps.`,
+          text: `${providerName} hanya membaca IP (±${accNum ?? 50000}m). Pin tidak diubah. Pilih lokasi di mode Satelit atau cari alamat di atas.`,
         },
       };
     }
@@ -455,7 +455,7 @@ export async function resolveDesktopLocationFix(params: {
       zoom: 16,
       notice: {
         tone: "warning",
-        text: `${providerName} hanya mendapat sinyal kasar (±${accNum}m, biasanya karena PC memakai kabel LAN tanpa Wi-Fi). Pin tersimpan tidak diubah — aktifkan mode Satelit lalu klik atap kantor, atau tempel koordinat Google Maps.`,
+        text: `Sinyal ${providerName} kurang presisi (±${accNum}m). Pin tidak diubah. Pilih atap kantor di mode Satelit atau cari alamat di atas.`,
       },
     };
   }

@@ -269,7 +269,7 @@ export function SettingsSheet({
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.currentVersion}</span>
               <span className="text-[12px] text-muted tabular-nums">
-                v{updateInfo?.currentVersion ?? "1.0.22-beta.3"}
+                v{updateInfo?.currentVersion ?? "1.0.22-beta.5"}
               </span>
             </div>
             <div className="px-4 py-3 flex items-center justify-between gap-4">
@@ -280,11 +280,11 @@ export function SettingsSheet({
                 <div className="text-[11px] text-muted">
                   {updateChannel === "beta"
                     ? isId
-                      ? "Mendapat versi uji coba (Pre-release) lebih awal"
-                      : "Receive early Beta pre-release builds"
+                      ? "Rilis uji coba"
+                      : "Pre-release builds"
                     : isId
-                    ? "Hanya versi rilis stabil untuk operasional harian"
-                    : "Stable production releases only"}
+                    ? "Rilis stabil"
+                    : "Stable builds"}
                 </div>
               </div>
               <SegmentedControl

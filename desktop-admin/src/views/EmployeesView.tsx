@@ -13,7 +13,6 @@ import { DomainError } from "@/core/errors";
 import { useAuth } from "@/state/AuthContext";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
-import { formatIdr } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -46,8 +45,20 @@ function initialsOf(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
+function formatEmploymentStatus(status: EmploymentStatus, isId: boolean): string {
+  if (status === "PERMANENT") return isId ? "Tetap" : "Permanent";
+  if (status === "CONTRACT") return isId ? "Kontrak" : "Contract";
+  return isId ? "Percobaan" : "Probation";
+}
+
+function formatAccountStatus(status: AccountStatus, isId: boolean): string {
+  if (status === "ACTIVE") return isId ? "Aktif" : "Active";
+  if (status === "INACTIVE") return isId ? "Nonaktif" : "Inactive";
+  return isId ? "Ditangguhkan" : "Suspended";
+}
+
 function formatShiftPill(shift: ShiftItem | undefined, isId: boolean): string {
-  if (!shift) return "—";
+  if (!shift) return "-";
   const shortName = shift.name.split("—")[0].trim();
   const days = shift.applicableDays
     .split(",")
@@ -57,7 +68,7 @@ function formatShiftPill(shift: ShiftItem | undefined, isId: boolean): string {
   const labelsEn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const labels = isId ? labelsId : labelsEn;
   if (days.length >= 2) {
-    return `${shortName} · ${labels[days[0]]}–${labels[days[days.length - 1]]}`;
+    return `${shortName} · ${labels[days[0]]}-${labels[days[days.length - 1]]}`;
   }
   return shortName;
 }
@@ -91,13 +102,10 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     pairingCode: EmployeePairingCode;
   } | null>(null);
 
-  // Create form state (6 primary mockup fields + optional login credentials)
+  // Create form state (pure Staff & Shift; Salary & Bank live in Payroll & Bonus)
   const [fullName, setFullName] = useState("");
   const [position, setPosition] = useState("");
-  const [salaryScheme, setSalaryScheme] = useState<"DAILY" | "MONTHLY">("DAILY");
-  const [salaryInput, setSalaryInput] = useState("150000");
   const [shiftId, setShiftId] = useState("");
-  const [bankAccount, setBankAccount] = useState("");
   const [employeeCode, setEmployeeCode] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -107,8 +115,6 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
   // Edit form state
   const [editName, setEditName] = useState("");
   const [editPosition, setEditPosition] = useState("");
-  const [editBankAccount, setEditBankAccount] = useState("");
-  const [editSalary, setEditSalary] = useState("");
   const [editShiftId, setEditShiftId] = useState("");
   const [editEmployment, setEditEmployment] = useState<EmploymentStatus>("PERMANENT");
   const [editStatus, setEditStatus] = useState<AccountStatus>("ACTIVE");
@@ -212,9 +218,9 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
 
   const handleCopyInvite = async () => {
     try {
-      await navigator.clipboard.writeText(`${joinCode} — ${portalUrl}`);
+      await navigator.clipboard.writeText(`${joinCode} (${portalUrl})`);
       showToast(
-        isId ? "Kode gabung disalin ke clipboard." : "Join code copied to clipboard.",
+        isId ? "Kode gabung disalin." : "Join code copied.",
         "success"
       );
     } catch {
@@ -258,29 +264,21 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     setSubmitting(true);
     try {
       const cleanName = fullName.trim();
-      const parsedAmount = parseInt(salaryInput.replace(/[^0-9]/g, ""), 10) || 0;
-      const computedDailySalary =
-        salaryScheme === "MONTHLY" ? Math.round(parsedAmount / 22) : parsedAmount;
-
       const created = await employeeService.create({
         fullName: cleanName,
         ...(employeeCode.trim() ? { employeeId: employeeCode.trim() } : {}),
         ...(username.trim() ? { username: username.trim() } : {}),
         ...(email.trim() ? { email: email.trim() } : {}),
         ...(initialPassword.trim() ? { initialPassword: initialPassword.trim() } : {}),
-        dailySalary: computedDailySalary,
+        dailySalary: 100000,
         shiftId: shiftId || shifts[0]?.id || "",
         employmentStatus,
         position: position.trim() || null,
-        bankAccount: bankAccount.trim() || null,
       });
 
       setCreateOpen(false);
       setFullName("");
       setPosition("");
-      setSalaryScheme("DAILY");
-      setSalaryInput("150000");
-      setBankAccount("");
       setEmployeeCode("");
       setUsername("");
       setEmail("");
@@ -308,8 +306,6 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     setEditing(emp);
     setEditName(emp.fullName);
     setEditPosition(emp.position ?? "");
-    setEditBankAccount(emp.bankAccount ?? "");
-    setEditSalary(String(emp.dailySalary));
     setEditShiftId(emp.shiftId);
     setEditEmployment(emp.employmentStatus);
     setEditStatus(emp.user.status);
@@ -321,20 +317,9 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     if (!editing) return;
     setSubmitting(true);
     try {
-      const parsedSalary = parseInt(editSalary, 10);
-      if (!Number.isFinite(parsedSalary) || parsedSalary <= 0) {
-        showToast(
-          isId ? "Gaji harian harus lebih besar dari Rp 0." : "Daily salary must be greater than Rp 0.",
-          "error"
-        );
-        setSubmitting(false);
-        return;
-      }
       await employeeService.update(editing.id, {
         fullName: editName.trim(),
         position: editPosition.trim() || null,
-        bankAccount: editBankAccount.trim() || null,
-        dailySalary: parsedSalary,
         shiftId: editShiftId,
         employmentStatus: editEmployment,
         status: editStatus,
@@ -385,7 +370,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={
-              isId ? "Cari nama, ID, perangkat, atau bank..." : t.employees.searchPlaceholder
+              isId ? "Cari nama, ID, posisi, atau perangkat..." : "Search name, ID, role, or device..."
             }
           />
         </div>
@@ -426,10 +411,9 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             <TableHeader>
               <TableRow>
                 <TableHead>{isId ? "Karyawan" : "Employee"}</TableHead>
-                <TableHead>{isId ? "Gaji Pokok" : "Base Salary"}</TableHead>
-                <TableHead>{isId ? "Jadwal Shift" : "Shift Schedule"}</TableHead>
-                <TableHead>{isId ? "Perangkat Terikat" : "Bound Device"}</TableHead>
-                <TableHead>{isId ? "Rekening Gaji" : "Bank Account"}</TableHead>
+                <TableHead>{isId ? "Jadwal Shift" : "Shift"}</TableHead>
+                <TableHead>{isId ? "Status" : "Status"}</TableHead>
+                <TableHead>{isId ? "Perangkat" : "Device"}</TableHead>
                 <TableHead className="text-right">{t.app.actions}</TableHead>
               </TableRow>
             </TableHeader>
@@ -455,17 +439,23 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                             </span>
                           </div>
                           <div className="text-[11.5px] text-muted">
-                            {emp.position || emp.employmentStatus}
+                            {emp.position || formatEmploymentStatus(emp.employmentStatus, isId)}
                           </div>
                         </div>
                       </div>
                     </TableCell>
-                    <TableCell className="tabular-nums">
-                      <span className="font-semibold text-ink">{formatIdr(emp.dailySalary)}</span>
-                      <span className="text-[11.5px] text-muted"> / {isId ? "hari" : "day"}</span>
-                    </TableCell>
                     <TableCell>
                       <Badge tone="blue">{formatShiftPill(emp.shift, isId)}</Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <Badge tone={emp.user.status === "ACTIVE" ? "green" : "orange"}>
+                          {formatAccountStatus(emp.user.status, isId)}
+                        </Badge>
+                        <span className="text-[11.5px] text-muted">
+                          {formatEmploymentStatus(emp.employmentStatus, isId)}
+                        </span>
+                      </div>
                     </TableCell>
                     <TableCell>
                       {dev ? (
@@ -499,9 +489,6 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                           {isId ? "Belum terikat" : "Unbound"}
                         </span>
                       )}
-                    </TableCell>
-                    <TableCell className="text-[12.5px] text-muted tabular-nums">
-                      {emp.bankAccount || "—"}
                     </TableCell>
                     <TableCell className="text-right">
                       <Button
@@ -560,10 +547,10 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
 
           {createTab === "invite" ? (
             <div className="space-y-4 text-center pt-1">
-              <p className="text-[12.5px] text-muted leading-relaxed">
+              <p className="text-[12.5px] text-muted">
                 {isId
-                  ? "Bagikan kode gabung atau QR ini ke WhatsApp karyawan. Mereka daftar sendiri dari HP dan perangkat langsung terikat otomatis tanpa perlu ketik password satu per satu."
-                  : "Share this join code or QR with your staff. They register on their phone and their device binds automatically."}
+                  ? "Scan QR atau masukkan kode ini di aplikasi AiraPay karyawan."
+                  : "Scan the QR or enter this code in the AiraPay employee app."}
               </p>
 
               <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
@@ -641,41 +628,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 </div>
               </div>
 
-              {/* Row 2: Skema Gaji | Nominal Gaji (Rp) */}
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[12px] font-medium mb-1.5">
-                    {isId ? "Skema Gaji" : "Pay Scheme"}
-                  </label>
-                  <select
-                    className="hig-input"
-                    value={salaryScheme}
-                    onChange={(e) =>
-                      setSalaryScheme(e.target.value as "DAILY" | "MONTHLY")
-                    }
-                  >
-                    <option value="DAILY">{isId ? "Harian" : "Daily"}</option>
-                    <option value="MONTHLY">{isId ? "Bulanan (÷ 22 hari)" : "Monthly (÷ 22d)"}</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[12px] font-medium mb-1.5">
-                    {isId ? "Nominal Gaji (Rp)" : "Salary Amount (IDR)"}
-                  </label>
-                  <input
-                    className="hig-input tabular-nums"
-                    type="number"
-                    min={0}
-                    step={5000}
-                    value={salaryInput}
-                    onChange={(e) => setSalaryInput(e.target.value)}
-                    placeholder="150000"
-                    required
-                  />
-                </div>
-              </div>
-
-              {/* Row 3: Jadwal Shift | Rekening Gaji */}
+              {/* Row 2: Jadwal Shift | Status Kerja (Gaji & Rekening diatur di menu Payroll) */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[12px] font-medium mb-1.5">
@@ -696,14 +649,17 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 </div>
                 <div>
                   <label className="block text-[12px] font-medium mb-1.5">
-                    {isId ? "Rekening Gaji" : "Bank Account"}
+                    {isId ? "Status Kerja" : t.employees.employmentStatus}
                   </label>
-                  <input
+                  <select
                     className="hig-input"
-                    value={bankAccount}
-                    onChange={(e) => setBankAccount(e.target.value)}
-                    placeholder="BCA ••••8820"
-                  />
+                    value={employmentStatus}
+                    onChange={(e) => setEmploymentStatus(e.target.value as EmploymentStatus)}
+                  >
+                    <option value="PERMANENT">{formatEmploymentStatus("PERMANENT", isId)}</option>
+                    <option value="CONTRACT">{formatEmploymentStatus("CONTRACT", isId)}</option>
+                    <option value="PROBATION">{formatEmploymentStatus("PROBATION", isId)}</option>
+                  </select>
                 </div>
               </div>
 
@@ -716,8 +672,8 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 >
                   <span>
                     {isId
-                      ? "Atur ID & Kredensial Login (otomatis jika dikosongkan)"
-                      : "Custom ID & Login Credentials (auto-generated if blank)"}
+                      ? "ID & Kredensial Kustom (opsional)"
+                      : "Custom ID & Credentials (optional)"}
                   </span>
                   {showLoginFields ? (
                     <ChevronUp className="w-3.5 h-3.5" />
@@ -728,34 +684,16 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
 
                 {showLoginFields && (
                   <div className="mt-2.5 space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[11.5px] font-medium mb-1">
-                          {t.employees.employeeCode}
-                        </label>
-                        <input
-                          className="hig-input"
-                          value={employeeCode}
-                          onChange={(e) => setEmployeeCode(e.target.value)}
-                          placeholder={`EMP-${String(employees.length + 1).padStart(3, "0")}`}
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11.5px] font-medium mb-1">
-                          {t.employees.employmentStatus}
-                        </label>
-                        <select
-                          className="hig-input"
-                          value={employmentStatus}
-                          onChange={(e) =>
-                            setEmploymentStatus(e.target.value as EmploymentStatus)
-                          }
-                        >
-                          <option value="PERMANENT">PERMANENT</option>
-                          <option value="CONTRACT">CONTRACT</option>
-                          <option value="PROBATION">PROBATION</option>
-                        </select>
-                      </div>
+                    <div>
+                      <label className="block text-[11.5px] font-medium mb-1">
+                        {t.employees.employeeCode}
+                      </label>
+                      <input
+                        className="hig-input"
+                        value={employeeCode}
+                        onChange={(e) => setEmployeeCode(e.target.value)}
+                        placeholder={`EMP-${String(employees.length + 1).padStart(3, "0")}`}
+                      />
                     </div>
                     <div className="grid grid-cols-3 gap-3">
                       <div>
@@ -849,8 +787,8 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 {editing.user.deviceRegistration?.isActive
                   ? editing.user.deviceRegistration.deviceName
                   : isId
-                  ? "Buat QR & kode login sekali pakai untuk karyawan ini."
-                  : "Generate a single-use login QR & code for this employee."}
+                  ? "Belum ada perangkat terhubung."
+                  : "No device paired yet."}
               </div>
             </div>
             <Button
@@ -901,32 +839,6 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-[12px] font-medium mb-1.5">
-                {t.employees.dailySalary}
-              </label>
-              <input
-                className="hig-input tabular-nums"
-                type="number"
-                value={editSalary}
-                onChange={(e) => setEditSalary(e.target.value)}
-                required
-              />
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium mb-1.5">
-                {isId ? "Rekening Gaji" : "Bank Account"}
-              </label>
-              <input
-                className="hig-input"
-                value={editBankAccount}
-                onChange={(e) => setEditBankAccount(e.target.value)}
-                placeholder="BCA ••••8820"
-              />
-            </div>
-          </div>
-
           <div className="grid grid-cols-3 gap-3">
             <div>
               <label className="block text-[12px] font-medium mb-1.5">{t.employees.shift}</label>
@@ -944,16 +856,16 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             </div>
             <div>
               <label className="block text-[12px] font-medium mb-1.5">
-                {t.employees.employmentStatus}
+                {isId ? "Status Kerja" : t.employees.employmentStatus}
               </label>
               <select
                 className="hig-input"
                 value={editEmployment}
                 onChange={(e) => setEditEmployment(e.target.value as EmploymentStatus)}
               >
-                <option value="PERMANENT">PERMANENT</option>
-                <option value="CONTRACT">CONTRACT</option>
-                <option value="PROBATION">PROBATION</option>
+                <option value="PERMANENT">{formatEmploymentStatus("PERMANENT", isId)}</option>
+                <option value="CONTRACT">{formatEmploymentStatus("CONTRACT", isId)}</option>
+                <option value="PROBATION">{formatEmploymentStatus("PROBATION", isId)}</option>
               </select>
             </div>
             <div>
@@ -965,22 +877,22 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 value={editStatus}
                 onChange={(e) => setEditStatus(e.target.value as AccountStatus)}
               >
-                <option value="ACTIVE">ACTIVE</option>
-                <option value="INACTIVE">INACTIVE</option>
-                <option value="SUSPENDED">SUSPENDED</option>
+                <option value="ACTIVE">{formatAccountStatus("ACTIVE", isId)}</option>
+                <option value="INACTIVE">{formatAccountStatus("INACTIVE", isId)}</option>
+                <option value="SUSPENDED">{formatAccountStatus("SUSPENDED", isId)}</option>
               </select>
             </div>
           </div>
 
           <div>
             <label className="block text-[12px] font-medium mb-1.5">
-              {t.employees.changeReason}
+              {isId ? "Catatan (opsional)" : "Note (optional)"}
             </label>
             <input
               className="hig-input"
               value={editReason}
               onChange={(e) => setEditReason(e.target.value)}
-              placeholder={isId ? "Catatan audit opsional" : "Optional audit note"}
+              placeholder={isId ? "Alasan perubahan" : "Reason for change"}
             />
           </div>
         </form>
@@ -1027,14 +939,14 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
               </Badge>
             </div>
 
-            <p className="text-[12.5px] text-muted leading-relaxed">
+            <p className="text-[12.5px] text-muted">
               {pairingModal.pairingCode.purpose === "DEVICE_SWITCH"
                 ? isId
-                  ? "Minta karyawan buka aplikasi AiraPay di HP barunya lalu pindai QR ini atau masukkan kode di bawah. Perangkat lama & Passkey lama akan langsung dicabut otomatis."
-                  : "Ask the employee to open AiraPay on their new phone and scan this QR or enter the code below. Their old phone & Passkey will be revoked immediately."
+                  ? "Scan QR atau masukkan kode di HP baru. Perangkat lama otomatis dicabut."
+                  : "Scan the QR or enter this code on the new phone. The old device will be revoked."
                 : isId
-                ? "Minta karyawan buka aplikasi AiraPay di HP lalu pilih Pindai QR Login atau masukkan kode di bawah. Setelah masuk, mereka bisa mengaktifkan Passkey untuk pemulihan instan jika aplikasi terhapus."
-                : "Ask the employee to open AiraPay on their phone and tap Scan Login QR or enter the code below. Once signed in, they can enable Passkey for instant recovery if they reinstall the app."}
+                ? "Scan QR atau masukkan kode ini di aplikasi AiraPay karyawan."
+                : "Scan the QR or enter this code in the AiraPay employee app."}
             </p>
 
             <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-line shadow-xs">
@@ -1097,8 +1009,8 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
         title={isId ? "Hapus Karyawan Permanen?" : "Permanently Delete Employee?"}
         description={
           isId
-            ? `Karyawan "${confirmDeleteTarget?.fullName || ""}" (${confirmDeleteTarget?.employeeId || ""}) beserta sesi login, perangkat terikat, dan riwayat presensinya akan dihapus dari workspace. Log audit kriptografi tetap terjaga.`
-            : `Employee "${confirmDeleteTarget?.fullName || ""}" (${confirmDeleteTarget?.employeeId || ""}) along with active sessions, bound device, and attendance history will be removed from this workspace. Cryptographic audit logs remain intact.`
+            ? `Hapus ${confirmDeleteTarget?.fullName || ""} (${confirmDeleteTarget?.employeeId || ""}) beserta perangkat terikat dan riwayat presensinya?`
+            : `Delete ${confirmDeleteTarget?.fullName || ""} (${confirmDeleteTarget?.employeeId || ""}) along with bound device and attendance history?`
         }
         confirmLabel={isId ? "Ya, Hapus Karyawan" : "Yes, Delete Employee"}
         cancelLabel={t.app.cancel}

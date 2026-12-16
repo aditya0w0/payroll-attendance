@@ -249,7 +249,7 @@ void main() {
   });
 
   group('AuthService Android Credential Manager Passkey options', () {
-    test('omits authenticatorAttachment completely (never null) by default and supports platform fallback', () {
+    test('enforces platform authenticator by default and omits extra WebAuthn keys cleanly', () {
       final raw = <String, dynamic>{
         'challenge': 'abc123',
         'rp': {'id': 'airapay-app.vercel.app', 'name': 'AiraPay Attendance'},
@@ -264,22 +264,22 @@ void main() {
 
       final cleanDefault = AuthService.buildPasskeyCreationPayload(raw);
       final encodedDefault = jsonEncode(cleanDefault);
-      expect(encodedDefault.contains('authenticatorAttachment'), false);
       expect(encodedDefault.contains('extensions'), false);
       expect(encodedDefault.contains('hints'), false);
       final defaultSel = cleanDefault['authenticatorSelection'] as Map<String, dynamic>;
+      expect(defaultSel['authenticatorAttachment'], 'platform');
       expect(defaultSel['residentKey'], 'required');
       expect(defaultSel['requireResidentKey'], true);
       expect(defaultSel['userVerification'], 'preferred');
 
-      final platformFallback = AuthService.buildPasskeyCreationPayload(
+      final strictUv = AuthService.buildPasskeyCreationPayload(
         raw,
         includePlatformAttachment: true,
         userVerification: 'required',
       );
-      final platformSel = platformFallback['authenticatorSelection'] as Map<String, dynamic>;
-      expect(platformSel['authenticatorAttachment'], 'platform');
-      expect(platformSel['userVerification'], 'required');
+      final strictSel = strictUv['authenticatorSelection'] as Map<String, dynamic>;
+      expect(strictSel['authenticatorAttachment'], 'platform');
+      expect(strictSel['userVerification'], 'required');
     });
 
     test('detects CreateCredentialNoCreateOptionException across message/details variants', () {

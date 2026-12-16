@@ -126,7 +126,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       );
       if (!mounted) return;
-      setState(() => _updateStatus = 'Installer dibuka — ketuk Pasang untuk memperbarui.');
+      setState(() => _updateStatus = 'Installer dibuka. Ketuk Pasang untuk melanjutkan.');
     } catch (e) {
       if (!mounted) return;
       setState(() => _updateStatus = e.toString());
@@ -191,7 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 32),
         children: [
-          const HigSectionHeader('Pembaruan Aplikasi (OTA)'),
+          const HigSectionHeader('Pembaruan Aplikasi'),
           HigCard(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -206,7 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Versi Terpasang',
+                            'Versi',
                             style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
                           ),
                           Text(
@@ -229,13 +229,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       onChanged: (next) => _switchChannel(next),
                     ),
                   ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _channel == 'beta'
-                      ? 'Saluran Beta: menerima rilis uji coba lebih awal.'
-                      : 'Saluran Stable: hanya rilis produksi terverifikasi.',
-                  style: TextStyle(fontSize: 11.5, color: p.muted),
                 ),
                 if (_updateStatus != null) ...[
                   const SizedBox(height: 10),
@@ -306,13 +299,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
 
           const SizedBox(height: 22),
-          const HigSectionHeader('Izin & Sensor Perangkat'),
+          const HigSectionHeader('Izin Perangkat'),
           HigGroupedSection(
             children: [
               _SettingsRow(
                 icon: Icons.camera_alt_rounded,
                 iconColor: _cameraGranted ? p.green : p.orange,
-                title: 'Izin Kamera (Scan QR)',
+                title: 'Kamera',
                 subtitle: _cameraGranted ? 'Aktif' : 'Belum diizinkan',
                 trailing: _cameraGranted
                     ? Icon(Icons.check_circle_rounded, color: p.green, size: 20)
@@ -321,12 +314,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _SettingsRow(
                 icon: Icons.my_location_rounded,
                 iconColor: (_locationGranted && _gpsEnabled) ? p.green : p.orange,
-                title: 'Lokasi Presisi & GPS',
+                title: 'Lokasi & GPS',
                 subtitle: !_locationGranted
-                    ? 'Izin lokasi belum diberikan'
+                    ? 'Belum diizinkan'
                     : !_gpsEnabled
-                        ? 'GPS perangkat mati'
-                        : 'Aktif & Siap',
+                        ? 'GPS mati'
+                        : 'Aktif',
                 trailing: (_locationGranted && _gpsEnabled)
                     ? Icon(Icons.check_circle_rounded, color: p.green, size: 20)
                     : TextButton(onPressed: _requestLocation, child: const Text('Aktifkan')),
@@ -334,10 +327,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
               _SettingsRow(
                 icon: Icons.wifi_rounded,
                 iconColor: _wifi?.hasWifiBssid == true ? p.accent : p.subtle,
-                title: 'Wi-Fi Hardware BSSID',
+                title: 'Wi-Fi Kantor',
                 subtitle: _wifi?.hasWifiBssid == true
                     ? '${_wifi?.wifiSsid ?? "Wi-Fi"} · ${_wifi!.wifiBssid}'
-                    : 'Tidak terdeteksi (pastikan Wi-Fi & Lokasi aktif)',
+                    : 'Belum terdeteksi',
                 trailing: _wifi?.hasWifiBssid == true
                     ? IconButton(
                         icon: Icon(Icons.copy_rounded, size: 18, color: p.muted),
@@ -345,7 +338,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           await Clipboard.setData(ClipboardData(text: _wifi!.wifiBssid!));
                           if (!context.mounted) return;
                           ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(content: Text('BSSID disalin: ${_wifi!.wifiBssid}')),
+                            SnackBar(content: Text('Disalin: ${_wifi!.wifiBssid}')),
                           );
                         },
                       )
@@ -355,16 +348,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
 
           const SizedBox(height: 22),
-          const HigSectionHeader('Keamanan Akun'),
+          const HigSectionHeader('Keamanan'),
           HigGroupedSection(
             children: [
               _SettingsRow(
                 icon: _hasPasskey ? Icons.verified_user_rounded : Icons.fingerprint_rounded,
                 iconColor: _hasPasskey ? p.green : p.accent,
-                title: _hasPasskey ? 'Passkey Pemulihan Aktif' : 'Aktifkan Passkey Pemulihan',
-                subtitle: _hasPasskey
-                    ? 'Masuk ulang otomatis jika aplikasi terhapus.'
-                    : 'Simpan Passkey di perangkat / Google Password Manager.',
+                title: 'Passkey',
+                subtitle: _hasPasskey ? 'Aktif' : 'Belum aktif',
                 trailing: _hasPasskey
                     ? Icon(Icons.check_circle_rounded, color: p.green, size: 20)
                     : TextButton(

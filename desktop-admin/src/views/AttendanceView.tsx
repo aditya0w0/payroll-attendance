@@ -59,10 +59,13 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
   const loadSeqRef = React.useRef(0);
   const resolvingIdsRef = React.useRef<Set<string>>(new Set());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
     const reqId = ++loadSeqRef.current;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const list = await attendanceService.list({
         shiftDate: shiftDate || undefined,
@@ -72,17 +75,30 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
       setRecords(list);
     } catch (err) {
       if (reqId !== loadSeqRef.current) return;
-      setError(DomainError.fromUnknown(err).message);
+      if (!silent) setError(DomainError.fromUnknown(err).message);
     } finally {
-      if (reqId === loadSeqRef.current) {
+      if (reqId === loadSeqRef.current && !silent) {
         setLoading(false);
       }
     }
   }, [shiftDate, statusFilter]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load, refreshSignal]);
+
+  // Live silent refresh every 15s and on window focus so attendance logs appear without switching tabs
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load({ silent: true });
+    }, 15000);
+    const onFocus = () => void load({ silent: true });
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [load]);
 
   const pendingApprovals = useMemo(
     () =>
@@ -238,7 +254,7 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                         {rec.checkOutTime ? (
                           formatTime(rec.checkOutTime, locale)
                         ) : (
-                          <span className="text-danger">—</span>
+                          <span className="text-danger">-</span>
                         )}
                       </TableCell>
                       <TableCell>

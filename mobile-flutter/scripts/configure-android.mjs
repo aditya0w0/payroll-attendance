@@ -267,23 +267,28 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun openCredentialProviderSettings() {
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                val intent = Intent(Settings.ACTION_CREDENTIAL_PROVIDER).apply {
-                    data = Uri.parse("package:\$packageName")
-                }
+        val intents = mutableListOf<Intent>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            intents.add(Intent(Settings.ACTION_CREDENTIAL_PROVIDER).apply {
+                data = Uri.parse("package:\$packageName")
+            })
+            intents.add(Intent(Settings.ACTION_CREDENTIAL_PROVIDER))
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            intents.add(Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE).apply {
+                data = Uri.parse("package:com.google.android.gms")
+            })
+        }
+        intents.add(Intent(Settings.ACTION_SYNC_SETTINGS))
+        intents.add(Intent(Settings.ACTION_SETTINGS))
+
+        for (intent in intents) {
+            try {
                 startActivity(intent)
                 return
+            } catch (_: Throwable) {
+                // Try next settings intent
             }
-        } catch (_: Throwable) {
-            // Fall through to general sync/accounts settings
-        }
-        try {
-            startActivity(Intent(Settings.ACTION_SYNC_SETTINGS))
-        } catch (_: Throwable) {
-            try {
-                startActivity(Intent(Settings.ACTION_SETTINGS))
-            } catch (_: Throwable) {}
         }
     }
 }

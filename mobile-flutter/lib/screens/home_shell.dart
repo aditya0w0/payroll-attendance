@@ -99,7 +99,10 @@ class _HomeShellState extends State<HomeShell> {
         onScanCompleted: _handleScanCompleted,
       );
     } else if (_index == 2) {
-      body = HistoryScreen(attendance: widget.attendance);
+      body = HistoryScreen(
+        key: ValueKey('hist_$_dashboardVersion'),
+        attendance: widget.attendance,
+      );
     } else {
       body = SettingsScreen(
         auth: widget.auth,

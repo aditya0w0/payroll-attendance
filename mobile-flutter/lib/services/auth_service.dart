@@ -110,7 +110,7 @@ class AuthService {
 
   static Map<String, dynamic> buildPasskeyCreationPayload(
     Map<String, dynamic> rawOptions, {
-    bool includePlatformAttachment = false,
+    bool includePlatformAttachment = true,
     String userVerification = 'preferred',
   }) {
     final rawRp = (rawOptions['rp'] as Map?) ?? const {};
@@ -193,13 +193,10 @@ class AuthService {
     Map<String, dynamic> rawOptions,
   ) async {
     final rpId = ((rawOptions['rp'] as Map?)?['id'])?.toString();
+    // Always enforce platform authenticator so Android binds to this phone / Google Password Manager
+    // and never falls back to cross-platform ("Other device" / USB security key).
     final attempts = <({bool platform, String uv})>[
-      // 1. Google's official Android Credential Manager recommendation: omit authenticatorAttachment
-      //    so Google Password Manager AND 3rd-party managers (Samsung Pass, Bitwarden, 1Password) work.
-      (platform: false, uv: 'preferred'),
-      // 2. Fallback: explicitly request platform authenticator (some older GMS builds require this).
       (platform: true, uv: 'preferred'),
-      // 3. Fallback: platform + userVerification required (classic strict WebAuthn profile).
       (platform: true, uv: 'required'),
     ];
 
@@ -224,7 +221,6 @@ class AuthService {
           throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
         }
         lastError = e;
-        // Only retry alternate authenticatorSelection profiles when Android reports NO_CREATE_OPTION
         if (e.code != 'NO_CREATE_OPTION') {
           break;
         }
@@ -238,7 +234,7 @@ class AuthService {
         statusCode: 400,
         code: 'PASSKEY_NO_CREATE_OPTION',
         message:
-            'Tidak ada penyedia Passkey aktif di HP ini. Buka Pengaturan → Sandi, kunci sandi & akun lalu aktifkan Google Password Manager (pastikan kunci layar PIN/Sidik Jari aktif). [$diag]',
+            'Google Password Manager belum aktif sebagai layanan Passkey di HP ini. Ketuk Pengaturan lalu pilih Google di Sandi, kunci sandi & akun (pastikan kunci layar aktif). [$diag]',
       );
     }
     throw ApiException(
