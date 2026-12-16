@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getJakartaNow, getJakartaDateString, formatJakartaTime, BUSINESS_TIMEZONE } from "@/lib/timezone";
 
+export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 /**
@@ -12,13 +13,18 @@ export async function GET() {
   const dateStr = getJakartaDateString(now);
   const timeStr = formatJakartaTime(now, true);
 
-  return NextResponse.json({
-    success: true,
-    serverTime: now.toISOString(),
-    timezone: BUSINESS_TIMEZONE,
-    dateJakarta: dateStr,
-    timeJakarta: timeStr,
-    timestamp: now.getTime(),
-    source: "INTERNET_SERVER",
-  });
+  return NextResponse.json(
+    {
+      success: true,
+      serverTime: now.toISOString(),
+      timezone: BUSINESS_TIMEZONE,
+      dateJakarta: dateStr,
+      timeJakarta: timeStr,
+      timestamp: now.getTime(),
+      source: "INTERNET_SERVER",
+    },
+    {
+      headers: { "Cache-Control": "no-store, max-age=0" },
+    }
+  );
 }

@@ -1,29 +1,16 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:credential_manager/credential_manager.dart';
 import 'package:device_info_plus/device_info_plus.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:local_auth/local_auth.dart';
 import '../core/api_client.dart';
 
 class AuthService {
   static const MethodChannel _nativePasskeyChannel = MethodChannel('airapay/passkey');
 
   final ApiClient api;
-  final LocalAuthentication _localAuth = LocalAuthentication();
-  final CredentialManager _credentialManager = CredentialManager();
-  bool _cmInitialized = false;
 
   AuthService(this.api);
-
-  Future<void> _ensureCredentialManagerReady() async {
-    if (_cmInitialized) return;
-    if (_credentialManager.isSupportedPlatform) {
-      await _credentialManager.init(preferImmediatelyAvailableCredentials: false);
-    }
-    _cmInitialized = true;
-  }
 
   Future<String> _resolveDeviceName() async {
     final info = DeviceInfoPlugin();
@@ -170,8 +157,8 @@ class AuthService {
     };
   }
 
-  static bool isNoCreateOptionError(CredentialException e) {
-    final combined = '${e.message} ${e.details ?? ''}'.toLowerCase();
+  static bool isNoCreateOptionMessage(String? message, [Object? details]) {
+    final combined = '${message ?? ''} ${details ?? ''}'.toLowerCase();
     return combined.contains('no create option') || combined.contains('nocreateoption');
   }
 
@@ -254,28 +241,7 @@ class AuthService {
     if (Platform.isAndroid) {
       payload = await _createAndroidPasskeyNative(rawOptions);
     } else {
-      await _ensureCredentialManagerReady();
-      if (!_credentialManager.isSupportedPlatform) {
-        throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
-      }
-      final creationOptions = CredentialCreationOptions.fromJson(
-        buildPasskeyCreationPayload(rawOptions, includePlatformAttachment: true),
-      );
-      try {
-        final publicKeyCredential = await _credentialManager.savePasskeyCredentials(
-          request: creationOptions,
-        );
-        payload = Map<String, dynamic>.from(publicKeyCredential.toJson());
-      } on CredentialException catch (e) {
-        if (e.code == 601 || e.code == 301) {
-          throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
-        }
-        final detail = e.details?.toString();
-        throw ApiException(
-          statusCode: 400,
-          message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
-        );
-      }
+      throw ApiException(statusCode: 400, message: 'Passkey native saat ini hanya didukung di Android.');
     }
 
     final fp = await api.getOrCreateDeviceFingerprint();
@@ -302,12 +268,17 @@ class AuthService {
   /// Usernameless or allowList-assisted 1-tap Passkey login (works after logout or reinstall,
   /// including OEM Android ROMs that use direct GMS Fido2ApiClient).
   Future<Map<String, dynamic>> loginWithPasskey({String? identifier}) async {
-    final fp = await api.getOrCreateDeviceFingerprint();
-    final cachedIdentifier = await api.getLastUserIdentifier();
+    final results = await Future.wait([
+      api.getOrCreateDeviceFingerprint(),
+      api.getLastUserIdentifier(),
+      api.getLastPasskeyCredentialId(),
+    ]);
+    final fp = (results[0] ?? '').trim();
+    final cachedIdentifier = results[1];
+    final cachedCredId = results[2];
     final effectiveIdentifier = (identifier != null && identifier.trim().isNotEmpty)
         ? identifier.trim()
         : cachedIdentifier;
-    final cachedCredId = await api.getLastPasskeyCredentialId();
 
     Map<String, dynamic> optionsRes;
     try {
@@ -417,54 +388,10 @@ class AuthService {
         );
       }
     } else {
-      await _ensureCredentialManagerReady();
-      if (!_credentialManager.isSupportedPlatform) {
-        throw ApiException(
-          statusCode: 400,
-          message: 'Passkey tidak didukung di perangkat ini. Minta kode login ke Admin.',
-        );
-      }
-
-      late final Credentials credentials;
-      try {
-        credentials = await _credentialManager.getCredentials(
-          passKeyOption: CredentialLoginOptions(
-            challenge: challenge,
-            rpId: rpId,
-            userVerification: 'required',
-            conditionalUI: false,
-          ),
-          fetchOptions: FetchOptionsAndroid(
-            passKey: true,
-            passwordCredential: false,
-            googleCredential: false,
-          ),
-        );
-      } on CredentialException catch (e) {
-        if (e.code == 201 || e.code == 601) {
-          throw ApiException(statusCode: 400, message: 'Login Passkey dibatalkan.');
-        }
-        if (e.code == 202) {
-          throw ApiException(
-            statusCode: 404,
-            message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
-          );
-        }
-        final detail = e.details?.toString();
-        throw ApiException(
-          statusCode: 400,
-          message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
-        );
-      }
-
-      final passkeyCred = credentials.publicKeyCredential;
-      if (passkeyCred == null) {
-        throw ApiException(
-          statusCode: 404,
-          message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
-        );
-      }
-      responsePayload = Map<String, dynamic>.from(passkeyCred.toJson());
+      throw ApiException(
+        statusCode: 400,
+        message: 'Passkey native saat ini hanya didukung di Android. Minta kode login ke Admin.',
+      );
     }
 
     final deviceName = await _resolveDeviceName();
@@ -492,21 +419,6 @@ class AuthService {
       await api.saveLastUserIdentifier((user['email'] ?? user['username'])?.toString());
     }
     return verifyRes;
-  }
-
-  Future<bool> verifyLocalBiometric() async {
-    try {
-      final supported = await _localAuth.isDeviceSupported();
-      final canCheck = await _localAuth.canCheckBiometrics;
-      if (!supported || !canCheck) return true;
-      return await _localAuth.authenticate(
-        localizedReason: 'Verifikasi identitas Anda untuk presensi AiraPay',
-        biometricOnly: false,
-        persistAcrossBackgrounding: true,
-      );
-    } catch (_) {
-      return true;
-    }
   }
 
   Future<void> logout() async {

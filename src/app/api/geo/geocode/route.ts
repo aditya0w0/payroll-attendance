@@ -63,7 +63,7 @@ async function queryNominatim(q: string) {
 }
 
 export async function GET(req: Request) {
-  const current = await getCurrentUser(req);
+  const current = await getCurrentUser(req, { lean: true });
   if (!current) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -78,7 +78,10 @@ export async function GET(req: Request) {
     const cacheKey = query.toLowerCase();
     const cached = geocodeCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return NextResponse.json({ results: cached.data });
+      return NextResponse.json(
+        { results: cached.data },
+        { headers: { "Cache-Control": "private, max-age=86400" } }
+      );
     }
 
     let formatted = await queryNominatim(query);
@@ -95,7 +98,10 @@ export async function GET(req: Request) {
     }
     geocodeCache.set(cacheKey, { data: formatted, timestamp: Date.now() });
 
-    return NextResponse.json({ results: formatted });
+    return NextResponse.json(
+      { results: formatted },
+      { headers: { "Cache-Control": "private, max-age=86400" } }
+    );
   } catch (error: any) {
     console.error("Geocode API error:", error?.message);
     return NextResponse.json({ results: [], error: "Gagal mencari alamat" }, { status: 500 });

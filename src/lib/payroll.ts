@@ -3,6 +3,9 @@
  * Strict Integer IDR Currency calculations.
  */
 
+const IDR_FORMATTER = new Intl.NumberFormat("id-ID");
+const fmtIdr = (n: number) => IDR_FORMATTER.format(Math.round(n));
+
 export interface DeductionPolicyConfig {
   mode: "PER_MINUTE" | "PER_HOUR" | string;
   rate: number; // e.g. 500 for Rp500/min or 10000 for Rp10,000/hr
@@ -73,8 +76,6 @@ export function calculateLateDeduction(
 
   let lateDeduction = 0;
   let policyDesc = "";
-
-  const fmtIdr = (n: number) => new Intl.NumberFormat("id-ID").format(Math.round(n));
 
   if (policy.mode === "PER_HOUR") {
     const hoursFraction = lateMinutes / 60.0;

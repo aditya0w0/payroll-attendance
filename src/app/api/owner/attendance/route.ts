@@ -35,8 +35,35 @@ export async function GET(req: NextRequest) {
   if (status) where.status = status;
 
   const records = await prisma.attendanceRecord.findMany({
+    relationLoadStrategy: "join",
     where,
-    include: {
+    select: {
+      id: true,
+      employeeId: true,
+      shiftId: true,
+      shiftDate: true,
+      checkInTime: true,
+      checkOutTime: true,
+      scheduledStartTime: true,
+      scheduledEndTime: true,
+      status: true,
+      lateMinutes: true,
+      dailySalarySnapshot: true,
+      lateDeduction: true,
+      netDailyEarnings: true,
+      checkInLatitude: true,
+      checkInLongitude: true,
+      checkInDistanceMeters: true,
+      checkInClientIp: true,
+      checkOutLatitude: true,
+      checkOutLongitude: true,
+      checkOutDistanceMeters: true,
+      checkOutClientIp: true,
+      manualCorrectionNote: true,
+      isEarlyCheckOut: true,
+      earlyCheckOutMinutes: true,
+      earlyCheckOutReason: true,
+      earlyCheckOutApproved: true,
       employee: {
         select: {
           fullName: true,

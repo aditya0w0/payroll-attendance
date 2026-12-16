@@ -1,9 +1,6 @@
 import { NextResponse } from "next/server";
 import { getOrCreateActiveQRChallenge } from "@/lib/qr";
 import { getCurrentUser } from "@/lib/auth";
-import { prisma } from "@/lib/db";
-import { extractTrustedClientIp } from "@/lib/client-ip";
-import { mergePrimaryAutoSyncIp } from "@/lib/wifi-bssid";
 
 export const dynamic = "force-dynamic";
 
@@ -31,42 +28,11 @@ export async function GET(req: Request) {
     const url = new URL(req.url);
     const includeDataUrl = url.searchParams.get("includeDataUrl") === "true";
 
-    // Run Kiosk WAN IP auto-sync in parallel with QR token lookup/minting (1 RTT instead of 2)
-    const syncKioskIp = async () => {
-      try {
-        const kioskIp = extractTrustedClientIp(req);
-        const isLoopback =
-          !kioskIp ||
-          kioskIp === "127.0.0.1" ||
-          kioskIp === "::1" ||
-          kioskIp === "localhost" ||
-          kioskIp.startsWith("fe80::");
-        if (isLoopback) return;
-
-        const orgId = current.user.organizationId;
-        const officeConfig = await prisma.officeConfig.findFirst({
-          where: orgId ? { organizationId: orgId } : undefined,
-          orderBy: { updatedAt: "desc" },
-          select: { id: true, autoSyncIp: true, officePublicIp: true },
-        });
-        if (officeConfig?.autoSyncIp) {
-          const mergedIpList = mergePrimaryAutoSyncIp(officeConfig.officePublicIp, kioskIp);
-          if (mergedIpList) {
-            await prisma.officeConfig.update({
-              where: { id: officeConfig.id },
-              data: { officePublicIp: mergedIpList },
-            });
-          }
-        }
-      } catch (ipSyncErr) {
-        console.warn("Kiosk WAN IP auto-sync error:", ipSyncErr);
-      }
-    };
-
-    const [, challenge] = await Promise.all([
-      syncKioskIp(),
-      getOrCreateActiveQRChallenge(current.user.organizationId, { includeDataUrl }),
-    ]);
+    // Kiosk WAN IP is synced by the Desktop Admin 15-minute background daemon;
+    // keep /api/qr/active ultra-lean (no extra officeConfig DB query per QR poll).
+    const challenge = await getOrCreateActiveQRChallenge(current.user.organizationId, {
+      includeDataUrl,
+    });
 
     return NextResponse.json(
       {

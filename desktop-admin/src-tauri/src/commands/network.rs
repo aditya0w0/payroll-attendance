@@ -580,8 +580,12 @@ fn detect_os_network_details(local_lan_ip: Option<String>) -> LocalNetworkInfo {
 
 #[tauri::command]
 pub async fn network_detect_local_network() -> AppResult<LocalNetworkInfo> {
-    let local_lan_ip = detect_local_lan_ip();
-    Ok(detect_os_network_details(local_lan_ip))
+    tokio::task::spawn_blocking(|| {
+        let local_lan_ip = detect_local_lan_ip();
+        detect_os_network_details(local_lan_ip)
+    })
+    .await
+    .map_err(|e| AppError::Network(format!("Local network detection task failed: {e}")))
 }
 
 #[cfg(test)]

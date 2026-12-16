@@ -194,9 +194,27 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       _gpsSub = widget.attendance.watchHighPrecisionGps().listen(
         (pos) {
           if (!mounted) return;
-          if (AttendanceService.isPositionBetter(_cachedPosition, pos)) {
-            setState(() => _cachedPosition = pos);
+          final prev = _cachedPosition;
+          if (!AttendanceService.isPositionBetter(prev, pos)) return;
+          // Skip redundant full-screen setState rebuilds when already tightly locked & stationary
+          if (prev != null &&
+              !pos.isMocked &&
+              prev.accuracy <= 25.0 &&
+              pos.accuracy <= 25.0 &&
+              pos.timestamp.difference(prev.timestamp).inSeconds < 10) {
+            final moved = Geolocator.distanceBetween(
+              prev.latitude,
+              prev.longitude,
+              pos.latitude,
+              pos.longitude,
+            );
+            final accImproved = (prev.accuracy - pos.accuracy).abs() >= 2.0;
+            if (moved < 2.0 && !accImproved) {
+              _cachedPosition = pos;
+              return;
+            }
           }
+          setState(() => _cachedPosition = pos);
         },
         onError: (_) {},
       );
@@ -279,6 +297,13 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       _statusMessage = 'Memverifikasi lokasi GPS & Wi-Fi kantor...';
     });
 
+    // Pause camera ML Kit pipeline while verifying & submitting so GPU/battery aren't burned behind scrim
+    final ctrl = _scanner;
+    if (ctrl != null) {
+      unawaited(ctrl.stop().catchError((_) {}));
+    }
+    var scanSucceeded = false;
+
     try {
       // No biometric/fingerprint gate on QR scan: phone is already hardware-bound,
       // and avoiding the OS fingerprint popup ensures 15s dynamic QR tokens never expire mid-scan.
@@ -327,6 +352,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       );
 
       _pendingEarlyReason = null;
+      scanSucceeded = true;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res['message']?.toString() ?? 'Presensi berhasil dicatat.')),
@@ -351,7 +377,12 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) setState(() => _statusMessage = friendlyErrorMessage(e));
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted) {
+        setState(() => _submitting = false);
+        if (!scanSucceeded && _cameraGranted && _scanner != null) {
+          unawaited(_scanner!.start().catchError((_) {}));
+        }
+      }
     }
   }
 

@@ -141,6 +141,11 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       ? "WIT"
       : orgTimezone;
 
+  const challengeRef = useRef(challenge);
+  challengeRef.current = challenge;
+  const errorRef = useRef(error);
+  errorRef.current = error;
+
   useEffect(() => {
     const updateClock = () => {
       const syncedDate = new Date(Date.now() + clockOffsetMsRef.current);
@@ -170,9 +175,10 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     const timer = setInterval(() => {
       updateClock();
       const nowMs = Date.now();
-      if (!challenge) {
-        // Auto-retry with 5s backoff when offline/disconnected on initial load
-        if (!fetchInFlightRef.current && nowMs - lastRetryAtRef.current >= 5000) {
+      const activeChallenge = challengeRef.current;
+      if (!activeChallenge) {
+        // Auto-retry with 6s backoff when offline/disconnected on initial load
+        if (!fetchInFlightRef.current && !document.hidden && nowMs - lastRetryAtRef.current >= 6000) {
           lastRetryAtRef.current = nowMs;
           void fetchToken();
         }
@@ -181,18 +187,16 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       const syncedNow = nowMs + clockOffsetMsRef.current;
       const remaining = Math.max(
         0,
-        Math.ceil((new Date(challenge.expiresAt).getTime() - syncedNow) / 1000)
+        Math.ceil((new Date(activeChallenge.expiresAt).getTime() - syncedNow) / 1000)
       );
       setSecondsLeft(remaining);
       if (!fetchInFlightRef.current && !document.hidden) {
-        // Poll every 2.5s while visible so burned tokens rotate immediately for queued employees
-        const minGap = error ? 5000 : remaining <= 1 ? 1000 : 2500;
+        // Rotate immediately on expiry; otherwise poll every 5s to catch single-use scan burns
+        // without hammering Vercel Functions (cuts invocations ~55-65%)
+        const minGap = errorRef.current ? 6000 : remaining === 0 ? 1000 : 5000;
         if (nowMs - lastRetryAtRef.current >= minGap) {
           lastRetryAtRef.current = nowMs;
           void fetchToken();
-          if (remaining <= 1) {
-            void fetchRecentScans();
-          }
         }
       }
     }, 1000);
@@ -206,7 +210,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       clearInterval(timer);
       window.removeEventListener("online", onOnline);
     };
-  }, [challenge, error, fetchToken, fetchMeta, fetchRecentScans, orgTimezone]);
+  }, [fetchToken, fetchMeta, orgTimezone]);
 
   const enterKioskMode = useCallback(async () => {
     setKioskMode(true);

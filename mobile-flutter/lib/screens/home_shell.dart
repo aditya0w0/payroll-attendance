@@ -46,6 +46,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _openScanner() {
+    if (_index == 1) return;
     setState(() {
       _scanSession++;
       _index = 1;
@@ -53,6 +54,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void _openSettings() {
+    if (_index == 3) return;
     setState(() => _index = 3);
   }
 

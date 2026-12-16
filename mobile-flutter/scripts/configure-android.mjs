@@ -24,8 +24,6 @@ const permissions = [
   "android.permission.ACCESS_COARSE_LOCATION",
   "android.permission.ACCESS_WIFI_STATE",
   "android.permission.ACCESS_NETWORK_STATE",
-  "android.permission.USE_BIOMETRIC",
-  "android.permission.USE_FINGERPRINT",
   "android.permission.REQUEST_INSTALL_PACKAGES",
 ];
 
@@ -727,10 +725,8 @@ if (fs.existsSync(gradlePath)) {
     *;
 }
 -keep class androidx.credentials.** { *; }
--keep class com.google.android.libraries.identity.googleid.** { *; }
 -keep class com.google.android.gms.fido.** { *; }
 -keep class com.google.android.gms.auth.api.identity.** { *; }
--keep class com.smkwinner.cred_manager.** { *; }
 -keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
 `;
   fs.writeFileSync(proguardPath, proguardRules, "utf8");
@@ -739,15 +735,26 @@ if (fs.existsSync(gradlePath)) {
     if (gradlePath === gradleKtsPath) {
       gradle = gradle.replace(
         /(release\s*\{)/,
-        `$1\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`
+        `$1\n            isMinifyEnabled = true\n            isShrinkResources = true\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`
       );
     } else {
       gradle = gradle.replace(
         /(release\s*\{)/,
-        `$1\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'`
+        `$1\n            minifyEnabled true\n            shrinkResources true\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'`
       );
     }
-    console.log("Attached proguard-rules.pro for Android Credential Manager Passkeys.");
+    console.log("Enabled R8 minification, resource shrinking & proguard-rules.pro.");
+  }
+
+  // Switch mobile_scanner v7 to thin unbundled GMS ML Kit barcode client (saves ~12-24 MB)
+  const gradlePropsPath = path.join(androidRoot, "gradle.properties");
+  if (fs.existsSync(gradlePropsPath)) {
+    let props = fs.readFileSync(gradlePropsPath, "utf8");
+    if (!props.includes("dev.steenbakker.mobile_scanner.useUnbundled")) {
+      props = props.trimEnd() + "\ndev.steenbakker.mobile_scanner.useUnbundled=true\n";
+      fs.writeFileSync(gradlePropsPath, props, "utf8");
+      console.log("Configured mobile_scanner to use unbundled GMS ML Kit in android/gradle.properties.");
+    }
   }
 
   // Ensure Credential Manager Play Services auth bridge + direct GMS FIDO2 + lifecycleScope + GMS check are present

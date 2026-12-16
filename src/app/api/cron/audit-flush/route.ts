@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/db";
 import { flushAuditOutbox } from "@/lib/audit-outbox";
 
 export const dynamic = "force-dynamic";
@@ -33,11 +34,31 @@ async function handleFlush(req: NextRequest) {
   }
 
   try {
-    const result = await flushAuditOutbox(50);
+    const now = new Date();
+    const qrCutoff = new Date(now.getTime() - 24 * 60 * 60 * 1000);
+
+    const [result, prunedQr, prunedSessions, prunedChallenges] = await Promise.all([
+      flushAuditOutbox(50),
+      prisma.qRChallenge
+        .deleteMany({ where: { expiresAt: { lt: qrCutoff } } })
+        .catch(() => ({ count: 0 })),
+      prisma.session
+        .deleteMany({ where: { expiresAt: { lt: now } } })
+        .catch(() => ({ count: 0 })),
+      prisma.webAuthnChallenge
+        .deleteMany({ where: { expiresAt: { lt: now } } })
+        .catch(() => ({ count: 0 })),
+    ]);
+
     return NextResponse.json({
       success: result.status !== "FAILED",
       ...result,
-      timestamp: new Date().toISOString(),
+      pruned: {
+        qrChallenges: prunedQr.count,
+        sessions: prunedSessions.count,
+        webAuthnChallenges: prunedChallenges.count,
+      },
+      timestamp: now.toISOString(),
     });
   } catch (error: any) {
     return NextResponse.json(

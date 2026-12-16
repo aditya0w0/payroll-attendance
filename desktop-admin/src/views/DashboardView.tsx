@@ -22,7 +22,13 @@ function formatRosterStatus(
   return isId ? "Belum Hadir" : "Absent";
 }
 
-export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
+export function DashboardView({
+  refreshSignal,
+  isActive = true,
+}: {
+  refreshSignal: number;
+  isActive?: boolean;
+}) {
   const { t, locale } = usePreferences();
   const isId = locale === "id";
   const [range, setRange] = useState<"7d" | "30d">("7d");
@@ -52,18 +58,21 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
     void load();
   }, [load, refreshSignal]);
 
-  // Live silent refresh every 15s and on window focus so new check-ins appear without switching tabs
+  // Live silent refresh every 30s and on window focus ONLY when this tab is active and visible
   useEffect(() => {
+    if (!isActive) return;
     const timer = window.setInterval(() => {
       if (!document.hidden) void load({ silent: true });
-    }, 15000);
-    const onFocus = () => void load({ silent: true });
+    }, 30_000);
+    const onFocus = () => {
+      if (!document.hidden) void load({ silent: true });
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [load]);
+  }, [load, isActive]);
 
   const summary = data?.summary;
   const series = data?.dailySeries ?? [];

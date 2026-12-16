@@ -319,22 +319,27 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
 
   const loadSeqRef = useRef(0);
 
+  const loadHealth = useCallback(async () => {
+    try {
+      const healthData = await auditService.getHealth();
+      setHealth(healthData);
+    } catch {
+      // Non-blocking health telemetry
+    }
+  }, []);
+
   const load = useCallback(async () => {
     const reqId = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const [logList, healthData] = await Promise.all([
-        auditService.list({
-          action: category || undefined,
-          query: debouncedQuery || undefined,
-          limit: 100,
-        }),
-        auditService.getHealth().catch(() => null),
-      ]);
+      const logList = await auditService.list({
+        action: category || undefined,
+        query: debouncedQuery || undefined,
+        limit: 100,
+      });
       if (reqId !== loadSeqRef.current) return;
       setLogs(logList);
-      setHealth(healthData);
     } catch (err) {
       if (reqId !== loadSeqRef.current) return;
       setError(DomainError.fromUnknown(err).message);
@@ -346,14 +351,19 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
   }, [category, debouncedQuery]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load, refreshSignal]);
+
+  // Only check cryptographic chain health on initial mount & explicit refresh (NOT on every search keystroke)
+  useEffect(() => {
+    void loadHealth();
+  }, [loadHealth, refreshSignal]);
 
   const handleFlush = async () => {
     try {
       await auditService.flushOutbox();
       showToast(isId ? "Catatan keamanan berhasil disinkronkan." : "Security logs synced.", "success");
-      await load();
+      await Promise.all([load(), loadHealth()]);
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     }

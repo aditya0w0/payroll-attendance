@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Download, FileDown, FileText, Lock, Plus, Printer, Shield, SlidersHorizontal, Trash2 } from "lucide-react";
 import type { OrganizationInfo, PayrollResponse, PayrollSummaryItem } from "@/domain/models";
 import { employeeService, organizationService, payrollService } from "@/services";
-import { downloadAllPayslipsPdf, downloadEmployeePayslipPdf } from "@/lib/payslipPdf";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
@@ -286,38 +285,48 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
   const monthNames = isId ? MONTH_NAMES_ID : MONTH_NAMES_EN;
   const periodLabel = `${monthNames[month - 1] ?? month} ${year}`;
 
-  const handleDownloadSlipPdf = (item: PayrollSummaryItem) => {
+  const handleDownloadSlipPdf = async (item: PayrollSummaryItem) => {
     if (!data) return;
-    const filename = downloadEmployeePayslipPdf(item, {
-      organizationName: orgProfile?.name || "AiraPay",
-      locationLabel: orgProfile?.locationLabel,
-      periodLabel,
-      monthStr: data.monthStr,
-      isFinalized: data.isFinalized,
-      locale,
-    });
-    showToast(
-      isId ? `Slip PDF berhasil diunduh (${filename})` : `Payslip PDF saved (${filename})`,
-      "success"
-    );
+    try {
+      const { downloadEmployeePayslipPdf } = await import("@/lib/payslipPdf");
+      const filename = downloadEmployeePayslipPdf(item, {
+        organizationName: orgProfile?.name || "AiraPay",
+        locationLabel: orgProfile?.locationLabel,
+        periodLabel,
+        monthStr: data.monthStr,
+        isFinalized: data.isFinalized,
+        locale,
+      });
+      showToast(
+        isId ? `Slip PDF berhasil diunduh (${filename})` : `Payslip PDF saved (${filename})`,
+        "success"
+      );
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    }
   };
 
-  const handleDownloadAllSlipsPdf = () => {
+  const handleDownloadAllSlipsPdf = async () => {
     if (!data?.summaries.length) return;
-    const filename = downloadAllPayslipsPdf(data.summaries, {
-      organizationName: orgProfile?.name || "AiraPay",
-      locationLabel: orgProfile?.locationLabel,
-      periodLabel,
-      monthStr: data.monthStr,
-      isFinalized: data.isFinalized,
-      locale,
-    });
-    showToast(
-      isId
-        ? `${data.summaries.length} slip gaji digabungkan ke ${filename}`
-        : `Exported ${data.summaries.length} payslips to ${filename}`,
-      "success"
-    );
+    try {
+      const { downloadAllPayslipsPdf } = await import("@/lib/payslipPdf");
+      const filename = downloadAllPayslipsPdf(data.summaries, {
+        organizationName: orgProfile?.name || "AiraPay",
+        locationLabel: orgProfile?.locationLabel,
+        periodLabel,
+        monthStr: data.monthStr,
+        isFinalized: data.isFinalized,
+        locale,
+      });
+      showToast(
+        isId
+          ? `${data.summaries.length} slip gaji digabungkan ke ${filename}`
+          : `Exported ${data.summaries.length} payslips to ${filename}`,
+        "success"
+      );
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    }
   };
 
   return (

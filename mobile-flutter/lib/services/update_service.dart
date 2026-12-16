@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:open_filex/open_filex.dart';
@@ -262,19 +263,29 @@ class UpdateService {
       final sink = file.openWrite();
 
       var received = 0;
+      var lastReportedPct = -1;
       await for (final chunk in streamed.stream) {
         sink.add(chunk);
         received += chunk.length;
         if (total > 0) {
-          onProgress((received / total).clamp(0.0, 1.0));
+          final progress = (received / total).clamp(0.0, 1.0);
+          final pct = (progress * 50).floor(); // Throttle UI rebuilds to max 50 ticks (every 2%)
+          if (pct != lastReportedPct) {
+            lastReportedPct = pct;
+            onProgress(progress);
+          }
         }
       }
       await sink.flush();
       await sink.close();
 
       if (expectedSha256 != null) {
-        final actualDigest = await sha256.bind(file.openRead()).first;
-        if (actualDigest.toString().toLowerCase() != expectedSha256) {
+        final filePath = file.path;
+        final actualHex = await Isolate.run(() async {
+          final digest = await sha256.bind(File(filePath).openRead()).first;
+          return digest.toString().toLowerCase();
+        });
+        if (actualHex != expectedSha256) {
           try {
             await file.delete();
           } catch (_) {}

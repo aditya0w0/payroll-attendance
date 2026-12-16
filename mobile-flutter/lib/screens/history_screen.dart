@@ -25,7 +25,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (_records.isEmpty) {
       final cached = await widget.attendance.getCachedHistory();
       if (cached != null && mounted) {
@@ -47,7 +47,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
 
     try {
-      final res = await widget.attendance.getHistory();
+      final res = await widget.attendance.getHistory(forceRefresh: forceRefresh);
       if (mounted) {
         setState(() {
           _records = (res['records'] as List<dynamic>?) ?? [];
@@ -109,7 +109,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     }
 
     return RefreshIndicator.adaptive(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [

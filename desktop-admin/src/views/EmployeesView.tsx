@@ -76,7 +76,13 @@ function formatShiftPill(shift: ShiftItem | undefined, isId: boolean): string {
   return shortName;
 }
 
-export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
+export function EmployeesView({
+  refreshSignal,
+  isActive = true,
+}: {
+  refreshSignal: number;
+  isActive?: boolean;
+}) {
   const { config } = useAuth();
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
@@ -135,29 +141,35 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
       setError(null);
     }
     try {
-      const [empList, shiftList, orgInfo] = await Promise.all([
-        employeeService.list(),
-        shiftPolicyService.listShifts(),
-        organizationService.get().catch(() => null),
-      ]);
-      setEmployees((prev) => {
-        if (silent && prev.length > 0 && empList.length > prev.length) {
-          const prevIds = new Set(prev.map((e) => e.id));
-          const newcomers = empList.filter((e) => !prevIds.has(e.id));
-          if (newcomers.length > 0) {
-            showToast(
-              isId
-                ? `Karyawan baru bergabung: ${newcomers.map((n) => n.fullName).join(", ")}`
-                : `New employee joined: ${newcomers.map((n) => n.fullName).join(", ")}`,
-              "success"
-            );
+      if (silent) {
+        // Silent background polls only refresh employees list (shifts & org rarely change)
+        const empList = await employeeService.list();
+        setEmployees((prev) => {
+          if (prev.length > 0 && empList.length > prev.length) {
+            const prevIds = new Set(prev.map((e) => e.id));
+            const newcomers = empList.filter((e) => !prevIds.has(e.id));
+            if (newcomers.length > 0) {
+              showToast(
+                isId
+                  ? `Karyawan baru bergabung: ${newcomers.map((n) => n.fullName).join(", ")}`
+                  : `New employee joined: ${newcomers.map((n) => n.fullName).join(", ")}`,
+                "success"
+              );
+            }
           }
-        }
-        return empList;
-      });
-      setShifts(shiftList);
-      if (orgInfo) setOrg(orgInfo);
-      setShiftId((prev) => prev || shiftList[0]?.id || "");
+          return empList;
+        });
+      } else {
+        const [empList, shiftList, orgInfo] = await Promise.all([
+          employeeService.list(),
+          shiftPolicyService.listShifts(),
+          organizationService.get().catch(() => null),
+        ]);
+        setEmployees(empList);
+        setShifts(shiftList);
+        if (orgInfo) setOrg(orgInfo);
+        setShiftId((prev) => prev || shiftList[0]?.id || "");
+      }
     } catch (err) {
       if (!silent) {
         setError(DomainError.fromUnknown(err).message);
@@ -189,20 +201,23 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     load();
   }, [load, refreshSignal]);
 
-  // Live auto-refresh: poll every 4s while Invite/Pairing QR sheet is open (catches new sign-ups immediately!)
-  // and every 20s in the background, plus whenever the Desktop window regains focus.
+  // Live auto-refresh ONLY when this tab is active and window is visible
   useEffect(() => {
-    const intervalMs = (createOpen && createTab === "invite") || pairingModal ? 4000 : 20000;
+    if (!isActive) return;
+    const isInviteActive = (createOpen && createTab === "invite") || Boolean(pairingModal);
+    const intervalMs = isInviteActive ? 6000 : 30_000;
     const timer = window.setInterval(() => {
-      void load({ silent: true });
+      if (!document.hidden) void load({ silent: true });
     }, intervalMs);
-    const onFocus = () => void load({ silent: true });
+    const onFocus = () => {
+      if (!document.hidden) void load({ silent: true });
+    };
     window.addEventListener("focus", onFocus);
     return () => {
       window.clearInterval(timer);
       window.removeEventListener("focus", onFocus);
     };
-  }, [load, createOpen, createTab, pairingModal]);
+  }, [load, isActive, createOpen, createTab, pairingModal]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

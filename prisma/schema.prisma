@@ -91,6 +91,8 @@ model EmployeeSalaryHistory {
   createdAt       DateTime @default(now())
 
   employee EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+
+  @@index([employeeId, effectiveDate(sort: Desc)])
 }
 
 model Shift {
@@ -170,6 +172,7 @@ model WebAuthnChallenge {
   createdAt DateTime @default(now())
 
   @@index([userId, purpose])
+  @@index([expiresAt])
 }
 
 model DeviceUnlockRequest {
@@ -228,7 +231,8 @@ model QRChallenge {
   scans        QRScanLog[]
 
   @@index([organizationId])
-  @@index([organizationId, isActive, expiresAt])
+  @@index([organizationId, isActive, expiresAt, issuedAt(sort: Desc)])
+  @@index([expiresAt])
 }
 
 model QRScanLog {
@@ -287,7 +291,11 @@ model AttendanceRecord {
   @@unique([employeeId, shiftDate])
   @@index([organizationId])
   @@index([organizationId, shiftDate])
+  @@index([organizationId, checkInTime(sort: Desc)])
+  @@index([organizationId, status, checkInTime(sort: Desc)])
+  @@index([employeeId, checkInTime(sort: Desc)])
   @@index([employeeId, status, checkOutTime(sort: Desc)])
+  @@index([shiftId])
 }
 
 model PayrollPeriod {
@@ -373,6 +381,7 @@ model AuditLog {
 
   @@index([organizationId])
   @@index([organizationId, timestamp(sort: Desc)])
+  @@index([actorId])
 }
 
 model AuditOutbox {
@@ -404,6 +413,7 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+  @@index([expiresAt])
 }
 
 model OfficeConfig {

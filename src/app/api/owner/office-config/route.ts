@@ -30,6 +30,15 @@ export async function GET(req: Request) {
   }
 
   const orgId = await requireOwnerOrgId(current.user);
+  // Fast-path read without opening a locked transaction (99.99% of requests)
+  const existingFast = await prisma.officeConfig.findFirst({
+    where: { organizationId: orgId },
+    orderBy: { updatedAt: "desc" },
+  });
+  if (existingFast) {
+    return NextResponse.json({ config: existingFast });
+  }
+
   const config = await prisma.$transaction(async (tx) => {
     if (typeof tx.$executeRaw === "function") {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`office_cfg:${orgId}`}))`;

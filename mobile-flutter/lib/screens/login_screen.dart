@@ -236,7 +236,12 @@ class _LoginScreenState extends State<LoginScreen> {
       return;
     }
 
-    final scanned = await showModalBottomSheet<String>(
+    final scannerCtrl = MobileScannerController(
+      formats: const [BarcodeFormat.qrCode],
+    );
+    String? scanned;
+    try {
+      scanned = await showModalBottomSheet<String>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) {
@@ -278,6 +283,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   fit: StackFit.expand,
                   children: [
                     MobileScanner(
+                      controller: scannerCtrl,
                       onDetect: (capture) {
                         if (handled || capture.barcodes.isEmpty) return;
                         final val = capture.barcodes.first.rawValue;
@@ -327,6 +333,9 @@ class _LoginScreenState extends State<LoginScreen> {
         );
       },
     );
+    } finally {
+      scannerCtrl.dispose();
+    }
 
     if (scanned != null && mounted) {
       await _submitCode(scanned);

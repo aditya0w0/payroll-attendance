@@ -41,8 +41,11 @@ class AttendanceService {
     return wifiHardware.capture();
   }
 
+  static const Duration _memoryCacheTtl = Duration(seconds: 15);
   Map<String, dynamic>? _memoryDashboardCache;
+  DateTime? _dashboardFetchedAt;
   Map<String, dynamic>? _memoryHistoryCache;
+  DateTime? _historyFetchedAt;
 
   Future<File?> _cacheFile(String name) async {
     try {
@@ -72,7 +75,10 @@ class AttendanceService {
 
   Future<void> invalidateAttendanceCaches() async {
     _memoryDashboardCache = null;
+    _memoryDashboardCache = null;
+    _dashboardFetchedAt = null;
     _memoryHistoryCache = null;
+    _historyFetchedAt = null;
     for (final name in const ['airapay_cache_dashboard.json', 'airapay_cache_history.json']) {
       try {
         final file = await _cacheFile(name);
@@ -91,10 +97,21 @@ class AttendanceService {
     return _memoryHistoryCache ?? await _readCache('airapay_cache_history.json');
   }
 
-  Future<Map<String, dynamic>> getDashboard({bool allowStaleFallback = true}) async {
+  Future<Map<String, dynamic>> getDashboard({
+    bool allowStaleFallback = true,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh &&
+        allowStaleFallback &&
+        _memoryDashboardCache != null &&
+        _dashboardFetchedAt != null &&
+        DateTime.now().difference(_dashboardFetchedAt!) < _memoryCacheTtl) {
+      return _memoryDashboardCache!;
+    }
     try {
       final fresh = await api.request('GET', '/api/employee/dashboard');
       _memoryDashboardCache = fresh;
+      _dashboardFetchedAt = DateTime.now();
       unawaited(_writeCache('airapay_cache_dashboard.json', fresh));
       return fresh;
     } on ApiException catch (e) {
@@ -110,10 +127,21 @@ class AttendanceService {
     }
   }
 
-  Future<Map<String, dynamic>> getHistory({bool allowStaleFallback = true}) async {
+  Future<Map<String, dynamic>> getHistory({
+    bool allowStaleFallback = true,
+    bool forceRefresh = false,
+  }) async {
+    if (!forceRefresh &&
+        allowStaleFallback &&
+        _memoryHistoryCache != null &&
+        _historyFetchedAt != null &&
+        DateTime.now().difference(_historyFetchedAt!) < _memoryCacheTtl) {
+      return _memoryHistoryCache!;
+    }
     try {
       final fresh = await api.request('GET', '/api/employee/history');
       _memoryHistoryCache = fresh;
+      _historyFetchedAt = DateTime.now();
       unawaited(_writeCache('airapay_cache_history.json', fresh));
       return fresh;
     } on ApiException catch (e) {
@@ -177,22 +205,22 @@ class AttendanceService {
   LocationSettings buildHighPrecisionLocationSettings({Duration? timeLimit}) {
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       return AndroidSettings(
-        accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 0,
-        intervalDuration: const Duration(milliseconds: 800),
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 2,
+        intervalDuration: const Duration(seconds: 2),
         timeLimit: timeLimit,
       );
     }
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.iOS) {
       return AppleSettings(
-        accuracy: LocationAccuracy.bestForNavigation,
-        distanceFilter: 0,
+        accuracy: LocationAccuracy.high,
+        distanceFilter: 2,
         timeLimit: timeLimit,
       );
     }
     return LocationSettings(
-      accuracy: LocationAccuracy.bestForNavigation,
-      distanceFilter: 0,
+      accuracy: LocationAccuracy.high,
+      distanceFilter: 2,
       timeLimit: timeLimit,
     );
   }
@@ -427,7 +455,7 @@ class AttendanceService {
       // check live dashboard once to see whether the server actually committed the punch.
       if (e.code == 'NETWORK_TIMEOUT' || e.code == 'NETWORK_INTERRUPTED') {
         try {
-          final liveDash = await getDashboard(allowStaleFallback: false);
+          final liveDash = await getDashboard(allowStaleFallback: false, forceRefresh: true);
           final recovered = reconcileTimedOutScan(
             previousDashboard: previousDashboard,
             liveDashboard: liveDash,

@@ -1,7 +1,17 @@
 import crypto from "crypto";
-import QRCode from "qrcode";
 import { prisma } from "./db";
-import { recordAuditLog } from "./audit";
+
+async function generateQrDataUrl(token: string, expiresAtMs: number): Promise<string> {
+  const { default: QRCode } = await import("qrcode");
+  return QRCode.toDataURL(
+    JSON.stringify({ t: token, exp: expiresAtMs }),
+    {
+      margin: 2,
+      width: 320,
+      color: { dark: "#000000", light: "#ffffff" },
+    }
+  );
+}
 
 export const QR_ROTATION_SECONDS = 15;
 
@@ -46,17 +56,7 @@ export async function getOrCreateActiveQRChallenge(
       Math.ceil((activeChallenge.expiresAt.getTime() - now.getTime()) / 1000)
     );
     const qrDataUrl = includeDataUrl
-      ? await QRCode.toDataURL(
-          JSON.stringify({
-            t: activeChallenge.token,
-            exp: activeChallenge.expiresAt.getTime(),
-          }),
-          {
-            margin: 2,
-            width: 320,
-            color: { dark: "#000000", light: "#ffffff" },
-          }
-        )
+      ? await generateQrDataUrl(activeChallenge.token, activeChallenge.expiresAt.getTime())
       : undefined;
 
     return {
@@ -102,17 +102,7 @@ export async function getOrCreateActiveQRChallenge(
   });
 
   const qrDataUrl = includeDataUrl
-    ? await QRCode.toDataURL(
-        JSON.stringify({
-          t: newChallenge.token,
-          exp: newChallenge.expiresAt.getTime(),
-        }),
-        {
-          margin: 2,
-          width: 320,
-          color: { dark: "#000000", light: "#ffffff" },
-        }
-      )
+    ? await generateQrDataUrl(newChallenge.token, newChallenge.expiresAt.getTime())
     : undefined;
 
   return {
@@ -175,6 +165,7 @@ export async function validateAndConsumeQRToken(
 
   // Check A: Token does not exist -> FORGERY ATTEMPT
   if (!challenge) {
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: userId,
       actorRole: "EMPLOYEE",
@@ -208,6 +199,7 @@ export async function validateAndConsumeQRToken(
     options?.organizationId &&
     challenge.organizationId !== options.organizationId
   ) {
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       organizationId: options.organizationId,
       actorId: userId,
@@ -260,6 +252,7 @@ export async function validateAndConsumeQRToken(
 
     const consumedByName = consumedByUser?.employeeProfile?.fullName || consumedByUser?.username || "Another Employee";
 
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: userId,
       actorRole: "EMPLOYEE",
@@ -293,6 +286,7 @@ export async function validateAndConsumeQRToken(
   if (now > challenge.expiresAt) {
     const delaySeconds = Math.round((now.getTime() - challenge.expiresAt.getTime()) / 1000);
 
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: userId,
       actorRole: "EMPLOYEE",
@@ -356,6 +350,7 @@ export async function validateAndConsumeQRToken(
     }
 
     // Concurrency / Race Condition Defense: Another worker or scan consumed this token
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       organizationId: options?.organizationId ?? null,
       actorId: userId,

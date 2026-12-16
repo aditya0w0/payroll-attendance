@@ -53,8 +53,8 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "Join code is required" }, { status: 400 });
   }
 
-  const org = await prisma.organization.findFirst({
-    where: { joinCode: { equals: code, mode: "insensitive" } },
+  const org = await prisma.organization.findUnique({
+    where: { joinCode: code },
     select: {
       id: true,
       name: true,
@@ -96,8 +96,8 @@ export async function POST(req: NextRequest) {
     const { joinCode, fullName, email, username, password, position, bankAccount, shiftId } =
       parsed.data;
 
-    const org = await prisma.organization.findFirst({
-      where: { joinCode: { equals: joinCode.trim(), mode: "insensitive" } },
+    const org = await prisma.organization.findUnique({
+      where: { joinCode: joinCode.trim().toUpperCase() },
       include: {
         shifts: { orderBy: { createdAt: "asc" } },
       },

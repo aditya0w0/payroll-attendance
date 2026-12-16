@@ -38,6 +38,11 @@ class ApiClient {
   final Future<void> Function(Duration) _sleep;
   void Function()? onUnauthorized;
 
+  // In-memory hot cache avoids Android Keystore IPC decryption on every HTTP request
+  String? _cachedToken;
+  bool _tokenLoaded = false;
+  String? _cachedFingerprint;
+
   ApiClient({
     FlutterSecureStorage? storage,
     http.Client? httpClient,
@@ -60,12 +65,24 @@ class ApiClient {
     }
   }
 
-  Future<String?> getToken() => _storage.read(key: _tokenKey);
+  Future<String?> getToken() async {
+    if (_tokenLoaded) return _cachedToken;
+    _cachedToken = await _storage.read(key: _tokenKey);
+    _tokenLoaded = true;
+    return _cachedToken;
+  }
 
-  Future<void> saveToken(String token) =>
-      _storage.write(key: _tokenKey, value: token);
+  Future<void> saveToken(String token) async {
+    _cachedToken = token;
+    _tokenLoaded = true;
+    await _storage.write(key: _tokenKey, value: token);
+  }
 
-  Future<void> clearToken() => _storage.delete(key: _tokenKey);
+  Future<void> clearToken() async {
+    _cachedToken = null;
+    _tokenLoaded = true;
+    await _storage.delete(key: _tokenKey);
+  }
 
   Future<String?> getLastPasskeyCredentialId() async {
     try {
@@ -120,13 +137,20 @@ class ApiClient {
   /// Generates and persists a stable hardware-scoped device fingerprint in
   /// Android Keystore / iOS Keychain so single-device binding remains intact.
   Future<String> getOrCreateDeviceFingerprint() async {
+    if (_cachedFingerprint != null && _cachedFingerprint!.isNotEmpty) {
+      return _cachedFingerprint!;
+    }
     final existing = await _storage.read(key: _fpKey);
-    if (existing != null && existing.isNotEmpty) return existing;
+    if (existing != null && existing.isNotEmpty) {
+      _cachedFingerprint = existing;
+      return existing;
+    }
 
     final rng = Random.secure();
     final bytes = List<int>.generate(24, (_) => rng.nextInt(256));
     final generated = 'fl_${base64UrlEncode(bytes).replaceAll('=', '')}';
     await _storage.write(key: _fpKey, value: generated);
+    _cachedFingerprint = generated;
     return generated;
   }
 
@@ -145,7 +169,7 @@ class ApiClient {
     final headers = <String, String>{
       'Accept': 'application/json',
       'Accept-Encoding': 'gzip',
-      'Content-Type': 'application/json',
+      if (!isGet) 'Content-Type': 'application/json',
       'X-Client-Auth': 'bearer',
       'User-Agent': 'AiraPayEmployeeFlutter/1.0',
     };

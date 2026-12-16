@@ -56,13 +56,23 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadStatus() async {
-    final ver = await widget.updater.getInstalledVersion();
-    final savedChannel = await widget.updater.getChannel();
-    final cam = await Permission.camera.status;
-    final loc = await Permission.locationWhenInUse.status;
-    final gps = await Geolocator.isLocationServiceEnabled();
-    final wifi = await widget.attendance.captureWifiHardware();
-    final dash = await widget.attendance.getDashboard().catchError((_) => <String, dynamic>{});
+    final results = await Future.wait<dynamic>([
+      widget.updater.getInstalledVersion(),
+      widget.updater.getChannel(),
+      Permission.camera.status,
+      Permission.locationWhenInUse.status,
+      Geolocator.isLocationServiceEnabled(),
+      widget.attendance.captureWifiHardware(),
+      widget.attendance.getDashboard().catchError((_) => <String, dynamic>{}),
+    ]);
+
+    final ver = results[0] as String;
+    final savedChannel = results[1] as String;
+    final cam = results[2] as PermissionStatus;
+    final loc = results[3] as PermissionStatus;
+    final gps = results[4] as bool;
+    final wifi = results[5] as WifiHardwareSnapshot;
+    final dash = results[6] as Map<String, dynamic>;
     final hasPk = (dash['security'] as Map<String, dynamic>?)?['hasPasskey'] == true;
 
     if (!mounted) return;

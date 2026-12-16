@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import L from "leaflet";
+import "leaflet/dist/leaflet.css";
 import { AlertTriangle, CheckCircle2, Layers, Loader2, LocateFixed, MapPin, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { officeConfigService, type PlaceSearchResult } from "@/services/officeConfigService";
 import {

@@ -36,7 +36,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _load();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool forceRefresh = false}) async {
     if (_data == null) {
       final cached = await widget.attendance.getCachedDashboard();
       if (cached != null && mounted) {
@@ -58,7 +58,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
 
     try {
-      final res = await widget.attendance.getDashboard();
+      final res = await widget.attendance.getDashboard(forceRefresh: forceRefresh);
       if (mounted) {
         setState(() {
           _data = res;
@@ -175,7 +175,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 : 'Belum Absen Masuk';
 
     return RefreshIndicator.adaptive(
-      onRefresh: _load,
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [

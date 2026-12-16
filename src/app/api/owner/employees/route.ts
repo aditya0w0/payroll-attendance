@@ -119,20 +119,14 @@ export async function POST(req: NextRequest) {
     const employeeId = result.data.employeeId?.trim() || `EMP-${suffix.toUpperCase()}`;
     const username = result.data.username?.trim().toLowerCase() || `${slugBase}.${suffix}`;
     const email = result.data.email?.trim().toLowerCase() || `${username}@employee.airapay.internal`;
-    const initialPassword =
-      result.data.initialPassword || crypto.randomBytes(24).toString("base64url");
+    const explicitPassword = result.data.initialPassword;
 
-    // Verify shiftId belongs to caller's tenant (prevents cross-tenant FK binding)
-    const validShift = await prisma.shift.findFirst({
-      where: { id: shiftId, organizationId: orgId },
-      select: { id: true },
-    });
-    if (!validShift) {
-      return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
-    }
-
-    // Check existing email or username globally, and employeeId scoped to this organization
-    const [existingAccount, existingTenantCode] = await Promise.all([
+    // Parallelize shift ownership verification + uniqueness checks in 1 DB wave
+    const [validShift, existingAccount, existingTenantCode] = await Promise.all([
+      prisma.shift.findFirst({
+        where: { id: shiftId, organizationId: orgId },
+        select: { id: true },
+      }),
       prisma.user.findFirst({
         where: {
           OR: [
@@ -151,6 +145,10 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
+    if (!validShift) {
+      return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
+    }
+
     if (existingAccount || existingTenantCode) {
       return NextResponse.json(
         { error: "An employee with this email, username, or Employee ID already exists." },
@@ -158,7 +156,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const passwordHash = await bcrypt.hash(initialPassword, 10);
+    const passwordHash = explicitPassword
+      ? await bcrypt.hash(explicitPassword, 10)
+      : "$2a$10$passwordless.device.bound.placeholder.hash.disabled.x";
 
     const { newEmployee, pairingCode } = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({

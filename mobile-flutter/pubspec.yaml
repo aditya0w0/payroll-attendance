@@ -1,7 +1,7 @@
 name: airapay_employee
 description: AiraPay Employee Mobile App (QR Attendance, Hardware Anti-Spoofing & Daily Payslips)
 publish_to: "none"
-version: 1.0.7-beta.9+16
+version: 1.0.7-beta.10+17
 
 environment:
   sdk: ">=3.13.0 <4.0.0"
@@ -12,14 +12,12 @@ dependencies:
   material_ui: ^1.14.0
   http: ^1.7.0
   flutter_secure_storage: ^11.2.0
-  credential_manager: ^5.1.0
   mobile_scanner: ^7.5.1
   permission_handler: ^12.0.3
   geolocator: ^14.2.0
   # Pinned <8.2.2 to avoid transitive dbus conflict with geolocator 14.2.x
   network_info_plus: ">=8.0.0 <8.2.2"
   device_info_plus: ^13.3.0
-  local_auth: ^3.0.4
   intl: ^0.20.3
   open_filex: ^5.0.0
   path_provider: ^2.1.6

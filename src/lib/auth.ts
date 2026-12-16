@@ -1,10 +1,10 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { prisma } from "./db";
-import { recordAuditLog } from "./audit";
 
 export const SESSION_COOKIE_NAME = "payroll_auth_token";
 export const SESSION_TTL_DAYS = 30;
+const SESSION_COOKIE_REGEX = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`);
 
 /**
  * Creates an authoritative server-side session and sets secure HTTP-only cookie.
@@ -78,7 +78,7 @@ export async function getCurrentUser(
     if (req) {
       const cookieHeader = req.headers.get("cookie");
       if (cookieHeader) {
-        const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+        const match = cookieHeader.match(SESSION_COOKIE_REGEX);
         if (match) {
           token = decodeURIComponent(match[1]);
         }
@@ -235,7 +235,7 @@ export async function destroySession(req?: Request): Promise<boolean> {
       if (!token) {
         const cookieHeader = req.headers.get("cookie");
         if (cookieHeader) {
-          const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+          const match = cookieHeader.match(SESSION_COOKIE_REGEX);
           if (match) token = decodeURIComponent(match[1]);
         }
       }
@@ -378,6 +378,7 @@ export async function enforceSingleDevicePolicy(
       },
     });
 
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: user.id,
       actorRole: "EMPLOYEE",

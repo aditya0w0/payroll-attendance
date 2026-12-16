@@ -130,7 +130,10 @@ fn pick_installer_url(assets: &[GitHubAsset], platform_key: &str, html_url: Opti
     exact.map(|a| a.browser_download_url.clone()).or(html_url)
 }
 
-async fn resolve_channel_release(channel: &str) -> AppResult<Option<ResolvedRelease>> {
+async fn resolve_channel_release(
+    channel: &str,
+    skip_manifest_if_not_newer_than: Option<&str>,
+) -> AppResult<Option<ResolvedRelease>> {
     let client = Client::builder()
         .connect_timeout(Duration::from_secs(6))
         .timeout(Duration::from_secs(12))
@@ -189,20 +192,27 @@ async fn resolve_channel_release(channel: &str) -> AppResult<Option<ResolvedRele
     let mut can_auto_install = false;
     let mut manifest_url: Option<String> = None;
 
-    if let Some(asset) = manifest_asset {
-        if let Ok(m_resp) = client.get(&asset.browser_download_url).send().await {
-            if m_resp.status().is_success() {
-                if let Ok(json_val) = m_resp.json::<Value>().await {
-                    let has_platform = json_val
-                        .get("platforms")
-                        .and_then(|p| p.get(platform_key))
-                        .and_then(|entry| entry.get("signature"))
-                        .and_then(|s| s.as_str())
-                        .map(|s| !s.trim().is_empty())
-                        .unwrap_or(false);
-                    if has_platform {
-                        can_auto_install = true;
-                        manifest_url = Some(asset.browser_download_url.clone());
+    let should_fetch_manifest = match skip_manifest_if_not_newer_than {
+        Some(cur) => compare_semver(&version, cur) == Ordering::Greater,
+        None => true,
+    };
+
+    if should_fetch_manifest {
+        if let Some(asset) = manifest_asset {
+            if let Ok(m_resp) = client.get(&asset.browser_download_url).send().await {
+                if m_resp.status().is_success() {
+                    if let Ok(json_val) = m_resp.json::<Value>().await {
+                        let has_platform = json_val
+                            .get("platforms")
+                            .and_then(|p| p.get(platform_key))
+                            .and_then(|entry| entry.get("signature"))
+                            .and_then(|s| s.as_str())
+                            .map(|s| !s.trim().is_empty())
+                            .unwrap_or(false);
+                        if has_platform {
+                            can_auto_install = true;
+                            manifest_url = Some(asset.browser_download_url.clone());
+                        }
                     }
                 }
             }
@@ -230,7 +240,7 @@ pub async fn update_check(
     let current_version = app.package_info().version.to_string();
     let resolved_channel = normalize_channel(channel);
 
-    let Some(latest) = resolve_channel_release(resolved_channel).await? else {
+    let Some(latest) = resolve_channel_release(resolved_channel, Some(&current_version)).await? else {
         return Ok(UpdateInfo {
             available: false,
             current_version,
@@ -277,7 +287,7 @@ pub async fn update_download_and_install(
     channel: Option<String>,
 ) -> AppResult<bool> {
     let resolved_channel = normalize_channel(channel);
-    let Some(latest) = resolve_channel_release(resolved_channel).await? else {
+    let Some(latest) = resolve_channel_release(resolved_channel, None).await? else {
         return Ok(false);
     };
 

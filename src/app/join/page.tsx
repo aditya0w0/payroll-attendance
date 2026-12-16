@@ -1,16 +1,10 @@
 import Link from "next/link";
-import { CopyJoinCodeButton } from "./CopyJoinCodeButton";
+import { Suspense } from "react";
+import { JoinCodeCard } from "./JoinCodeCard";
 
 const RELEASES_URL = "https://github.com/aditya0w0/airapay-releases/releases";
 
-export default async function JoinHandoffPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ code?: string }>;
-}) {
-  const params = await searchParams;
-  const rawCode = (params.code || "").trim().toUpperCase().replace(/[^A-Z0-9-]/g, "").slice(0, 32);
-
+export default function JoinHandoffPage() {
   return (
     <div className="min-h-screen flex flex-col justify-between p-6 sm:p-12 max-w-xl mx-auto">
       <header className="flex justify-between items-center py-4 border-b border-black/10 dark:border-white/15">
@@ -35,19 +29,9 @@ export default async function JoinHandoffPage({
           </p>
         </div>
 
-        {rawCode ? (
-          <div className="rounded-2xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#1c1c1e] p-5 flex items-center justify-between gap-4">
-            <div className="min-w-0">
-              <div className="text-[11px] uppercase tracking-wider text-[#59595e] dark:text-[#aeaeb2] font-medium">
-                Kode Gabung Toko
-              </div>
-              <div className="text-xl font-bold font-mono tracking-wider text-[#0062c4] dark:text-[#409cff] mt-0.5 truncate">
-                {rawCode}
-              </div>
-            </div>
-            <CopyJoinCodeButton code={rawCode} />
-          </div>
-        ) : null}
+        <Suspense fallback={null}>
+          <JoinCodeCard />
+        </Suspense>
 
         <div className="rounded-2xl border border-black/15 dark:border-white/15 bg-white dark:bg-[#1c1c1e] p-5 space-y-3 text-sm text-[#59595e] dark:text-[#aeaeb2]">
           <h2 className="font-semibold text-[#1d1d1f] dark:text-[#f5f5f7]">Langkah Bergabung</h2>

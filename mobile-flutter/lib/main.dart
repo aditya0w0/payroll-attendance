@@ -20,6 +20,9 @@ class AiraPayEmployeeApp extends StatefulWidget {
 }
 
 class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
+  static final ThemeData _lightTheme = buildAppleHigTheme(Brightness.light);
+  static final ThemeData _darkTheme = buildAppleHigTheme(Brightness.dark);
+
   final ApiClient _api = ApiClient();
   late final AuthService _auth = AuthService(_api);
   late final AttendanceService _attendance = AttendanceService(_api);
@@ -56,8 +59,8 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
       title: 'AiraPay',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
-      theme: buildAppleHigTheme(Brightness.light),
-      darkTheme: buildAppleHigTheme(Brightness.dark),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
       builder: (context, child) {
         if (child == null) return const SizedBox.shrink();
         return MaterialUiCompatibilityBridge(child: child);
