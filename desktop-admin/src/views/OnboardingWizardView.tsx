@@ -551,7 +551,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                 {/* Center Scan Indicator */}
                 <div className="flex flex-col items-center justify-center gap-1 text-subtle">
                   <div className="flex items-center gap-1">
-                    <span className="w-2 h-2 rounded-full bg-accent/40" />
+                    <span className="w-2 h-2 rounded-full bg-accent opacity-40" />
                     <span className="w-2 h-2 rounded-full bg-accent" />
                   </div>
                   <span className="text-[10px] font-semibold tracking-wider uppercase">SCAN</span>

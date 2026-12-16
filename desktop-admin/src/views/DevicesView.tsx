@@ -115,7 +115,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
     try {
       await fn();
       await load();
-      showToast(t.app.save, "success");
+      showToast(isId ? "Perubahan tersimpan." : "Changes saved.", "success");
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -130,7 +130,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
       await pendingConfirm.run();
       setPendingConfirm(null);
       await load();
-      showToast(t.app.save, "success");
+      showToast(isId ? "Perubahan tersimpan." : "Changes saved.", "success");
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -337,6 +337,18 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
                               ? isId
                                 ? "Permintaan Reset Perangkat"
                                 : "Device Reset Request"
+                              : r.status === "APPROVED"
+                              ? isId
+                                ? "Disetujui"
+                                : "Approved"
+                              : r.status === "REJECTED"
+                              ? isId
+                                ? "Ditolak"
+                                : "Rejected"
+                              : r.status === "USED"
+                              ? isId
+                                ? "Terpakai"
+                                : "Used"
                               : r.status}
                           </Badge>
                           <span className="text-[11.5px] text-subtle tabular-nums">

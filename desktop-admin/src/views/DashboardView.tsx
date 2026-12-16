@@ -25,6 +25,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
   const { t, locale } = usePreferences();
   const isId = locale === "id";
   const [range, setRange] = useState<"7d" | "30d">("7d");
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [data, setData] = useState<AttendanceAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -68,21 +69,6 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
 
   return (
     <div className="space-y-5">
-      <div className="flex items-center justify-between gap-4">
-        <div className="text-[12px] text-muted">
-          {t.dashboard.title}
-        </div>
-        <SegmentedControl
-          size="sm"
-          value={range}
-          onChange={setRange}
-          options={[
-            { value: "7d", label: t.dashboard.range7d },
-            { value: "30d", label: t.dashboard.range30d },
-          ]}
-        />
-      </div>
-
       {error && <ErrorBanner message={error} onRetry={load} retryLabel={t.app.retry} />}
 
       {/* KPI Strip */}
@@ -116,36 +102,124 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
 
       {/* Attendance Trend Bar Chart */}
       <Card>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-[14px] font-semibold tracking-tight">{t.dashboard.trendTitle}</h2>
-          <span className="text-[11px] text-muted tabular-nums">
-            {series.length} {range === "7d" ? t.dashboard.range7d : t.dashboard.range30d}
-          </span>
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
+          <div>
+            <h2 className="text-[14px] font-semibold tracking-tight">{t.dashboard.trendTitle}</h2>
+            {hoveredIdx !== null && series[hoveredIdx] ? (
+              <p className="text-[12px] text-muted tabular-nums mt-0.5">
+                <span className="font-medium text-ink">{series[hoveredIdx].label}</span>
+                {" · "}
+                {Math.round(series[hoveredIdx].attendanceRate)}%
+                {" · "}
+                {series[hoveredIdx].presentCount} {isId ? "hadir" : "present"}
+                {series[hoveredIdx].lateCount > 0
+                  ? `, ${series[hoveredIdx].lateCount} ${isId ? "telat" : "late"}`
+                  : ""}
+              </p>
+            ) : (
+              <p className="text-[12px] text-muted tabular-nums mt-0.5">
+                {range === "7d"
+                  ? isId
+                    ? "7 hari terakhir"
+                    : "Last 7 days"
+                  : isId
+                  ? "30 hari terakhir"
+                  : "Last 30 days"}
+              </p>
+            )}
+          </div>
+          <SegmentedControl
+            size="sm"
+            value={range}
+            onChange={(next) => {
+              setHoveredIdx(null);
+              setRange(next);
+            }}
+            options={[
+              { value: "7d", label: t.dashboard.range7d },
+              { value: "30d", label: t.dashboard.range30d },
+            ]}
+          />
         </div>
         {series.length === 0 ? (
           <EmptyState title={t.app.noData} />
         ) : (
-          <div className="h-52 xl:h-64 flex items-end gap-2 pt-4">
-            {series.map((pt) => {
-              const heightPct = Math.max(4, Math.min(100, Math.round(pt.attendanceRate)));
-              return (
-                <div
-                  key={pt.date}
-                  className="flex-1 flex flex-col items-center gap-1.5 group min-w-0"
-                  title={`${pt.label}: ${Math.round(pt.attendanceRate)}% (${pt.presentCount} present, ${pt.lateCount} late)`}
-                >
-                  <div className="w-full h-40 xl:h-52 flex items-end justify-center">
-                    <div
-                      style={{ height: `${heightPct}%` }}
-                      className="w-full max-w-[32px] rounded-t-md bg-accent/85 group-hover:bg-accent transition-all"
-                    />
-                  </div>
-                  <span className="text-[10px] text-subtle truncate max-w-full tabular-nums">
-                    {pt.label}
+          <div className="relative pt-2">
+            {/* Subtle Y-axis reference lines (100%, 50%, 0%) */}
+            <div className="pointer-events-none absolute inset-x-0 top-2 bottom-7 flex flex-col justify-between">
+              {[100, 50, 0].map((mark) => (
+                <div key={mark} className="flex items-center gap-2">
+                  <span className="w-8 text-right text-[10px] text-subtle tabular-nums shrink-0">
+                    {mark}%
                   </span>
+                  <div className="flex-1 border-t border-dashed border-separator" />
                 </div>
-              );
-            })}
+              ))}
+            </div>
+
+            <div className="pl-10 h-52 xl:h-60 flex items-end gap-1.5 sm:gap-2.5">
+              {series.map((pt, idx) => {
+                const rate = Math.max(0, Math.min(100, Math.round(pt.attendanceRate)));
+                const hasData = pt.presentCount > 0 || rate > 0;
+                const barHeightPct = hasData ? Math.max(10, rate) : 0;
+                const isHovered = hoveredIdx === idx;
+                const showTickLabel =
+                  series.length <= 10 ||
+                  idx === 0 ||
+                  idx === series.length - 1 ||
+                  idx % 5 === 0;
+
+                return (
+                  <button
+                    key={pt.date || idx}
+                    type="button"
+                    onMouseEnter={() => setHoveredIdx(idx)}
+                    onMouseLeave={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+                    onFocus={() => setHoveredIdx(idx)}
+                    onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+                    aria-label={`${pt.label}: ${rate}% (${pt.presentCount} ${isId ? "hadir" : "present"})`}
+                    className="flex-1 h-full flex flex-col items-center justify-end gap-2 min-w-0 cursor-pointer focus:outline-none group"
+                  >
+                    <div className="relative w-full flex-1 flex flex-col items-center justify-end">
+                      {hasData && (series.length <= 10 || isHovered) && (
+                        <span className="mb-1 text-[10.5px] font-semibold text-ink tabular-nums">
+                          {pt.presentCount}
+                        </span>
+                      )}
+                      {hasData ? (
+                        <div
+                          style={{ height: `${barHeightPct}%` }}
+                          className={`w-full ${
+                            series.length > 14 ? "max-w-[16px]" : "max-w-[36px]"
+                          } rounded-t-[6px] transition-all duration-150 ${
+                            isHovered ? "bg-accent-hover shadow-sm" : "bg-accent"
+                          }`}
+                        />
+                      ) : (
+                        <div
+                          className={`w-full ${
+                            series.length > 14 ? "max-w-[16px]" : "max-w-[36px]"
+                          } h-[3px] rounded-full transition-colors ${
+                            isHovered ? "bg-muted" : "bg-pill"
+                          }`}
+                        />
+                      )}
+                    </div>
+                    <span
+                      className={`h-4 text-[10px] tabular-nums truncate max-w-full transition-colors ${
+                        isHovered
+                          ? "text-ink font-semibold"
+                          : showTickLabel
+                          ? "text-subtle"
+                          : "text-transparent"
+                      }`}
+                    >
+                      {pt.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         )}
       </Card>

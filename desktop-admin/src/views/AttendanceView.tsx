@@ -37,6 +37,36 @@ function initialsOf(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
+function getTodayJakartaDateStr(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function isoToJakartaHHMM(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  return dt.toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function jakartaDateTimeToIso(shiftDate: string, hhmm: string): string | undefined {
+  const clean = hhmm.trim();
+  if (!clean) return undefined;
+  if (/^\d{2}:\d{2}$/.test(clean) && /^\d{4}-\d{2}-\d{2}$/.test(shiftDate)) {
+    return `${shiftDate}T${clean}:00+07:00`;
+  }
+  return clean;
+}
+
 export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
@@ -100,18 +130,22 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
     };
   }, [load]);
 
+  const todayJakarta = useMemo(() => getTodayJakartaDateStr(), [records.length]);
+
   const pendingApprovals = useMemo(
     () =>
       records.filter(
-        (r) => r.status === "EXCEPTION" || (r.status === "CHECKED_IN" && !r.checkOutTime)
+        (r) =>
+          r.status === "EXCEPTION" ||
+          (r.status === "CHECKED_IN" && !r.checkOutTime && r.shiftDate < todayJakarta)
       ),
-    [records]
+    [records, todayJakarta]
   );
 
   const openCorrect = (rec: AttendanceRecordItem) => {
     setCorrecting(rec);
-    setCheckInTime(rec.checkInTime);
-    setCheckOutTime(rec.checkOutTime ?? "");
+    setCheckInTime(isoToJakartaHHMM(rec.checkInTime));
+    setCheckOutTime(isoToJakartaHHMM(rec.checkOutTime));
     setStatus(rec.status);
     setEarlyApproved(false);
     setReason("");
@@ -124,8 +158,8 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
     try {
       await attendanceService.correct({
         recordId: correcting.id,
-        checkInTime: checkInTime.trim() || undefined,
-        checkOutTime: checkOutTime.trim() || undefined,
+        checkInTime: jakartaDateTimeToIso(correcting.shiftDate, checkInTime),
+        checkOutTime: jakartaDateTimeToIso(correcting.shiftDate, checkOutTime),
         status,
         earlyCheckOutApproved: earlyApproved,
         correctionReason: reason.trim(),
@@ -172,7 +206,10 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
       };
     }
     if (rec.status === "CHECKED_IN" && !rec.checkOutTime) {
-      return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "purple" };
+      if (rec.shiftDate < todayJakarta) {
+        return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "orange" };
+      }
+      return { label: isId ? "Sedang Bekerja" : "Working", tone: "blue" };
     }
     return { label: isId ? "Perlu Tinjauan" : "Exception", tone: "red" };
   };
@@ -365,26 +402,30 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
           </>
         }
       >
-        <form id="correct-att-form" onSubmit={handleCorrect} className="space-y-3">
-          <div>
-            <label className="block text-[12px] font-medium mb-1">
-              {t.attendance.checkInTime}
-            </label>
-            <input
-              className="hig-input font-mono text-[12px]"
-              value={checkInTime}
-              onChange={(e) => setCheckInTime(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium mb-1">
-              {t.attendance.checkOutTime}
-            </label>
-            <input
-              className="hig-input font-mono text-[12px]"
-              value={checkOutTime}
-              onChange={(e) => setCheckOutTime(e.target.value)}
-            />
+        <form id="correct-att-form" onSubmit={handleCorrect} className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isId ? "Jam Masuk (WIB)" : "Check-In (WIB)"}
+              </label>
+              <input
+                type="time"
+                className="hig-input tabular-nums"
+                value={checkInTime}
+                onChange={(e) => setCheckInTime(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isId ? "Jam Pulang (WIB)" : "Check-Out (WIB)"}
+              </label>
+              <input
+                type="time"
+                className="hig-input tabular-nums"
+                value={checkOutTime}
+                onChange={(e) => setCheckOutTime(e.target.value)}
+              />
+            </div>
           </div>
           <div>
             <label className="block text-[12px] font-medium mb-1">{t.app.status}</label>
@@ -393,10 +434,10 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
               value={status}
               onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
             >
-              <option value="CHECKED_IN">CHECKED_IN</option>
-              <option value="COMPLETED">COMPLETED</option>
-              <option value="LATE_COMPLETED">LATE_COMPLETED</option>
-              <option value="EXCEPTION">EXCEPTION</option>
+              <option value="CHECKED_IN">{isId ? "Sedang Bekerja" : "Checked In"}</option>
+              <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
+              <option value="LATE_COMPLETED">{isId ? "Terlambat" : "Late Completed"}</option>
+              <option value="EXCEPTION">{isId ? "Perlu Tinjauan" : "Exception"}</option>
             </select>
           </div>
           <div className="flex items-center justify-between py-1">
@@ -405,13 +446,14 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
           </div>
           <div>
             <label className="block text-[12px] font-medium mb-1">
-              {t.attendance.correctionReason}
+              {isId ? "Alasan Koreksi" : "Correction Reason"}
             </label>
             <input
               className="hig-input"
               minLength={5}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              placeholder={isId ? "Contoh: Lupa scan pulang saat tutup toko" : "e.g. Forgot to scan out at closing"}
               required
             />
           </div>

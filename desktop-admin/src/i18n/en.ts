@@ -287,7 +287,7 @@ export const en = {
     step2FormulaHeader: "Real-Time Calculation",
     step2LatePrefix: "Late",
     step2DeductionPrefix: "Deduction",
-    step2NoDeduction: "Within grace period — Rp0 deduction",
+    step2NoDeduction: "Within grace period, Rp0 deduction",
     step2EarlyTitle: "Enable Early Check-Out Deduction",
     step2EarlyDesc: "If an employee scans out before their shift ends, deductions are tracked proportionally.",
     step3Title: "QR Kiosk ↔ Employee Mobile",

@@ -289,7 +289,7 @@ export const id: { [K in keyof TranslationKeys]: Record<string, unknown> } & Tra
     step2FormulaHeader: "Hasil Perhitungan Real-Time",
     step2LatePrefix: "Telat",
     step2DeductionPrefix: "Potongan",
-    step2NoDeduction: "Masih dalam toleransi — Potongan Rp0",
+    step2NoDeduction: "Masih dalam toleransi, potongan Rp0",
     step2EarlyTitle: "Aktifkan Potongan Pulang Cepat",
     step2EarlyDesc: "Jika karyawan scan keluar sebelum jadwal shift berakhir, potongan otomatis dihitung proporsional.",
     step3Title: "Kiosk QR ↔ Mobile Karyawan",

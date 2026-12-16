@@ -538,36 +538,86 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
       <Sheet
         open={Boolean(adjTarget)}
         onClose={() => setAdjTargetId(null)}
-        title={isId ? "Atur Gaji & Bonus" : "Manage Pay & Bonus"}
+        title={isId ? "Kompensasi & Bonus" : "Pay & Bonus"}
         subtitle={adjTarget ? `${adjTarget.fullName} · ${periodLabel}` : undefined}
         footer={
-          <Button variant="secondary" onClick={() => setAdjTargetId(null)}>
-            {t.app.close}
-          </Button>
+          <div className="flex items-center justify-end gap-2 w-full">
+            <Button variant="secondary" onClick={() => setAdjTargetId(null)}>
+              {t.app.close}
+            </Button>
+            {compTab === "salary" ? (
+              <Button
+                type="submit"
+                form="salary-bank-form"
+                variant="primary"
+                loading={savingSalary}
+              >
+                {isId ? "Simpan Gaji & Rekening" : "Save Salary & Bank"}
+              </Button>
+            ) : (
+              !data?.isFinalized && (
+                <Button
+                  type="submit"
+                  form="add-adjustment-form"
+                  variant="primary"
+                  loading={savingAdj}
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{isId ? "Tambah Item" : "Add Item"}</span>
+                </Button>
+              )
+            )}
+          </div>
         }
       >
         {adjTarget && (
           <div className="space-y-4">
-            <div className="grid grid-cols-1">
-              <SegmentedControl
-                size="sm"
-                value={compTab}
-                onChange={setCompTab}
-                options={[
-                  {
-                    value: "bonus",
-                    label: isId ? "Bonus & Potongan" : "Bonus & Deductions",
-                  },
-                  {
-                    value: "salary",
-                    label: isId ? "Gaji Pokok & Rekening" : "Base Salary & Bank",
-                  },
-                ]}
-              />
+            {/* Compact Compensation Context Strip */}
+            <div className="grid grid-cols-3 gap-2.5 rounded-xl bg-surface-alt border border-separator px-3.5 py-3">
+              <div>
+                <div className="text-[11px] text-muted">
+                  {isId ? "Gaji Harian" : "Daily Rate"}
+                </div>
+                <div className="text-[13.5px] font-semibold tabular-nums text-ink mt-0.5">
+                  {formatIdr(adjTarget.dailySalary)}
+                </div>
+              </div>
+              <div>
+                <div className="text-[11px] text-muted">
+                  {isId ? "Kehadiran" : "Attendance"}
+                </div>
+                <div className="text-[13.5px] font-semibold tabular-nums text-ink mt-0.5">
+                  {adjTarget.completedDays} {isId ? "hari" : "days"}
+                </div>
+              </div>
+              <div className="text-right">
+                <div className="text-[11px] text-muted">
+                  {isId ? "Total Bersih" : "Net Pay"}
+                </div>
+                <div className="text-[13.5px] font-semibold tabular-nums text-success mt-0.5">
+                  {formatIdr(adjTarget.netEarnings)}
+                </div>
+              </div>
             </div>
 
+            <SegmentedControl
+              size="sm"
+              value={compTab}
+              onChange={setCompTab}
+              options={[
+                {
+                  value: "bonus",
+                  label: isId ? "Bonus & Potongan" : "Bonus & Deductions",
+                },
+                {
+                  value: "salary",
+                  label: isId ? "Gaji Pokok & Rekening" : "Base Salary & Bank",
+                },
+              ]}
+            />
+
             {compTab === "salary" ? (
-              <form onSubmit={saveSalaryAndBank} className="space-y-3.5">
+              <form id="salary-bank-form" onSubmit={saveSalaryAndBank} className="space-y-3.5">
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="block text-[12px] font-medium mb-1.5">
@@ -616,12 +666,6 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                     placeholder="BCA 1234567890"
                   />
                 </div>
-
-                <div className="flex justify-end pt-1">
-                  <Button type="submit" variant="primary" size="sm" loading={savingSalary}>
-                    <span>{isId ? "Simpan Gaji & Rekening" : "Save Salary & Bank"}</span>
-                  </Button>
-                </div>
               </form>
             ) : data?.isFinalized ? (
               <p className="text-[12.5px] text-muted py-2">
@@ -631,22 +675,36 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
               </p>
             ) : (
               <>
-                <form onSubmit={addAdjustment} className="space-y-3">
-                  <SegmentedControl
-                    size="sm"
-                    value={adjKind}
-                    onChange={setAdjKind}
-                    options={[
-                      {
-                        value: "bonus",
-                        label: isId ? "Bonus / THR (+)" : "Bonus / Allowance (+)",
-                      },
-                      {
-                        value: "deduction",
-                        label: isId ? "Kasbon / Potongan (-)" : "Advance / Deduction (-)",
-                      },
-                    ]}
-                  />
+                <form id="add-adjustment-form" onSubmit={addAdjustment} className="space-y-3">
+                  <div>
+                    <label className="block text-[12px] font-medium mb-1.5">
+                      {isId ? "Jenis Penyesuaian" : "Adjustment Type"}
+                    </label>
+                    <div className="grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAdjKind("bonus")}
+                        className={`h-9 rounded-[10px] border text-[12.5px] font-medium transition-colors cursor-pointer ${
+                          adjKind === "bonus"
+                            ? "bg-success-tint border-success text-success"
+                            : "bg-surface border-line text-muted hover:text-ink"
+                        }`}
+                      >
+                        {isId ? "+ Bonus / THR" : "+ Bonus / Allowance"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAdjKind("deduction")}
+                        className={`h-9 rounded-[10px] border text-[12.5px] font-medium transition-colors cursor-pointer ${
+                          adjKind === "deduction"
+                            ? "bg-warning-tint border-warning text-warning"
+                            : "bg-surface border-line text-muted hover:text-ink"
+                        }`}
+                      >
+                        {isId ? "- Kasbon / Potongan" : "- Advance / Deduction"}
+                      </button>
+                    </div>
+                  </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
@@ -660,7 +718,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                         placeholder={
                           adjKind === "bonus"
                             ? isId
-                              ? "Contoh: Bonus Target / THR"
+                              ? "Contoh: Bonus Target"
                               : "e.g. Sales Bonus"
                             : isId
                             ? "Contoh: Kasbon Minggu 2"
@@ -685,21 +743,20 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                       />
                     </div>
                   </div>
-
-                  <div className="flex justify-end">
-                    <Button type="submit" variant="primary" size="sm" loading={savingAdj}>
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>{isId ? "Tambahkan" : "Add Item"}</span>
-                    </Button>
-                  </div>
                 </form>
 
-                {(adjTarget.adjustments ?? []).length > 0 && (
-                  <div className="pt-3 border-t border-separator space-y-2">
-                    <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
-                      {isId ? "Item Aktif Bulan Ini" : "Active Adjustments"}
+                <div className="pt-3 border-t border-separator space-y-2">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
+                    {isId ? "Item Bulan Ini" : "Items This Month"}
+                  </div>
+                  {(adjTarget.adjustments ?? []).length === 0 ? (
+                    <div className="text-[12.5px] text-muted py-1">
+                      {isId
+                        ? "Belum ada bonus atau potongan tambahan."
+                        : "No bonuses or deductions added yet."}
                     </div>
-                    {(adjTarget.adjustments ?? []).map((item) => (
+                  ) : (
+                    (adjTarget.adjustments ?? []).map((item) => (
                       <div
                         key={item.id}
                         className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-surface-alt border border-separator"
@@ -718,16 +775,17 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                           <button
                             type="button"
                             onClick={() => void removeAdjustment(item.id)}
-                            className="p-1 rounded-md text-subtle hover:text-danger"
+                            className="p-1 rounded-md text-subtle hover:text-danger cursor-pointer"
+                            aria-label={t.app.delete}
                             title={t.app.delete}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
-                    ))}
-                  </div>
-                )}
+                    ))
+                  )}
+                </div>
               </>
             )}
           </div>

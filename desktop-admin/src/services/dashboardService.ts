@@ -24,15 +24,22 @@ export class DashboardService {
     const rosterList: Array<Record<string, any>> = Array.isArray(raw?.employeeRoster)
       ? raw.employeeRoster
       : [];
-    const todayStr: string = raw?.endDate || dailyTrends[dailyTrends.length - 1]?.date || "";
-    const todayTrend = dailyTrends.find((d) => d.date === todayStr) || dailyTrends[dailyTrends.length - 1];
+    const todayStr: string =
+      raw?.endDate ||
+      dailyTrends[dailyTrends.length - 1]?.rawDate ||
+      dailyTrends[dailyTrends.length - 1]?.date ||
+      "";
+    const todayTrend =
+      dailyTrends.find((d) => d.rawDate === todayStr || d.date === todayStr) ||
+      dailyTrends[dailyTrends.length - 1];
 
     const dailySeries = dailyTrends.map((d) => {
       const present = Number(d.hadir ?? 0) + Number(d.terlambat ?? 0);
       const scheduled = Number(d.scheduled ?? 0);
-      const rate = scheduled > 0 ? (present / scheduled) * 100 : 0;
+      const denom = scheduled > 0 ? scheduled : present > 0 ? Math.max(present, rosterList.length || 1) : 0;
+      const rate = denom > 0 ? Math.min(100, (present / denom) * 100) : 0;
       return {
-        date: String(d.date ?? ""),
+        date: String(d.rawDate ?? d.date ?? ""),
         label: String(d.label ?? d.date ?? ""),
         presentCount: present,
         onTimeCount: Number(d.hadir ?? 0),
@@ -59,7 +66,7 @@ export class DashboardService {
         employeeId: String(emp.employeeId ?? emp.id ?? ""),
         code: String(emp.employeeCode ?? emp.code ?? ""),
         fullName: String(emp.name ?? emp.fullName ?? ""),
-        shiftName: String(emp.shiftName ?? "—"),
+        shiftName: String(emp.shiftName ?? "-"),
         status,
         checkInTime: todayRec?.checkInTime ?? null,
         checkOutTime: todayRec?.checkOutTime ?? null,

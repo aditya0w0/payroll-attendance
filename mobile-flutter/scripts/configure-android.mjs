@@ -161,6 +161,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     private var pendingFidoResult: MethodChannel.Result? = null
     private var pendingFidoAction: String? = null
+    private var pendingFidoHadAllowList: Boolean = false
 
     private fun prefersDirectFido2(): Boolean {
         return getSharedPreferences(PREFS_NAME, MODE_PRIVATE).getBoolean(KEY_PREFER_FIDO2, false)
@@ -312,16 +313,11 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun handleGetPasskey(requestJson: String, result: MethodChannel.Result) {
-        val hasAllowList = try {
-            val arr = JSONObject(requestJson).optJSONArray("allowCredentials")
-            arr != null && arr.length() > 0
-        } catch (_: Throwable) {
-            false
-        }
-
-        // Fast path: if this device enrolled its passkey via Tier-2 GMS Fido2ApiClient (e.g. RedMagic OS),
-        // go straight to direct GMS FIDO2 signing when allowCredentials is present.
-        if (prefersDirectFido2() && hasAllowList && gmsStatusCode() == ConnectionResult.SUCCESS) {
+        // Primary on GMS devices: invoke Google Play Services Fido2ApiClient directly.
+        // On Android 14/15 OEM ROMs (e.g. RedMagic OS), AOSP CredentialManager.getCredential()
+        // intercepts the call and hangs on a "Sign in another way / View options" cross-device pill
+        // instead of throwing NoCredentialException, even when the passkey is already saved in GMS.
+        if (gmsStatusCode() == ConnectionResult.SUCCESS) {
             startFido2Sign(requestJson, result)
             return
         }
@@ -329,9 +325,6 @@ class MainActivity : FlutterFragmentActivity() {
         val credentialManager = CredentialManager.create(this)
         lifecycleScope.launch {
             try {
-                // Tier 1: Standard Android Jetpack Credential Manager
-                // preferImmediatelyAvailableCredentials=true prevents broken OEM ROMs from stalling
-                // on a useless "Use another device / USB" screen when no local AOSP passkey exists.
                 val option = GetPublicKeyCredentialOption(requestJson = requestJson)
                 val request = GetCredentialRequest.Builder()
                     .addCredentialOption(option)
@@ -353,19 +346,14 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             } catch (e: GetCredentialCancellationException) {
                 result.error("CANCELLED", e.errorMessage?.toString() ?: "Cancelled", buildDiagnostics(e, e.type))
+            } catch (e: NoCredentialException) {
+                result.error("NO_CREDENTIAL", e.errorMessage?.toString() ?: "No credential available", buildDiagnostics(e, e.type))
             } catch (e: GetCredentialException) {
-                // Tier 2: Direct GMS FIDO2 fallback for OEM ROMs whose AOSP CredentialManagerService returns empty
-                if (gmsStatusCode() == ConnectionResult.SUCCESS) {
-                    startFido2Sign(requestJson, result)
-                } else if (e is NoCredentialException) {
-                    result.error("NO_CREDENTIAL", e.errorMessage?.toString() ?: "No credential available", buildDiagnostics(e, e.type))
-                } else {
-                    result.error(
-                        "GET_ERROR",
-                        e.errorMessage?.toString() ?: e.localizedMessage ?: "Get credential failed",
-                        buildDiagnostics(e, e.type)
-                    )
-                }
+                result.error(
+                    "GET_ERROR",
+                    e.errorMessage?.toString() ?: e.localizedMessage ?: "Get credential failed",
+                    buildDiagnostics(e, e.type)
+                )
             } catch (e: Throwable) {
                 result.error("UNKNOWN", e.localizedMessage ?: e.toString(), buildDiagnostics(e))
             }
@@ -512,23 +500,18 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
 
-            if (allowList.isEmpty()) {
-                result.error(
-                    "NEEDS_IDENTIFIER",
-                    "Identitas akun diperlukan untuk memanggil Passkey perangkat ini",
-                    buildFidoDiagnostics("EMPTY_ALLOW_LIST", "fido2_sign")
-                )
-                return
-            }
-
             val builder = PublicKeyCredentialRequestOptions.Builder()
                 .setRpId(rpId)
                 .setChallenge(challengeBytes)
                 .setTimeoutSeconds(timeoutSec)
-                .setAllowList(allowList)
+
+            if (allowList.isNotEmpty()) {
+                builder.setAllowList(allowList)
+            }
 
             pendingFidoResult = result
             pendingFidoAction = "fido2_sign"
+            pendingFidoHadAllowList = allowList.isNotEmpty()
 
             Fido.getFido2ApiClient(this)
                 .getSignPendingIntent(builder.build())
@@ -572,8 +555,10 @@ class MainActivity : FlutterFragmentActivity() {
 
         val callback = pendingFidoResult
         val action = pendingFidoAction
+        val hadAllowList = pendingFidoHadAllowList
         pendingFidoResult = null
         pendingFidoAction = null
+        pendingFidoHadAllowList = false
         if (callback == null) return
 
         if (resultCode == Activity.RESULT_CANCELED) {
@@ -596,6 +581,8 @@ class MainActivity : FlutterFragmentActivity() {
                         val lower = errMsg.lowercase()
                         if (resp.errorCode == ErrorCode.NOT_ALLOWED_ERR && (lower.contains("cancel") || lower.contains("abort"))) {
                             callback.error("CANCELLED", errMsg, buildFidoDiagnostics(errCode, action))
+                        } else if (requestCode == REQ_FIDO2_SIGN && !hadAllowList && (resp.errorCode == ErrorCode.NOT_ALLOWED_ERR || lower.contains("no credential"))) {
+                            callback.error("NEEDS_IDENTIFIER", errMsg, buildFidoDiagnostics(errCode, action))
                         } else if (requestCode == REQ_FIDO2_SIGN && (resp.errorCode == ErrorCode.NOT_ALLOWED_ERR || lower.contains("no credential"))) {
                             callback.error("NO_CREDENTIAL", errMsg, buildFidoDiagnostics(errCode, action))
                         } else {

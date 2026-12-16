@@ -752,7 +752,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             <Button
               type="button"
               variant="ghost"
-              className="text-danger hover:bg-danger/10 hover:text-danger"
+              className="text-danger hover:bg-danger-tint hover:text-danger"
               onClick={() => {
                 if (editing) setConfirmDeleteTarget(editing);
               }}

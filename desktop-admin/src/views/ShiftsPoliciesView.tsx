@@ -64,12 +64,6 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   } | null>(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Interactive deduction simulator state
-  const [simRate, setSimRate] = useState("500");
-  const [simGrace, setSimGrace] = useState("10");
-  const [simLateMinutes, setSimLateMinutes] = useState(25);
-  const [simInitialized, setSimInitialized] = useState(false);
-
   // Shift modal state
   const [shiftSheetOpen, setShiftSheetOpen] = useState(false);
   const [editingShift, setEditingShift] = useState<ShiftItem | null>(null);
@@ -113,17 +107,6 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   useEffect(() => {
     load();
   }, [load, refreshSignal]);
-
-  useEffect(() => {
-    if (!simInitialized && policies.length > 0) {
-      const first = policies[0];
-      const perMinRate =
-        first.mode === "PER_HOUR" ? Math.round(first.rate / 60) : first.rate;
-      setSimRate(String(perMinRate));
-      setSimGrace(String(first.gracePeriodMinutes));
-      setSimInitialized(true);
-    }
-  }, [policies, simInitialized]);
 
   const toggleShiftDay = (code: number) => {
     const set = parseApplicableDays(applicableDays);
@@ -179,7 +162,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
       }
       setShiftSheetOpen(false);
       await load();
-      showToast(t.app.save, "success");
+      showToast(isId ? "Jadwal shift tersimpan." : "Shift saved.", "success");
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -250,7 +233,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
       }
       setPolicySheetOpen(false);
       await load();
-      showToast(t.app.save, "success");
+      showToast(isId ? "Aturan potongan tersimpan." : "Policy saved.", "success");
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -259,10 +242,13 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   };
 
   const selectedDaysSet = parseApplicableDays(applicableDays);
-  const parsedSimRate = Math.max(0, parseInt(simRate, 10) || 0);
-  const parsedSimGrace = Math.max(0, parseInt(simGrace, 10) || 0);
-  const billableLate = Math.max(0, simLateMinutes - parsedSimGrace);
-  const simulatedDeduction = billableLate * parsedSimRate;
+  const previewRate = Math.max(0, parseInt(policyRate, 10) || 0);
+  const previewGrace = Math.max(0, parseInt(policyGrace, 10) || 0);
+  const previewBillable = Math.max(0, 25 - previewGrace);
+  const previewDeduction =
+    policyMode === "PER_HOUR"
+      ? Math.round((previewBillable / 60) * previewRate)
+      : previewBillable * previewRate;
 
   return (
     <div className="space-y-5">
@@ -531,98 +517,6 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               );
             })
           )}
-
-          {/* Interactive Deduction Simulator Card (Mockup 6) */}
-          <Card className="space-y-4">
-            <div>
-              <h3 className="text-[15.5px] font-semibold tracking-tight text-ink">
-                {isId ? "Simulator Perhitungan Potongan" : "Deduction Calculation Simulator"}
-              </h3>
-              <p className="text-[12.5px] text-muted mt-0.5">
-                {isId
-                  ? "Uji rumus sebelum diterapkan ke seluruh tim"
-                  : "Test the formula before applying it across your team"}
-              </p>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="hig-label">
-                  {isId ? "Tarif / Menit (Rp)" : "Rate / Minute (IDR)"}
-                </label>
-                <input
-                  className="hig-input tabular-nums"
-                  type="number"
-                  min={0}
-                  step={100}
-                  value={simRate}
-                  onChange={(e) => setSimRate(e.target.value)}
-                />
-              </div>
-              <div>
-                <label className="hig-label">
-                  {isId ? "Toleransi (Menit)" : "Grace Period (Min)"}
-                </label>
-                <input
-                  className="hig-input tabular-nums"
-                  type="number"
-                  min={0}
-                  max={60}
-                  value={simGrace}
-                  onChange={(e) => setSimGrace(e.target.value)}
-                />
-              </div>
-            </div>
-
-            <div className="space-y-2 pt-1">
-              <div className="flex items-center justify-between text-[13px]">
-                <span className="text-muted font-medium">
-                  {isId ? "Contoh Keterlambatan" : "Sample Late Arrival"}
-                </span>
-                <span className="font-semibold text-accent tabular-nums">
-                  {simLateMinutes} {isId ? "menit" : "min"}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={60}
-                step={1}
-                value={simLateMinutes}
-                onChange={(e) => setSimLateMinutes(Number(e.target.value))}
-                className="hig-slider"
-              />
-            </div>
-
-            <div className="rounded-xl bg-surface-alt border border-separator p-4">
-              <div className="text-[12px] text-muted mb-1">
-                {isId ? "Hasil Simulasi Potongan:" : "Simulated Deduction Result:"}
-              </div>
-              {billableLate > 0 ? (
-                <div className="text-[14.5px] font-semibold text-ink tabular-nums">
-                  {isId
-                    ? `Telat ${simLateMinutes}m – Toleransi ${parsedSimGrace}m = ${billableLate}m × ${formatIdr(
-                        parsedSimRate
-                      )} = `
-                    : `Late ${simLateMinutes}m – Grace ${parsedSimGrace}m = ${billableLate}m × ${formatIdr(
-                        parsedSimRate
-                      )} = `}
-                  <span className="text-danger">
-                    {formatIdr(simulatedDeduction)}
-                  </span>
-                </div>
-              ) : (
-                <div className="text-[14.5px] font-semibold text-ink tabular-nums">
-                  {isId
-                    ? `Telat ${simLateMinutes}m masih dalam toleransi ${parsedSimGrace}m → `
-                    : `${simLateMinutes}m is within ${parsedSimGrace}m grace period → `}
-                  <span className="text-success">
-                    {formatIdr(0)} ({isId ? "Bebas Potongan" : "No Deduction"})
-                  </span>
-                </div>
-              )}
-            </div>
-          </Card>
         </div>
       )}
 
@@ -649,7 +543,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               className="hig-input"
               value={shiftName}
               onChange={(e) => setShiftName(e.target.value)}
-              placeholder={isId ? "Contoh: Shift Pagi — Operasional Buka" : "e.g. Morning Shift"}
+              placeholder={isId ? "Contoh: Shift Pagi" : "e.g. Morning Shift"}
               required
             />
           </div>
@@ -774,10 +668,10 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                 onChange={(e) => setPolicyMode(e.target.value as DeductionMode)}
               >
                 <option value="PER_MINUTE">
-                  {isId ? "Per Menit (PER_MINUTE)" : "Per Minute (PER_MINUTE)"}
+                  {isId ? "Per Menit" : "Per Minute"}
                 </option>
                 <option value="PER_HOUR">
-                  {isId ? "Per Jam (PER_HOUR)" : "Per Hour (PER_HOUR)"}
+                  {isId ? "Per Jam" : "Per Hour"}
                 </option>
               </select>
             </div>
@@ -792,20 +686,22 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               />
             </div>
           </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[12px] font-medium mb-1.5">{t.shifts.rounding}</label>
-              <select
-                className="hig-input"
-                value={policyRounding}
-                onChange={(e) => setPolicyRounding(e.target.value as HourlyRounding)}
-              >
-                <option value="EXACT">EXACT</option>
-                <option value="ROUND_UP">ROUND_UP</option>
-                <option value="ROUND_DOWN">ROUND_DOWN</option>
-                <option value="ROUND_NEAREST">ROUND_NEAREST</option>
-              </select>
-            </div>
+          <div className={`grid gap-3 ${policyMode === "PER_HOUR" ? "grid-cols-3" : "grid-cols-2"}`}>
+            {policyMode === "PER_HOUR" && (
+              <div>
+                <label className="block text-[12px] font-medium mb-1.5">{t.shifts.rounding}</label>
+                <select
+                  className="hig-input"
+                  value={policyRounding}
+                  onChange={(e) => setPolicyRounding(e.target.value as HourlyRounding)}
+                >
+                  <option value="EXACT">{isId ? "Presisi" : "Exact"}</option>
+                  <option value="ROUND_UP">{isId ? "Bulatkan ke Atas" : "Round Up"}</option>
+                  <option value="ROUND_DOWN">{isId ? "Bulatkan ke Bawah" : "Round Down"}</option>
+                  <option value="ROUND_NEAREST">{isId ? "Bulatkan Terdekat" : "Round Nearest"}</option>
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-[12px] font-medium mb-1.5">
                 {t.shifts.graceMinutes}
@@ -834,6 +730,16 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               {isId ? "Aktifkan Potongan Pulang Cepat" : "Enable Early Check-Out Deduction"}
             </span>
             <ToggleSwitch checked={policyEarlyOut} onChange={setPolicyEarlyOut} />
+          </div>
+          <div className="rounded-xl bg-surface-alt border border-separator px-3.5 py-2.5 text-[12px] text-muted tabular-nums">
+            {isId ? "Contoh telat 25 menit: " : "Example (25m late): "}
+            <strong className="text-ink font-semibold">
+              {previewBillable > 0
+                ? formatIdr(previewDeduction)
+                : isId
+                ? "Rp0 (dalam toleransi)"
+                : "Rp0 (within grace)"}
+            </strong>
           </div>
         </form>
       </Sheet>
