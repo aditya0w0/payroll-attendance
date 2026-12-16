@@ -118,7 +118,7 @@ describe("calculateLateDeduction (production src/lib/payroll.ts)", () => {
 
       expect(result.lateDeduction).toBe(50_000);
       expect(result.netDailyEarnings).toBe(50_000);
-      expect(result.policyDescription).toContain("Capped");
+      expect(result.policyDescription).toContain("Maksimal harian");
     });
 
     it("never produces negative netDailyEarnings even when raw penalty exceeds dailySalary", () => {

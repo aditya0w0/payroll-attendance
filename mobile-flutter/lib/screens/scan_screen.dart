@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -548,7 +548,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
     final gpsReady = _locationGranted && _locationServiceEnabled && !_isApproximateLocation;
     final pos = _cachedPosition;
-    final posAcc = pos != null ? pos.accuracy.round() : null;
+    final posAcc = pos?.accuracy.round();
     final int? distanceToOffice =
         (pos != null && _officeLat != null && _officeLng != null)
             ? Geolocator.distanceBetween(
@@ -592,7 +592,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       gpsColor = p.orange;
     } else if (outOfOfficeRange) {
       gpsLabel =
-          'GPS ±${posAcc}m · ${formatDistanceLabel(distanceToOffice!)} dari kantor (batas ${formatDistanceLabel(_officeRadiusMeters)})';
+          'GPS ±${posAcc}m · ${formatDistanceLabel(distanceToOffice)} dari kantor (batas ${formatDistanceLabel(_officeRadiusMeters)})';
       gpsColor = p.red;
     } else if (_enforceGeofence && distanceToOffice != null) {
       gpsLabel = 'GPS Presisi (±${posAcc}m) · ${formatDistanceLabel(distanceToOffice)} dari kantor';

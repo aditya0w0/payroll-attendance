@@ -39,7 +39,7 @@ void main() {
     test('preserves paired session token when device is offline (SocketException)', () async {
       final api = _StubAuthApiClient(
         storedToken: 'tok_valid_123',
-        onRequest: (_, __) async => throw const SocketException('No internet connection'),
+        onRequest: (_, _) async => throw const SocketException('No internet connection'),
       );
       final auth = AuthService(api);
 
@@ -51,7 +51,7 @@ void main() {
     test('preserves paired session token on transient 503 backend error', () async {
       final api = _StubAuthApiClient(
         storedToken: 'tok_valid_123',
-        onRequest: (_, __) async => throw ApiException(statusCode: 503, message: 'Service Unavailable'),
+        onRequest: (_, _) async => throw ApiException(statusCode: 503, message: 'Service Unavailable'),
       );
       final auth = AuthService(api);
 
@@ -63,7 +63,7 @@ void main() {
       for (final status in [401, 403]) {
         final api = _StubAuthApiClient(
           storedToken: 'tok_revoked',
-          onRequest: (_, __) async => throw ApiException(statusCode: status, message: 'Unauthorized'),
+          onRequest: (_, _) async => throw ApiException(statusCode: status, message: 'Unauthorized'),
         );
         final auth = AuthService(api);
 

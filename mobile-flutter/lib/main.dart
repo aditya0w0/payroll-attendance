@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'core/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/attendance_service.dart';
@@ -58,6 +58,10 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
       themeMode: ThemeMode.system,
       theme: buildAppleHigTheme(Brightness.light),
       darkTheme: buildAppleHigTheme(Brightness.dark),
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        return MaterialUiCompatibilityBridge(child: child);
+      },
       home: _booting
           ? const Scaffold(
               body: Center(
