@@ -4,7 +4,7 @@ import { attendanceService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
-import { formatIdr, formatTime } from "@/i18n";
+import { cleanShiftName, formatDurationMinutes, formatIdr, formatShortDate, formatTime } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -16,13 +16,13 @@ import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
 import { MacDatePicker } from "@/components/hig/MacDatePicker";
 
 const AVATAR_BG = [
-  "bg-[#0071E3]",
-  "bg-[#FF9500]",
-  "bg-[#34C759]",
-  "bg-[#5856D6]",
-  "bg-[#AF52DE]",
-  "bg-[#FF2D55]",
-  "bg-[#00C7BE]",
+  "bg-[#0062C4]",
+  "bg-[#A65100]",
+  "bg-[#167934]",
+  "bg-[#4946B5]",
+  "bg-[#8934B5]",
+  "bg-[#C5221F]",
+  "bg-[#0E7490]",
 ];
 
 function avatarColor(name: string): string {
@@ -137,18 +137,29 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
       records.filter(
         (r) =>
           r.status === "EXCEPTION" ||
-          (r.status === "CHECKED_IN" && !r.checkOutTime && r.shiftDate < todayJakarta)
+          (r.status === "CHECKED_IN" && !r.checkOutTime && r.shiftDate < todayJakarta) ||
+          Boolean(r.isEarlyCheckOut && !r.earlyCheckOutApproved)
       ),
     [records, todayJakarta]
   );
 
-  const openCorrect = (rec: AttendanceRecordItem) => {
+  const openCorrect = (
+    rec: AttendanceRecordItem,
+    overrides?: { status?: AttendanceStatus; checkOutTime?: string; earlyApproved?: boolean }
+  ) => {
     setCorrecting(rec);
     setCheckInTime(isoToJakartaHHMM(rec.checkInTime));
-    setCheckOutTime(isoToJakartaHHMM(rec.checkOutTime));
-    setStatus(rec.status);
-    setEarlyApproved(false);
+    setCheckOutTime(overrides?.checkOutTime ?? isoToJakartaHHMM(rec.checkOutTime));
+    setStatus(overrides?.status ?? rec.status);
+    setEarlyApproved(overrides?.earlyApproved ?? Boolean(rec.earlyCheckOutApproved));
     setReason("");
+  };
+
+  const addCalendarDay = (isoDate: string): string => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+    if (!m) return isoDate;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+    return d.toISOString().slice(0, 10);
   };
 
   const handleCorrect = async (e: React.FormEvent) => {
@@ -156,10 +167,14 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
     if (!correcting) return;
     setSubmitting(true);
     try {
+      const outDate =
+        checkInTime && checkOutTime && checkOutTime < checkInTime
+          ? addCalendarDay(correcting.shiftDate)
+          : correcting.shiftDate;
       await attendanceService.correct({
         recordId: correcting.id,
         checkInTime: jakartaDateTimeToIso(correcting.shiftDate, checkInTime),
-        checkOutTime: jakartaDateTimeToIso(correcting.shiftDate, checkOutTime),
+        checkOutTime: jakartaDateTimeToIso(outDate, checkOutTime),
         status,
         earlyCheckOutApproved: earlyApproved,
         correctionReason: reason.trim(),
@@ -175,15 +190,27 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
   };
 
   const quickResolve = async (rec: AttendanceRecordItem, approve: boolean) => {
+    if (approve && !rec.checkOutTime) {
+      openCorrect(rec, {
+        status: rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED",
+        checkOutTime: rec.shift.endTime || "17:00",
+        earlyApproved: true,
+      });
+      return;
+    }
     if (resolvingIdsRef.current.has(rec.id)) return;
     resolvingIdsRef.current.add(rec.id);
     try {
       await attendanceService.correct({
         recordId: rec.id,
-        status: approve ? "COMPLETED" : "EXCEPTION",
+        status: approve ? (rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED") : "EXCEPTION",
         earlyCheckOutApproved: approve,
         correctionReason: approve
-          ? "Owner approved attendance exception from desktop console"
+          ? isId
+            ? "Disetujui oleh Owner dari konsol desktop"
+            : "Owner approved attendance exception from desktop console"
+          : isId
+          ? "Ditolak oleh Owner dari konsol desktop"
           : "Owner rejected attendance exception from desktop console",
       });
       showToast(t.attendance.correctedSuccess, "success");
@@ -201,7 +228,7 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
     }
     if (rec.status === "LATE_COMPLETED") {
       return {
-        label: `${isId ? "Telat" : "Late"} ${rec.lateMinutes}m`,
+        label: `${isId ? "Telat" : "Late"} ${formatDurationMinutes(rec.lateMinutes, locale)}`,
         tone: "orange",
       };
     }
@@ -281,7 +308,7 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                       <TableCell>
                         <div className="font-semibold">{rec.employee.fullName}</div>
                         <div className="text-[11px] text-muted tabular-nums">
-                          {rec.shift.name} · {rec.shiftDate}
+                          {cleanShiftName(rec.shift.name)} · {formatShortDate(rec.shiftDate, locale)}
                         </div>
                       </TableCell>
                       <TableCell className="tabular-nums font-medium">
@@ -290,18 +317,22 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                       <TableCell className="tabular-nums font-medium">
                         {rec.checkOutTime ? (
                           formatTime(rec.checkOutTime, locale)
-                        ) : (
+                        ) : rec.shiftDate < todayJakarta ? (
                           <span className="text-danger">-</span>
+                        ) : (
+                          <span className="text-muted">-</span>
                         )}
                       </TableCell>
                       <TableCell>
                         <Badge tone={badge.tone}>{badge.label}</Badge>
                       </TableCell>
                       <TableCell className="tabular-nums font-semibold">
-                        {rec.lateDeduction > 0 ? (
+                        {rec.status === "CHECKED_IN" ? (
+                          <span className="text-muted">-</span>
+                        ) : rec.lateDeduction > 0 ? (
                           <span className="text-danger">-{formatIdr(rec.lateDeduction)}</span>
                         ) : (
-                          <span className="text-muted">Rp0</span>
+                          <span className="text-muted">{formatIdr(0)}</span>
                         )}
                       </TableCell>
                       <TableCell className="text-right">

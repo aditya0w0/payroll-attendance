@@ -123,36 +123,27 @@ class _HomeShellState extends State<HomeShell> {
               width: 28,
               height: 28,
               decoration: BoxDecoration(
-                color: p.accent,
+                color: p.accentSolid,
                 borderRadius: BorderRadius.circular(8),
               ),
               alignment: Alignment.center,
               child: const Icon(Icons.shield_rounded, color: Colors.white, size: 16),
             ),
             const SizedBox(width: 10),
-            Text(_title),
-          ],
-        ),
-        actions: [
-          if (hasUpdate && _index != 3)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: GestureDetector(
-                onTap: _openSettings,
-                child: HigPillBadge(
-                  label: 'Update v${_updateInfo!.latestVersion}',
-                  color: p.accent,
-                  background: p.accentTint,
-                  showDot: true,
-                ),
+            Expanded(
+              child: Text(
+                _title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
-        ],
+          ],
+        ),
       ),
       body: body,
       bottomNavigationBar: HigFrostedBar(
-        child: SizedBox(
-          height: 60,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 60),
           child: Row(
             children: [
               _TabItem(
@@ -214,43 +205,55 @@ class _TabItem extends StatelessWidget {
     final p = HigPalette.of(context);
     final color = active ? p.accent : p.subtle;
     return Expanded(
-      child: InkWell(
-        onTap: onTap,
-        splashColor: Colors.transparent,
-        highlightColor: Colors.transparent,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Stack(
-              clipBehavior: Clip.none,
-              children: [
-                Icon(active ? activeIcon : icon, size: 23, color: color),
-                if (showDot)
-                  Positioned(
-                    right: -4,
-                    top: -2,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: p.red,
-                        shape: BoxShape.circle,
-                      ),
+      child: Semantics(
+        button: true,
+        selected: active,
+        label: showDot ? '$label, pembaruan tersedia' : label,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Icon(active ? activeIcon : icon, size: 23, color: color),
+                      if (showDot)
+                        Positioned(
+                          right: -4,
+                          top: -2,
+                          child: Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: p.redSolid,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      color: color,
+                      letterSpacing: -0.1,
                     ),
                   ),
-              ],
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 10.5,
-                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                color: color,
-                letterSpacing: -0.1,
+                ],
               ),
             ),
-          ],
+          ),
         ),
       ),
     );

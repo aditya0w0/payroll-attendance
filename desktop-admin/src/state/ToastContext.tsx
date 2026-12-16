@@ -33,7 +33,11 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
   return (
     <ToastContext.Provider value={{ showToast }}>
       {children}
-      <div className="fixed top-4 right-5 z-[1100] flex flex-col gap-2.5 pointer-events-none max-w-[380px]">
+      <div
+        role="status"
+        aria-live="polite"
+        className="fixed top-4 right-5 z-[1100] flex flex-col gap-2.5 pointer-events-none max-w-[380px]"
+      >
         {toasts.map((toast) => {
           const iconBg =
             toast.tone === "success"
@@ -48,6 +52,7 @@ export function ToastProvider({ children }: { children: React.ReactNode }) {
               className="pointer-events-auto flex items-center gap-3 px-4 py-3 rounded-2xl bg-surface border border-line shadow-xl"
             >
               <div
+                aria-hidden="true"
                 className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${iconBg}`}
               >
                 {toast.tone === "success" ? (

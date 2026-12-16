@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
@@ -53,8 +54,8 @@ class UpdateService {
   /// SemVer 2.0 comparator:
   /// `1.0.7 > 1.0.7-beta.2 > 1.0.7-beta.1 > 1.0.6`
   static int compareSemver(String a, String b) {
-    final aNoBuild = a.split('+').first;
-    final bNoBuild = b.split('+').first;
+    final aNoBuild = a.trim().replaceFirst(RegExp(r'^[vV]+'), '').split('+').first;
+    final bNoBuild = b.trim().replaceFirst(RegExp(r'^[vV]+'), '').split('+').first;
 
     final aDash = aNoBuild.indexOf('-');
     final bDash = bNoBuild.indexOf('-');
@@ -104,7 +105,7 @@ class UpdateService {
       final info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '1.0.7-beta.1';
+      return '1.0.7-beta.9';
     }
   }
 
@@ -173,7 +174,21 @@ class UpdateService {
       // Query GitHub releases directly for Beta so prereleases work immediately regardless of backend deploy state
       res = await _fetchLatestFromGitHub('beta');
     }
-    res ??= await api.request('GET', '/api/mobile/latest?channel=$channel', authenticated: false);
+    if (res == null) {
+      try {
+        res = await api.request('GET', '/api/mobile/latest?channel=$channel', authenticated: false);
+      } on ApiException catch (e) {
+        if (e.statusCode == 404 && e.body['available'] == false) {
+          return MobileUpdateInfo(
+            currentVersion: current,
+            latestVersion: current,
+            channel: channel,
+            hasUpdate: false,
+          );
+        }
+        rethrow;
+      }
+    }
 
     final latest = res['version']?.toString() ?? current;
     final downloadUrl = res['downloadUrl']?.toString();
@@ -279,12 +294,32 @@ class UpdateService {
         type: 'application/vnd.android.package-archive',
       );
       if (result.type != ResultType.done) {
-        throw ApiException(
-          statusCode: 500,
-          message:
-              'Gagal membuka installer Android: ${result.message}. Pastikan izin "Pasang aplikasi tak dikenal" aktif untuk AiraPay.',
-        );
+        final reason = switch (result.type) {
+          ResultType.permissionDenied =>
+            'Izin pemasangan aplikasi ditolak. Aktifkan izin "Pasang aplikasi tak dikenal" untuk AiraPay.',
+          ResultType.fileNotFound => 'File pemasangan APK tidak ditemukan. Silakan unduh ulang.',
+          ResultType.noAppToOpen => 'Perangkat tidak menemukan pemasang paket Android.',
+          _ => 'Gagal membuka pemasang Android. Pastikan izin "Pasang aplikasi tak dikenal" aktif.',
+        };
+        throw ApiException(statusCode: 500, message: reason);
       }
+    } on ApiException {
+      rethrow;
+    } on TimeoutException {
+      throw ApiException(
+        statusCode: 408,
+        message: 'Unduhan APK kehabisan waktu. Coba lagi saat koneksi stabil.',
+      );
+    } on SocketException {
+      throw ApiException(
+        statusCode: 0,
+        message: 'Tidak ada koneksi internet saat mengunduh pembaruan.',
+      );
+    } on http.ClientException {
+      throw ApiException(
+        statusCode: 0,
+        message: 'Koneksi terputus saat mengunduh pembaruan. Silakan coba lagi.',
+      );
     } finally {
       client.close();
     }

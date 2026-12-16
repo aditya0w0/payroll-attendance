@@ -92,6 +92,8 @@ export function QrCodeImage({
     <img
       src={resolvedSrc}
       alt={alt}
+      width={176}
+      height={176}
       draggable={false}
       className={`${className} block select-none`}
       style={{ imageRendering: "pixelated" }}

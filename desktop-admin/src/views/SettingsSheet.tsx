@@ -155,10 +155,11 @@ export function SettingsSheet({
           <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
             <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-muted">
+                <label htmlFor="settings-tenant-name" className="block text-[12px] font-medium text-muted">
                   {isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}
                 </label>
                 <input
+                  id="settings-tenant-name"
                   className="hig-input"
                   value={tenantName}
                   onChange={(e) => {
@@ -172,14 +173,15 @@ export function SettingsSheet({
                       void handleRenameTenant();
                     }
                   }}
-                  placeholder="Kopi Senja"
+                  placeholder={isId ? "Nama bisnis Anda" : "Your business name"}
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-muted">
+                <label htmlFor="settings-location-label" className="block text-[12px] font-medium text-muted">
                   {isId ? "Lokasi / Cabang" : "Branch / Location"}
                 </label>
                 <input
+                  id="settings-location-label"
                   className="hig-input"
                   value={locationLabel}
                   onChange={(e) => {
@@ -193,7 +195,7 @@ export function SettingsSheet({
                       void handleRenameTenant();
                     }
                   }}
-                  placeholder={isId ? "Kemang" : "Downtown"}
+                  placeholder={isId ? "Nama cabang atau area" : "Branch or area"}
                 />
               </div>
             </div>
@@ -269,7 +271,11 @@ export function SettingsSheet({
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.currentVersion}</span>
               <span className="text-[12px] text-muted tabular-nums">
-                v{updateInfo?.currentVersion ?? "1.0.22-beta.6"}
+                {updateInfo?.currentVersion
+                  ? `v${updateInfo.currentVersion}`
+                  : isId
+                  ? "Memuat..."
+                  : "Loading..."}
               </span>
             </div>
             <div className="px-4 py-3 flex items-center justify-between gap-4">
@@ -292,7 +298,7 @@ export function SettingsSheet({
                 value={updateChannel}
                 onChange={setUpdateChannel}
                 options={[
-                  { value: "stable", label: "Stable" },
+                  { value: "stable", label: isId ? "Stabil" : "Stable" },
                   { value: "beta", label: "Beta" },
                 ]}
               />

@@ -53,7 +53,7 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       widget.onAuthenticated();
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted) setState(() => _error = friendlyErrorMessage(e));
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -79,122 +79,133 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Daftar Karyawan Baru',
-                    style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Bergabung ke $orgName ($joinCode) tanpa password.',
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 16),
-                  if (dialogError != null)
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Theme.of(ctx).colorScheme.errorContainer,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Text(
-                        dialogError!,
-                        style: TextStyle(
-                          color: Theme.of(ctx).colorScheme.onErrorContainer,
-                          fontSize: 12.5,
+            return SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Daftar Karyawan Baru',
+                      style: Theme.of(ctx).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      joinCode.isNotEmpty
+                          ? 'Bergabung ke $orgName ($joinCode) tanpa kata sandi.'
+                          : 'Bergabung ke $orgName tanpa kata sandi.',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 16),
+                    if (dialogError != null)
+                      Container(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx).colorScheme.errorContainer,
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          dialogError!,
+                          style: TextStyle(
+                            color: Theme.of(ctx).colorScheme.onErrorContainer,
+                            fontSize: 12.5,
+                          ),
                         ),
                       ),
-                    ),
-                  TextField(
-                    controller: nameCtrl,
-                    textCapitalization: TextCapitalization.words,
-                    autofocus: true,
-                    decoration: const InputDecoration(
-                      labelText: 'Nama Lengkap',
-                      hintText: 'Contoh: Budi Santoso',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: posCtrl,
-                    textCapitalization: TextCapitalization.words,
-                    decoration: const InputDecoration(
-                      labelText: 'Posisi (opsional)',
-                      hintText: 'Contoh: Barista / Kasir',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  if (shifts.length > 1) ...[
-                    const SizedBox(height: 12),
-                    DropdownButtonFormField<String>(
-                      initialValue: selectedShiftId,
+                    TextField(
+                      controller: nameCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      autofocus: true,
                       decoration: const InputDecoration(
-                        labelText: 'Shift Kerja',
-                        border: OutlineInputBorder(),
+                        labelText: 'Nama Lengkap',
+                        hintText: 'Masukkan nama lengkap Anda',
                       ),
-                      items: shifts
-                          .map(
-                            (s) => DropdownMenuItem<String>(
-                              value: s['id']?.toString(),
-                              child: Text('${s['name'] ?? 'Shift'} (${s['startTime'] ?? ''} - ${s['endTime'] ?? ''})'),
-                            ),
-                          )
-                          .toList(),
-                      onChanged: (v) => setModalState(() => selectedShiftId = v),
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: posCtrl,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: const InputDecoration(
+                        labelText: 'Posisi (opsional)',
+                        hintText: 'Jabatan atau divisi kerja',
+                      ),
+                    ),
+                    if (shifts.length > 1) ...[
+                      const SizedBox(height: 12),
+                      DropdownButtonFormField<String>(
+                        isExpanded: true,
+                        initialValue: selectedShiftId,
+                        decoration: const InputDecoration(
+                          labelText: 'Shift Kerja',
+                        ),
+                        items: shifts
+                            .map(
+                              (s) {
+                                final sName = cleanShiftName(s['name']?.toString());
+                                final start = s['startTime']?.toString().trim() ?? '';
+                                final end = s['endTime']?.toString().trim() ?? '';
+                                final label = (start.isNotEmpty && end.isNotEmpty)
+                                    ? '$sName ($start - $end)'
+                                    : sName;
+                                return DropdownMenuItem<String>(
+                                  value: s['id']?.toString(),
+                                  child: Text(label, overflow: TextOverflow.ellipsis),
+                                );
+                              },
+                            )
+                            .toList(),
+                        onChanged: (v) => setModalState(() => selectedShiftId = v),
+                      ),
+                    ],
+                    const SizedBox(height: 18),
+                    SizedBox(
+                      height: 48,
+                      child: FilledButton(
+                        onPressed: submitting
+                            ? null
+                            : () async {
+                                if (nameCtrl.text.trim().length < 2) {
+                                  setModalState(() => dialogError = 'Masukkan nama lengkap minimal 2 karakter.');
+                                  return;
+                                }
+                                setModalState(() {
+                                  submitting = true;
+                                  dialogError = null;
+                                });
+                                try {
+                                  await widget.auth.pairWithCode(
+                                    joinCode,
+                                    fullName: nameCtrl.text.trim(),
+                                    position: posCtrl.text.trim(),
+                                    shiftId: selectedShiftId,
+                                  );
+                                  if (ctx.mounted) Navigator.pop(ctx, true);
+                                } catch (e) {
+                                  setModalState(() {
+                                    submitting = false;
+                                    dialogError = friendlyErrorMessage(e);
+                                  });
+                                }
+                              },
+                        child: submitting
+                            ? const SizedBox(
+                                width: 20,
+                                height: 20,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Text('Gabung & Masuk'),
+                      ),
                     ),
                   ],
-                  const SizedBox(height: 18),
-                  SizedBox(
-                    height: 48,
-                    child: FilledButton(
-                      onPressed: submitting
-                          ? null
-                          : () async {
-                              if (nameCtrl.text.trim().length < 2) {
-                                setModalState(() => dialogError = 'Masukkan nama lengkap minimal 2 karakter.');
-                                return;
-                              }
-                              setModalState(() {
-                                submitting = true;
-                                dialogError = null;
-                              });
-                              try {
-                                await widget.auth.pairWithCode(
-                                  joinCode,
-                                  fullName: nameCtrl.text.trim(),
-                                  position: posCtrl.text.trim(),
-                                  shiftId: selectedShiftId,
-                                );
-                                if (ctx.mounted) Navigator.pop(ctx, true);
-                              } catch (e) {
-                                setModalState(() {
-                                  submitting = false;
-                                  dialogError = e.toString();
-                                });
-                              }
-                            },
-                      child: submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Gabung & Masuk'),
-                    ),
-                  ),
-                ],
+                ),
               ),
             );
           },
@@ -255,6 +266,7 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     IconButton(
+                      tooltip: 'Tutup pemindai QR',
                       icon: const Icon(Icons.close),
                       onPressed: () => Navigator.pop(ctx),
                     ),
@@ -279,7 +291,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           child: Padding(
                             padding: const EdgeInsets.all(24),
                             child: Text(
-                              'Kamera error (${error.errorCode.name}). Silakan ketik kode login secara manual.',
+                              formatScannerErrorCode(error.errorCode.name),
                               textAlign: TextAlign.center,
                             ),
                           ),
@@ -287,15 +299,24 @@ class _LoginScreenState extends State<LoginScreen> {
                       },
                     ),
                     IgnorePointer(
-                      child: Center(
-                        child: Container(
-                          width: 220,
-                          height: 220,
-                          decoration: BoxDecoration(
-                            border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                        ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final boxSize =
+                              (constraints.biggest.shortestSide * 0.65).clamp(140.0, 220.0);
+                          return Center(
+                            child: Container(
+                              width: boxSize,
+                              height: boxSize,
+                              decoration: BoxDecoration(
+                                border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.85),
+                                  width: 2.5,
+                                ),
+                                borderRadius: BorderRadius.circular(16),
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ],
@@ -349,63 +370,65 @@ class _LoginScreenState extends State<LoginScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            return Padding(
-              padding: EdgeInsets.fromLTRB(
-                20,
-                20,
-                20,
-                MediaQuery.of(ctx).viewInsets.bottom + 24,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(
-                    'Identitas Akun Passkey',
-                    style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Masukkan email, username, atau ID karyawan untuk memuat Passkey perangkat ini.',
-                    style: Theme.of(ctx).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 14),
-                  TextField(
-                    controller: ctrl,
-                    autofocus: true,
-                    keyboardType: TextInputType.emailAddress,
-                    decoration: InputDecoration(
-                      labelText: 'Email / Username / ID Karyawan',
-                      hintText: 'contoh@perusahaan.com atau EMP-001',
-                      errorText: err,
-                      border: const OutlineInputBorder(),
+            return SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  20,
+                  20,
+                  MediaQuery.of(ctx).viewInsets.bottom + 24,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(
+                      'Identitas Akun Passkey',
+                      style: Theme.of(ctx).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
                     ),
-                    onSubmitted: (_) {
-                      final v = ctrl.text.trim();
-                      if (v.length < 2) {
-                        setModalState(() => err = 'Masukkan email, username, atau ID karyawan.');
-                      } else {
-                        Navigator.pop(ctx, v);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 14),
-                  SizedBox(
-                    height: 48,
-                    child: FilledButton.icon(
-                      onPressed: () {
+                    const SizedBox(height: 4),
+                    Text(
+                      'Masukkan email, username, atau ID karyawan untuk memuat Passkey perangkat ini.',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 14),
+                    TextField(
+                      controller: ctrl,
+                      autofocus: true,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: InputDecoration(
+                        labelText: 'Email / Username / ID Karyawan',
+                        hintText: 'email@domain.com atau EMP-001',
+                        errorText: err,
+                      ),
+                      onSubmitted: (_) {
                         final v = ctrl.text.trim();
                         if (v.length < 2) {
                           setModalState(() => err = 'Masukkan email, username, atau ID karyawan.');
-                          return;
+                        } else {
+                          Navigator.pop(ctx, v);
                         }
-                        Navigator.pop(ctx, v);
                       },
-                      icon: const Icon(Icons.fingerprint_rounded, size: 20),
-                      label: const Text('Lanjutkan dengan Passkey'),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 14),
+                    SizedBox(
+                      height: 48,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final v = ctrl.text.trim();
+                          if (v.length < 2) {
+                            setModalState(() => err = 'Masukkan email, username, atau ID karyawan.');
+                            return;
+                          }
+                          Navigator.pop(ctx, v);
+                        },
+                        icon: const Icon(Icons.fingerprint_rounded, size: 20),
+                        label: const Text('Lanjutkan dengan Passkey'),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             );
           },
@@ -437,15 +460,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       height: 60,
                       alignment: Alignment.center,
                       decoration: BoxDecoration(
-                        color: p.accent,
-                        borderRadius: BorderRadius.circular(18),
-                        boxShadow: [
-                          BoxShadow(
-                            color: p.accent.withValues(alpha: 0.28),
-                            blurRadius: 18,
-                            offset: const Offset(0, 8),
-                          ),
-                        ],
+                        color: p.accentSolid,
+                        borderRadius: BorderRadius.circular(16),
                       ),
                       child: const Icon(Icons.shield_rounded, color: Colors.white, size: 30),
                     ),
@@ -463,7 +479,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Masuk cepat tanpa password · QR, Kode, atau Passkey',
+                    'Masuk tanpa kata sandi · QR, Kode, atau Passkey',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: p.muted),
                   ),

@@ -12,7 +12,7 @@ const badgeVariants = cva(
         orange: "bg-warning-tint text-warning",
         red: "bg-danger-tint text-danger",
         blue: "bg-accent-tint text-accent",
-        purple: "bg-purple-500/12 text-purple-600 dark:text-purple-400",
+        purple: "bg-purple-500/15 text-purple-700 dark:text-purple-300",
       },
     },
     defaultVariants: {

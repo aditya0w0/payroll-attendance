@@ -46,7 +46,7 @@ export async function GET(req: NextRequest) {
 
     if (!res.ok) {
       return NextResponse.json(
-        { error: "Unable to query latest mobile release right now." },
+        { error: "Gagal memeriksa rilis aplikasi terbaru saat ini." },
         { status: 502 }
       );
     }
@@ -100,7 +100,7 @@ export async function GET(req: NextRequest) {
   } catch (error: any) {
     console.error("Mobile latest release lookup error:", error);
     return NextResponse.json(
-      { error: "Failed to check for mobile updates." },
+      { error: "Gagal memeriksa pembaruan aplikasi." },
       { status: 500 }
     );
   }

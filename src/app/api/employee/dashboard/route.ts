@@ -103,10 +103,12 @@ export async function GET(req: Request) {
     orgTimeZone
   );
 
-  let attendanceState: "NOT_CHECKED_IN" | "CHECKED_IN" | "COMPLETED" = "NOT_CHECKED_IN";
+  let attendanceState: "NOT_CHECKED_IN" | "CHECKED_IN" | "COMPLETED" | "EXCEPTION" = "NOT_CHECKED_IN";
   if (activeRecord) {
     if (activeRecord.status === "COMPLETED" || activeRecord.status === "LATE_COMPLETED") {
       attendanceState = "COMPLETED";
+    } else if (activeRecord.status === "EXCEPTION") {
+      attendanceState = "EXCEPTION";
     } else {
       attendanceState = "CHECKED_IN";
     }
@@ -165,8 +167,10 @@ export async function GET(req: Request) {
               : null,
             status: activeRecord.status,
             lateMinutes: activeRecord.lateMinutes,
-            lateDeduction: activeRecord.lateDeduction,
-            netDailyEarnings: activeRecord.netDailyEarnings,
+            lateDeduction:
+              attendanceState === "COMPLETED" ? activeRecord.lateDeduction : 0,
+            netDailyEarnings:
+              attendanceState === "COMPLETED" ? activeRecord.netDailyEarnings : 0,
             dailySalarySnapshot: activeRecord.dailySalarySnapshot,
           }
         : null,

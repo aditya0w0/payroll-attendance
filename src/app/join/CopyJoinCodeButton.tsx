@@ -3,15 +3,16 @@
 import { useState } from "react";
 
 export function CopyJoinCodeButton({ code }: { code: string }) {
-  const [copied, setCopied] = useState(false);
+  const [status, setStatus] = useState<"idle" | "copied" | "error">("idle");
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
+      setStatus("copied");
+      window.setTimeout(() => setStatus("idle"), 2000);
     } catch {
-      // Clipboard API unavailable in restricted contexts
+      setStatus("error");
+      window.setTimeout(() => setStatus("idle"), 2500);
     }
   };
 
@@ -19,9 +20,14 @@ export function CopyJoinCodeButton({ code }: { code: string }) {
     <button
       type="button"
       onClick={() => void handleCopy()}
-      className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#0071e3] text-white hover:bg-[#0062c4] transition-colors shrink-0 cursor-pointer"
+      aria-live="polite"
+      className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-[#0062c4] text-white hover:bg-[#0052a3] active:scale-[0.98] transition-colors shrink-0"
     >
-      {copied ? "Tersalin ✓" : "Salin Kode"}
+      {status === "copied"
+        ? "Tersalin"
+        : status === "error"
+        ? "Gagal menyalin"
+        : "Salin Kode"}
     </button>
   );
 }

@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'core/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/attendance_service.dart';
@@ -10,9 +9,6 @@ import 'theme/apple_hig.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  SystemChrome.setSystemUIOverlayStyle(
-    const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
-  );
   runApp(const AiraPayEmployeeApp());
 }
 
@@ -36,6 +32,7 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
   void initState() {
     super.initState();
     _api.onUnauthorized = () {
+      _attendance.invalidateAttendanceCaches();
       if (mounted) {
         setState(() => _authenticated = false);
       }
@@ -63,7 +60,16 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
       darkTheme: buildAppleHigTheme(Brightness.dark),
       home: _booting
           ? const Scaffold(
-              body: Center(child: CircularProgressIndicator.adaptive()),
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator.adaptive(),
+                    SizedBox(height: 12),
+                    Text('Memuat sesi AiraPay...'),
+                  ],
+                ),
+              ),
             )
           : _authenticated
               ? HomeShell(

@@ -261,6 +261,8 @@ export async function POST(req: Request) {
         promptPasskeySetup: true,
         user: {
           id: user.id,
+          email: user.email,
+          username: user.username,
           name: user.employeeProfile!.fullName,
           employeeId: user.employeeProfile!.employeeId,
           position: user.employeeProfile!.position,
@@ -446,6 +448,8 @@ export async function POST(req: Request) {
         promptPasskeySetup: true,
         user: {
           id: createdUser.id,
+          email: createdUser.email,
+          username: createdUser.username,
           name: fullName,
           employeeId: employeeCode,
           position,

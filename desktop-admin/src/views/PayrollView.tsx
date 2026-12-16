@@ -6,7 +6,7 @@ import { downloadAllPayslipsPdf, downloadEmployeePayslipPdf } from "@/lib/paysli
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
-import { formatIdr } from "@/i18n";
+import { formatDurationMinutes, formatIdr } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -647,7 +647,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                       className="hig-input tabular-nums"
                       type="number"
                       min={1000}
-                      step={5000}
+                      step={1}
                       value={salaryAmount}
                       onChange={(e) => setSalaryAmount(e.target.value)}
                       required
@@ -735,7 +735,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                         className="hig-input tabular-nums"
                         type="number"
                         min={1000}
-                        step={500}
+                        step={1}
                         value={adjAmount}
                         onChange={(e) => setAdjAmount(e.target.value)}
                         placeholder="100000"
@@ -775,11 +775,11 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                           <button
                             type="button"
                             onClick={() => void removeAdjustment(item.id)}
-                            className="p-1 rounded-md text-subtle hover:text-danger cursor-pointer"
+                            className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-subtle hover:text-danger hover:bg-danger-tint transition-colors"
                             aria-label={t.app.delete}
                             title={t.app.delete}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -822,14 +822,14 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
             {/* White-paper branded header */}
             <div className="flex items-start justify-between gap-4 pb-4 border-b border-black/10">
               <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-[#0071E3] text-white flex items-center justify-center shrink-0">
-                  <Shield className="w-4 h-4 stroke-[2.2]" />
+                <div className="w-9 h-9 rounded-xl bg-[#0062C4] text-white flex items-center justify-center shrink-0">
+                  <Shield className="w-4 h-4 stroke-[2.2]" aria-hidden="true" />
                 </div>
                 <div>
                   <div className="text-[15px] font-bold tracking-tight text-[#1D1D1F]">
                     {orgProfile?.displayName || orgProfile?.name || "AiraPay"}
                   </div>
-                  <div className="text-[11px] text-[#6E6E73]">
+                  <div className="text-[11px] text-[#59595E]">
                     {isId ? "Slip Gaji Resmi · AiraPay" : "Official Payslip · AiraPay"}
                   </div>
                 </div>
@@ -837,9 +837,15 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
               <div className="text-right">
                 <div className="text-[12px] font-semibold text-[#1D1D1F]">{periodLabel}</div>
                 <div className="mt-1 inline-block">
-                  <Badge tone={data?.isFinalized ? "green" : "blue"}>
+                  <span
+                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold tracking-tight whitespace-nowrap ${
+                      data?.isFinalized
+                        ? "bg-[#E8F5EC] text-[#167934]"
+                        : "bg-[#E8F2FC] text-[#0062C4]"
+                    }`}
+                  >
                     {data?.isFinalized ? t.payroll.statusFinalized : t.payroll.statusLive}
-                  </Badge>
+                  </span>
                 </div>
               </div>
             </div>
@@ -885,11 +891,17 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
               <div className="flex justify-between">
                 <span className="text-[#48484A]">
                   {isId
-                    ? `Potongan Absensi (${slipTarget.lateArrivalCount}x telat · ${slipTarget.totalLateMinutes}m)`
-                    : `Attendance Deductions (${slipTarget.lateArrivalCount} late · ${slipTarget.totalLateMinutes}m)`}
+                    ? `Potongan Absensi (${slipTarget.lateArrivalCount}x telat · ${formatDurationMinutes(slipTarget.totalLateMinutes, "id")})`
+                    : `Attendance Deductions (${slipTarget.lateArrivalCount} late · ${formatDurationMinutes(slipTarget.totalLateMinutes, "en")})`}
                 </span>
-                <span className="font-semibold tabular-nums text-[#DC2626]">
-                  -{formatIdr(slipTarget.totalLateDeductions)}
+                <span
+                  className={`font-semibold tabular-nums ${
+                    slipTarget.totalLateDeductions > 0 ? "text-[#C5221F]" : "text-[#59595E]"
+                  }`}
+                >
+                  {slipTarget.totalLateDeductions > 0
+                    ? `-${formatIdr(slipTarget.totalLateDeductions)}`
+                    : formatIdr(0)}
                 </span>
               </div>
 
@@ -898,7 +910,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                   <span className="text-[#48484A]">{adj.reason}</span>
                   <span
                     className={`font-semibold tabular-nums ${
-                      adj.amount >= 0 ? "text-[#16A34A]" : "text-[#D97706]"
+                      adj.amount >= 0 ? "text-[#167934]" : "text-[#A65100]"
                     }`}
                   >
                     {adj.amount >= 0
@@ -912,9 +924,9 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
             {/* Net total banner */}
             <div className="rounded-xl bg-[#ECFDF5] border border-[#A7F3D0] px-4 py-3.5 flex items-center justify-between">
               <span className="text-[13px] font-semibold text-[#065F46]">
-                {isId ? "Total Diterima (Take Home Pay)" : "Net Take-Home Pay"}
+                {isId ? "Total Gaji Diterima" : "Net Take-Home Pay"}
               </span>
-              <span className="text-[19px] font-bold tabular-nums text-[#059669]">
+              <span className="text-[19px] font-bold tabular-nums text-[#047857]">
                 {formatIdr(slipTarget.netEarnings)}
               </span>
             </div>

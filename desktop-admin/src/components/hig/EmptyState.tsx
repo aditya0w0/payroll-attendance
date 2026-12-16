@@ -41,9 +41,12 @@ export function ErrorBanner({
   retryLabel?: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-danger-tint border border-[var(--hig-red)]/25 text-[13px] text-danger">
+    <div
+      role="alert"
+      className="flex items-center justify-between gap-3 px-4 py-3 rounded-xl bg-danger-tint border border-[var(--hig-red)]/25 text-[13px] text-danger"
+    >
       <div className="flex items-center gap-2.5">
-        <AlertCircle className="w-4 h-4 shrink-0" />
+        <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
         <span>{message}</span>
       </div>
       {onRetry && (

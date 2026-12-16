@@ -169,6 +169,10 @@ export interface AttendanceRecordItem {
   netDailyEarnings: number;
   checkInDistanceMeters?: number | null;
   checkOutDistanceMeters?: number | null;
+  isEarlyCheckOut?: boolean;
+  earlyCheckOutMinutes?: number;
+  earlyCheckOutReason?: string | null;
+  earlyCheckOutApproved?: boolean;
   manualCorrectionNote?: string | null;
   employee: {
     fullName: string;
@@ -201,7 +205,7 @@ export interface AnalyticsRosterEntry {
   code: string;
   fullName: string;
   shiftName: string;
-  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN";
+  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" | "EXCEPTION";
   checkInTime: string | null;
   checkOutTime: string | null;
   lateMinutes: number;
@@ -300,6 +304,7 @@ export interface AuditLogItem {
 
 export interface AuditHealthResponse {
   healthy: boolean;
+  chainValid?: boolean;
   pendingOutboxCount?: number;
   lastFlushedAt?: string | null;
 }

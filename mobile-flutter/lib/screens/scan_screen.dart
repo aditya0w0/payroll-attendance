@@ -340,7 +340,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             _pendingEarlyReason = reason.trim();
             _lastAttemptToken = null;
             _lastAttemptAt = null;
-            _statusMessage = 'Alasan tersimpan — arahkan kamera ke QR terbaru untuk Check-Out.';
+            _statusMessage = 'Alasan tersimpan. Arahkan kamera ke QR terbaru untuk absen pulang.';
           });
         } else if (mounted) {
           setState(() => _statusMessage = null);
@@ -349,7 +349,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         setState(() => _statusMessage = e.message);
       }
     } catch (e) {
-      if (mounted) setState(() => _statusMessage = e.toString());
+      if (mounted) setState(() => _statusMessage = friendlyErrorMessage(e));
     } finally {
       if (mounted) setState(() => _submitting = false);
     }
@@ -357,33 +357,49 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   Future<String?> _promptEarlyReason(String promptMessage) async {
     final ctrl = TextEditingController();
+    String? err;
     try {
       return await showDialog<String>(
         context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Pulang Lebih Awal'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(promptMessage, style: const TextStyle(fontSize: 13)),
-              const SizedBox(height: 12),
-              TextField(
-                controller: ctrl,
-                maxLines: 2,
-                decoration: const InputDecoration(
-                  labelText: 'Alasan wajib diisi',
-                  border: OutlineInputBorder(),
-                ),
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Pulang Lebih Awal'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(promptMessage, style: const TextStyle(fontSize: 13)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: ctrl,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: 'Alasan pulang lebih awal',
+                      errorText: err,
+                    ),
+                    onChanged: (_) {
+                      if (err != null) setDialogState(() => err = null);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+              FilledButton(
+                onPressed: () {
+                  final text = ctrl.text.trim();
+                  if (text.isEmpty) {
+                    setDialogState(() => err = 'Alasan wajib diisi sebelum melanjutkan.');
+                    return;
+                  }
+                  Navigator.pop(ctx, text);
+                },
+                child: const Text('Simpan & Pindai Ulang'),
               ),
             ],
           ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, ctrl.text),
-              child: const Text('Simpan & Pindai Ulang'),
-            ),
-          ],
         ),
       );
     } finally {
@@ -462,18 +478,16 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                 children: [
                   const Icon(Icons.videocam_off, color: Colors.redAccent, size: 44),
                   const SizedBox(height: 10),
-                  Text(
-                    'Kamera Error (${error.errorCode.name})',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  const Text(
+                    'Kamera Tidak Tersedia',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
                   ),
-                  if (error.errorDetails?.message != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      error.errorDetails!.message!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    formatScannerErrorCode(error.errorCode.name),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                  ),
                   const SizedBox(height: 14),
                   FilledButton.icon(
                     onPressed: _restartCamera,
@@ -486,22 +500,37 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           },
         ),
         IgnorePointer(
-          child: Center(
-            child: Container(
-              width: 230,
-              height: 230,
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final boxSize = (constraints.biggest.shortestSide * 0.68).clamp(140.0, 230.0);
+              return Center(
+                child: Container(
+                  width: boxSize,
+                  height: boxSize,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              );
+            },
           ),
         ),
         if (_submitting)
           Container(
             color: Colors.black54,
             alignment: Alignment.center,
-            child: const CircularProgressIndicator(color: Colors.white),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: Colors.white),
+                SizedBox(height: 12),
+                Text(
+                  'Memproses presensi...',
+                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
           ),
       ],
     );
@@ -509,9 +538,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final p = HigPalette.of(context);
     final wifi = _wifiSnapshot;
     final wifiLabel = wifi?.hasWifiBssid == true
-        ? 'Wi-Fi: ${wifi?.wifiSsid ?? "Terhubung"} • ${wifi!.wifiBssid}'
+        ? 'Wi-Fi: ${wifi?.wifiSsid ?? "Terhubung"} · ${wifi!.wifiBssid}'
         : wifi?.hasLocalLanIp == true
             ? 'Wi-Fi LAN: ${wifi!.localLanIp}'
             : 'Seluler / Non-Wi-Fi';
@@ -547,31 +577,30 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     final Color gpsColor;
     if (!_locationGranted) {
       gpsLabel = 'Izin Lokasi belum aktif';
-      gpsColor = Colors.orange;
+      gpsColor = p.orange;
     } else if (!_locationServiceEnabled) {
       gpsLabel = 'GPS perangkat mati';
-      gpsColor = Colors.orange;
+      gpsColor = p.orange;
     } else if (_isApproximateLocation) {
-      gpsLabel = 'Lokasi Perkiraan aktif — wajib Lokasi Tepat (Precise)';
-      gpsColor = Colors.redAccent;
+      gpsLabel = 'Lokasi perkiraan aktif. Wajib Lokasi Tepat (Precise).';
+      gpsColor = p.red;
     } else if (pos == null) {
       gpsLabel = 'Mengunci sinyal satelit GPS...';
-      gpsColor = Colors.orange;
+      gpsColor = p.orange;
     } else if (!gpsPreciseLocked) {
-      gpsLabel = 'GPS masih kasar (±${posAcc}m) — tunggu stabil...';
-      gpsColor = Colors.orange;
+      gpsLabel = 'GPS masih kasar (±${posAcc}m), tunggu stabil...';
+      gpsColor = p.orange;
     } else if (outOfOfficeRange) {
-      gpsLabel = 'GPS ±${posAcc}m • ${distanceToOffice}m dari kantor (batas ${_officeRadiusMeters}m)';
-      gpsColor = Colors.redAccent;
-    } else if (distanceToOffice != null) {
-      gpsLabel = 'GPS Presisi (±${posAcc}m) • ${distanceToOffice}m dari kantor';
-      gpsColor = const Color(0xFF16A34A);
+      gpsLabel =
+          'GPS ±${posAcc}m · ${formatDistanceLabel(distanceToOffice!)} dari kantor (batas ${formatDistanceLabel(_officeRadiusMeters)})';
+      gpsColor = p.red;
+    } else if (_enforceGeofence && distanceToOffice != null) {
+      gpsLabel = 'GPS Presisi (±${posAcc}m) · ${formatDistanceLabel(distanceToOffice)} dari kantor';
+      gpsColor = p.green;
     } else {
       gpsLabel = 'GPS Presisi (±${posAcc}m)';
-      gpsColor = const Color(0xFF16A34A);
+      gpsColor = p.green;
     }
-
-    final p = HigPalette.of(context);
 
     return Column(
       children: [
@@ -604,14 +633,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                                 ? Geolocator.openLocationSettings
                                 : () => _requestLocationPermission(promptUser: true)),
                         style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          minimumSize: const Size(44, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
                         ),
                         child: Text(
                           (_locationPermanentlyDenied || _isApproximateLocation)
                               ? 'Pengaturan'
                               : (!_locationServiceEnabled ? 'Aktifkan GPS' : 'Izinkan'),
-                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                         ),
                       ),
                   ],
@@ -637,8 +666,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     if (wifi?.hasWifiBssid == true)
                       IconButton(
                         tooltip: 'Salin BSSID',
-                        icon: Icon(Icons.copy_rounded, size: 15, color: p.muted),
-                        visualDensity: VisualDensity.compact,
+                        icon: Icon(Icons.copy_rounded, size: 17, color: p.muted),
                         onPressed: () async {
                           await Clipboard.setData(ClipboardData(text: wifi!.wifiBssid!));
                           if (!context.mounted) return;
@@ -647,10 +675,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                           );
                         },
                       ),
+                    const SizedBox(width: 4),
                     IconButton(
                       tooltip: 'Segarkan Wi-Fi & GPS',
-                      icon: Icon(Icons.refresh_rounded, size: 16, color: p.muted),
-                      visualDensity: VisualDensity.compact,
+                      icon: Icon(Icons.refresh_rounded, size: 18, color: p.muted),
                       onPressed: () {
                         unawaited(_loadOfficeGeofenceMeta());
                         unawaited(_requestLocationPermission(promptUser: false, resetFix: true));
@@ -666,7 +694,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(22),
+              borderRadius: BorderRadius.circular(16),
               child: _buildCameraBody(context),
             ),
           ),
@@ -677,20 +705,21 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                _statusMessage ?? 'Arahkan kamera ke QR dinamis pada layar Kiosk AiraPay Admin.',
+                _statusMessage ?? 'Arahkan kamera ke kode QR di layar Kiosk Admin.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, color: p.muted, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 8,
                 children: [
                   OutlinedButton.icon(
                     onPressed: _cameraGranted ? _toggleTorch : null,
                     icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded, size: 17),
-                    label: Text(_torchOn ? 'Senter ON' : 'Senter'),
+                    label: Text(_torchOn ? 'Senter Aktif' : 'Senter'),
                   ),
-                  const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: _restartCamera,
                     icon: const Icon(Icons.cameraswitch_rounded, size: 17),

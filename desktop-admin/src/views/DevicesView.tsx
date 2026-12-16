@@ -16,13 +16,13 @@ import { ConfirmSheet } from "@/components/hig/ConfirmSheet";
 import { AuditLogsView } from "@/views/AuditLogsView";
 
 const AVATAR_BG = [
-  "bg-[#0071E3]",
-  "bg-[#FF9500]",
-  "bg-[#34C759]",
-  "bg-[#5856D6]",
-  "bg-[#AF52DE]",
-  "bg-[#FF2D55]",
-  "bg-[#00C7BE]",
+  "bg-[#0062C4]",
+  "bg-[#A65100]",
+  "bg-[#167934]",
+  "bg-[#4946B5]",
+  "bg-[#8934B5]",
+  "bg-[#C5221F]",
+  "bg-[#0E7490]",
 ];
 
 function avatarColor(name: string): string {
@@ -349,6 +349,10 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
                               ? isId
                                 ? "Terpakai"
                                 : "Used"
+                              : r.status === "EXPIRED"
+                              ? isId
+                                ? "Kedaluwarsa"
+                                : "Expired"
                               : r.status}
                           </Badge>
                           <span className="text-[11.5px] text-subtle tabular-nums">

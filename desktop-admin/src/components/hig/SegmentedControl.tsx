@@ -28,13 +28,13 @@ export function SegmentedControl<T extends string>({
             key={opt.value}
             value={opt.value}
             className={cn(
-              "gap-1.5 rounded-[9px] border border-transparent data-[state=active]:border-line",
+              "gap-1.5 rounded-lg border border-transparent data-[state=active]:border-line",
               size === "sm" ? "px-2.5 py-1 text-[11px]" : "px-3.5 py-1.5 text-[12px]"
             )}
           >
             <span>{opt.label}</span>
             {typeof opt.count === "number" && opt.count > 0 && (
-              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-danger text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
+              <span className="min-w-[18px] h-[18px] px-1 rounded-full bg-danger-solid text-white text-[10px] font-bold flex items-center justify-center tabular-nums">
                 {opt.count}
               </span>
             )}

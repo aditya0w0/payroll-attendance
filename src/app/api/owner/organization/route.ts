@@ -32,7 +32,9 @@ const ORG_SELECT = {
 function formatOrgDisplayName(name: string, locationLabel?: string | null): string {
   const cleanName = name.trim();
   const cleanLoc = (locationLabel || "").trim();
-  return cleanLoc ? `${cleanName} — ${cleanLoc}` : cleanName;
+  if (!cleanLoc) return cleanName;
+  if (cleanName.toLowerCase().endsWith(cleanLoc.toLowerCase())) return cleanName;
+  return `${cleanName} · ${cleanLoc}`;
 }
 
 export const dynamic = "force-dynamic";

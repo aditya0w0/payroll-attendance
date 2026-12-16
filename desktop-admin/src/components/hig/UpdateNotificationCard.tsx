@@ -35,10 +35,14 @@ export function UpdateNotificationCard() {
       : null;
 
   const isManualOnly = info?.canAutoInstall === false;
-  const channelBadge = channel === "beta" ? "Beta" : "Stable";
+  const channelBadge = channel === "beta" ? "Beta" : isId ? "Stabil" : "Stable";
 
   return (
-    <div className="fixed top-4 right-5 z-[1150] w-[372px] max-w-[calc(100vw-2rem)] rounded-2xl bg-surface border border-line shadow-2xl p-4 select-none">
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed top-4 right-5 z-[1150] w-[372px] max-w-[calc(100vw-2rem)] rounded-2xl bg-surface border border-line shadow-2xl p-4 select-none"
+    >
       <div className="flex items-start gap-3">
         <div
           className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 mt-0.5 ${
@@ -82,10 +86,11 @@ export function UpdateNotificationCard() {
               <button
                 type="button"
                 onClick={dismissNotification}
-                className="p-0.5 rounded-md text-subtle hover:text-ink"
+                className="w-8 h-8 -mr-1.5 -mt-1.5 rounded-lg text-subtle hover:text-ink hover:bg-pill flex items-center justify-center shrink-0 transition-colors"
+                aria-label={isId ? "Tutup notifikasi pembaruan" : "Dismiss update notification"}
                 title={isId ? "Tutup" : "Dismiss"}
               >
-                <X className="w-3.5 h-3.5" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </button>
             )}
           </div>

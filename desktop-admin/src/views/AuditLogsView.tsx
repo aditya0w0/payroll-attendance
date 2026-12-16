@@ -202,7 +202,7 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
     };
   }
 
-  if (action.includes("PAYROLL_FINALIZ")) {
+  if (action.includes("PAYROLL") && action.includes("FINALIZ")) {
     return {
       label: isId ? "Payroll Final" : "Payroll Finalized",
       tone: "blue",
@@ -214,7 +214,7 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
     };
   }
 
-  if (action.includes("ATTENDANCE_CORRECT")) {
+  if (action.includes("ATTENDANCE") && action.includes("CORRECT")) {
     return {
       label: isId ? "Koreksi Absensi" : "Attendance Corrected",
       tone: "orange",
@@ -226,7 +226,11 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
     };
   }
 
-  if (action.includes("DEVICE_UNLOCK") || action.includes("DEVICE_RESET")) {
+  if (
+    action.includes("DEVICE_UNLOCK") ||
+    action.includes("DEVICE_RESET") ||
+    (action.includes("DEVICE") && action.includes("RESET"))
+  ) {
     return {
       label: isId ? "Ganti Perangkat" : "Device Reset",
       tone: "orange",
@@ -247,6 +251,18 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
         (isId
           ? "Akses perangkat karyawan dicabut oleh Pemilik."
           : "Employee device access was revoked by Owner."),
+    };
+  }
+
+  if (action.includes("EMPLOYEE_DELET") || action.includes("EMPLOYEE_REMOV")) {
+    return {
+      label: isId ? "Karyawan Dihapus" : "Employee Deleted",
+      tone: "red",
+      description:
+        rawReason ||
+        (isId
+          ? "Data karyawan dihapus oleh Pemilik."
+          : "Employee record was deleted by Owner."),
     };
   }
 
@@ -346,8 +362,10 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
   const handleExportSigned = async () => {
     try {
       const payload = await auditService.exportSigned();
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
-        type: "application/json",
+      const rawNdjson = typeof payload?.raw === "string" ? payload.raw : null;
+      const content = rawNdjson ?? JSON.stringify(payload, null, 2);
+      const blob = new Blob([content], {
+        type: rawNdjson ? "application/x-ndjson" : "application/json",
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -358,7 +376,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         month: "2-digit",
         day: "2-digit",
       }).format(new Date());
-      a.download = `airapay-audit-signed-${jakartaDate}.json`;
+      a.download = `airapay-audit-signed-${jakartaDate}.${rawNdjson ? "jsonl" : "json"}`;
       a.click();
       URL.revokeObjectURL(url);
       showToast(
@@ -370,6 +388,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
     }
   };
 
+  const chainBroken = health?.chainValid === false;
   const isHealthy = health ? health.healthy : true;
 
   return (
@@ -402,16 +421,20 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${
-              isHealthy ? "text-success" : "text-warning"
+              chainBroken ? "text-danger" : isHealthy ? "text-success" : "text-warning"
             }`}
           >
             {isHealthy ? (
-              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
             ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
             <span>
-              {isHealthy
+              {chainBroken
+                ? isId
+                  ? "Peringatan: integritas rantai audit terganggu"
+                  : "Warning: audit chain integrity mismatch"
+                : isHealthy
                 ? isId
                   ? "Semua log terenkripsi & tersinkron"
                   : "All logs encrypted & synced"

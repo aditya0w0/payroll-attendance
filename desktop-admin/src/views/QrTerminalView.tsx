@@ -16,7 +16,8 @@ import {
 import { DomainError } from "@/core/errors";
 import { setAppFullscreen } from "@/core/platform";
 import { usePreferences } from "@/state/PreferencesContext";
-import { formatIdr, formatTime } from "@/i18n";
+import { formatDurationMinutes, formatIdr, formatTime } from "@/i18n";
+import { formatTenantDisplay } from "@/services/organizationService";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Badge } from "@/components/hig/Badge";
@@ -115,10 +116,10 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       ]);
       const tz = org?.timezone || orgTimezone;
       if (org?.timezone) setOrgTimezone(org.timezone);
-      if (org?.displayName) {
-        setWorkspaceLabel(org.displayName);
+      if (org?.name) {
+        setWorkspaceLabel(formatTenantDisplay(org.name, org.locationLabel));
       } else if (cfg?.officeName) {
-        setWorkspaceLabel(cfg.officeName);
+        setWorkspaceLabel(cfg.officeName.replace(/\s*—\s*/g, " · "));
       }
       await fetchRecentScans(tz);
     } catch {
@@ -273,7 +274,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
         {/* Giant viewport-scaled QR code ONLY */}
         <div className="flex flex-col items-center justify-center gap-7 w-full max-w-[92vw]">
           <div
-            className="relative flex items-center justify-center p-5 sm:p-7 rounded-[28px] bg-white border border-black/10 shadow-2xl"
+            className="relative flex items-center justify-center p-5 sm:p-7 rounded-2xl bg-white border border-line shadow-2xl"
             style={{
               width: "min(66vh, 66vw, 580px)",
               height: "min(66vh, 66vw, 580px)",
@@ -287,12 +288,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
               className="w-full h-full rounded-xl"
             />
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-accent text-white flex items-center justify-center shadow-lg ring-[6px] ring-white">
-                <Shield className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.2]" />
+              <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-accent-solid text-white flex items-center justify-center shadow-lg ring-[6px] ring-white">
+                <Shield className="w-7 h-7 sm:w-8 sm:h-8 stroke-[2.2]" aria-hidden="true" />
               </div>
             </div>
             {(error || (challenge && secondsLeft === 0)) && (
-              <div className="absolute inset-0 rounded-[28px] bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-6 text-center text-white">
+              <div className="absolute inset-0 rounded-2xl bg-black/80 backdrop-blur-sm flex flex-col items-center justify-center gap-3 p-6 text-center text-white">
                 <span className="text-[15px] font-semibold">
                   {error
                     ? isId
@@ -479,11 +480,6 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                       className="px-5 py-3 flex items-center justify-between gap-3 text-[13px]"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
-                        <span
-                          className={`w-2 h-2 rounded-full shrink-0 ${
-                            isLate ? "bg-warning" : "bg-success"
-                          }`}
-                        />
                         <div className="min-w-0">
                           <div className="font-semibold truncate">{rec.employee.fullName}</div>
                           <div className="text-[11.5px] text-muted">
@@ -494,7 +490,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                               : isId
                               ? "Absen Masuk"
                               : "Check In"}{" "}
-                            · {formatTime(rec.checkOutTime || rec.checkInTime, locale)}
+                            · {formatTime(rec.checkOutTime || rec.checkInTime, locale, orgTimezone)}
                           </div>
                         </div>
                       </div>
@@ -502,12 +498,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
                       <div className="flex items-center gap-2 shrink-0 tabular-nums">
                         <Badge tone={isLate ? "orange" : "green"}>
                           {isLate
-                            ? `${isId ? "Telat" : "Late"} ${rec.lateMinutes}m`
+                            ? `${isId ? "Telat" : "Late"} ${formatDurationMinutes(rec.lateMinutes, locale)}`
                             : isId
                             ? "Tepat Waktu"
                             : "On Time"}
                         </Badge>
-                        {rec.lateDeduction > 0 && (
+                        {rec.status !== "CHECKED_IN" && rec.lateDeduction > 0 && (
                           <span className="text-[12px] font-semibold text-danger">
                             -{formatIdr(rec.lateDeduction)}
                           </span>

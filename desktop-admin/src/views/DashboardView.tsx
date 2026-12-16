@@ -4,7 +4,7 @@ import type { AttendanceAnalyticsResponse } from "@/domain/models";
 import { dashboardService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
-import { formatIdr, formatTime } from "@/i18n";
+import { cleanShiftName, formatDurationMinutes, formatIdr, formatShortDate, formatTime } from "@/i18n";
 import { Card } from "@/components/hig/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/hig/Badge";
@@ -12,12 +12,13 @@ import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
 
 function formatRosterStatus(
-  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN",
+  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" | "EXCEPTION",
   isId: boolean
 ): string {
   if (status === "ON_TIME") return isId ? "Tepat Waktu" : "On Time";
   if (status === "LATE") return isId ? "Terlambat" : "Late";
   if (status === "CHECKED_IN") return isId ? "Sedang Bekerja" : "Checked In";
+  if (status === "EXCEPTION") return isId ? "Perlu Tinjauan" : "Exception";
   return isId ? "Belum Hadir" : "Absent";
 }
 
@@ -26,6 +27,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
   const isId = locale === "id";
   const [range, setRange] = useState<"7d" | "30d">("7d");
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [data, setData] = useState<AttendanceAnalyticsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -66,13 +68,14 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
   const summary = data?.summary;
   const series = data?.dailySeries ?? [];
   const roster = data?.todayRoster ?? [];
+  const activeIdx = hoveredIdx ?? selectedIdx;
 
   return (
     <div className="space-y-5">
       {error && <ErrorBanner message={error} onRetry={load} retryLabel={t.app.retry} />}
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-4">
         <KpiCard
           label={t.dashboard.activeEmployees}
           value={loading ? "-" : String(summary?.totalActiveEmployees ?? 0)}
@@ -105,26 +108,28 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-5">
           <div>
             <h2 className="text-[14px] font-semibold tracking-tight">{t.dashboard.trendTitle}</h2>
-            {hoveredIdx !== null && series[hoveredIdx] ? (
+            {activeIdx !== null && series[activeIdx] ? (
               <p className="text-[12px] text-muted tabular-nums mt-0.5">
-                <span className="font-medium text-ink">{series[hoveredIdx].label}</span>
+                <span className="font-medium text-ink">
+                  {formatShortDate(series[activeIdx].date, locale, false) || series[activeIdx].label}
+                </span>
                 {" · "}
-                {Math.round(series[hoveredIdx].attendanceRate)}%
+                {Math.round(series[activeIdx].attendanceRate)}%
                 {" · "}
-                {series[hoveredIdx].presentCount} {isId ? "hadir" : "present"}
-                {series[hoveredIdx].lateCount > 0
-                  ? `, ${series[hoveredIdx].lateCount} ${isId ? "telat" : "late"}`
+                {series[activeIdx].presentCount} {isId ? "hadir" : "present"}
+                {series[activeIdx].lateCount > 0
+                  ? `, ${series[activeIdx].lateCount} ${isId ? "telat" : "late"}`
                   : ""}
               </p>
             ) : (
               <p className="text-[12px] text-muted tabular-nums mt-0.5">
                 {range === "7d"
                   ? isId
-                    ? "7 hari terakhir"
-                    : "Last 7 days"
+                    ? "7 hari terakhir · Klik batang untuk detail harian"
+                    : "Last 7 days · Click a bar to pin daily breakdown"
                   : isId
-                  ? "30 hari terakhir"
-                  : "Last 30 days"}
+                  ? "30 hari terakhir · Klik batang untuk detail harian"
+                  : "Last 30 days · Click a bar to pin daily breakdown"}
               </p>
             )}
           </div>
@@ -133,6 +138,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
             value={range}
             onChange={(next) => {
               setHoveredIdx(null);
+              setSelectedIdx(null);
               setRange(next);
             }}
             options={[
@@ -141,8 +147,19 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
             ]}
           />
         </div>
-        {series.length === 0 ? (
-          <EmptyState title={t.app.noData} />
+        {loading && series.length === 0 ? (
+          <div role="status" className="py-12 text-center text-[13px] text-muted">
+            {isId ? "Memuat tren kehadiran..." : "Loading attendance trend..."}
+          </div>
+        ) : series.length === 0 ? (
+          <EmptyState
+            title={t.app.noData}
+            description={
+              isId
+                ? "Belum ada catatan kehadiran pada periode ini. Data akan muncul setelah karyawan memindai QR."
+                : "No attendance recorded in this period yet. Data will appear after employees scan QR."
+            }
+          />
         ) : (
           <div className="relative pt-2">
             {/* Subtle Y-axis reference lines (100%, 50%, 0%) */}
@@ -162,23 +179,27 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                 const rate = Math.max(0, Math.min(100, Math.round(pt.attendanceRate)));
                 const hasData = pt.presentCount > 0 || rate > 0;
                 const barHeightPct = hasData ? Math.max(10, rate) : 0;
-                const isHovered = hoveredIdx === idx;
+                const isHovered = activeIdx === idx;
+                const isPinned = selectedIdx === idx;
                 const showTickLabel =
                   series.length <= 10 ||
                   idx === 0 ||
                   idx === series.length - 1 ||
                   idx % 5 === 0;
 
+                const barLabel = formatShortDate(pt.date, locale, false) || pt.label;
                 return (
                   <button
                     key={pt.date || idx}
                     type="button"
+                    aria-pressed={isPinned}
+                    onClick={() => setSelectedIdx((cur) => (cur === idx ? null : idx))}
                     onMouseEnter={() => setHoveredIdx(idx)}
                     onMouseLeave={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
                     onFocus={() => setHoveredIdx(idx)}
                     onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
-                    aria-label={`${pt.label}: ${rate}% (${pt.presentCount} ${isId ? "hadir" : "present"})`}
-                    className="flex-1 h-full flex flex-col items-center justify-end gap-2 min-w-0 cursor-pointer focus:outline-none group"
+                    aria-label={`${barLabel}: ${rate}% (${pt.presentCount} ${isId ? "hadir" : "present"})`}
+                    className="flex-1 h-full flex flex-col items-center justify-end gap-2 min-w-0 cursor-pointer rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent group"
                   >
                     <div className="relative w-full flex-1 flex flex-col items-center justify-end">
                       {hasData && (series.length <= 10 || isHovered) && (
@@ -214,7 +235,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                           : "text-transparent"
                       }`}
                     >
-                      {pt.label}
+                      {barLabel}
                     </span>
                   </button>
                 );
@@ -232,8 +253,19 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
             {roster.length}
           </span>
         </div>
-        {roster.length === 0 ? (
-          <EmptyState title={t.dashboard.emptyRoster} />
+        {loading && roster.length === 0 ? (
+          <div role="status" className="py-12 text-center text-[13px] text-muted">
+            {isId ? "Memuat daftar kehadiran hari ini..." : "Loading today's attendance roster..."}
+          </div>
+        ) : roster.length === 0 ? (
+          <EmptyState
+            title={t.dashboard.emptyRoster}
+            description={
+              isId
+                ? "Tambahkan karyawan di menu Karyawan lalu tampilkan QR Kiosk agar mereka mulai presensi."
+                : "Add employees in Workforce and open the QR Kiosk so staff can check in."
+            }
+          />
         ) : (
           <Table>
             <TableHeader>
@@ -255,6 +287,8 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                     ? "orange"
                     : row.status === "CHECKED_IN"
                     ? "blue"
+                    : row.status === "EXCEPTION"
+                    ? "red"
                     : "neutral";
                 return (
                   <TableRow key={row.employeeId}>
@@ -262,7 +296,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                       <div className="font-medium">{row.fullName}</div>
                       <div className="text-[11px] text-muted tabular-nums">{row.code}</div>
                     </TableCell>
-                    <TableCell className="text-muted">{row.shiftName}</TableCell>
+                    <TableCell className="text-muted">{cleanShiftName(row.shiftName)}</TableCell>
                     <TableCell>
                       <Badge tone={tone}>{formatRosterStatus(row.status, isId)}</Badge>
                     </TableCell>
@@ -273,7 +307,7 @@ export function DashboardView({ refreshSignal }: { refreshSignal: number }) {
                       {formatTime(row.checkOutTime, locale)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
-                      {row.lateMinutes > 0 ? `${row.lateMinutes}m` : "-"}
+                      {row.lateMinutes > 0 ? formatDurationMinutes(row.lateMinutes, locale) : "-"}
                     </TableCell>
                   </TableRow>
                 );

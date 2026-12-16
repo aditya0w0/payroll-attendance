@@ -24,13 +24,13 @@ import { ConfirmSheet } from "@/components/hig/ConfirmSheet";
 import { QrCodeImage } from "@/components/hig/QrCodeImage";
 
 const AVATAR_BG = [
-  "bg-[#0071E3]",
-  "bg-[#FF9500]",
-  "bg-[#34C759]",
-  "bg-[#5856D6]",
-  "bg-[#AF52DE]",
-  "bg-[#FF2D55]",
-  "bg-[#00C7BE]",
+  "bg-[#0062C4]",
+  "bg-[#A65100]",
+  "bg-[#167934]",
+  "bg-[#4946B5]",
+  "bg-[#8934B5]",
+  "bg-[#C5221F]",
+  "bg-[#0E7490]",
 ];
 
 function avatarColor(name: string): string {
@@ -59,7 +59,10 @@ function formatAccountStatus(status: AccountStatus, isId: boolean): string {
 
 function formatShiftPill(shift: ShiftItem | undefined, isId: boolean): string {
   if (!shift) return "-";
-  const shortName = shift.name.split("—")[0].trim();
+  const shortName = shift.name
+    .split("—")[0]
+    .replace(/\s*\(\s*\d{1,2}[:.]\d{2}\s*[-–]\s*\d{1,2}[:.]\d{2}\s*\)\s*$/, "")
+    .trim();
   const days = shift.applicableDays
     .split(",")
     .map((d) => parseInt(d.trim(), 10))
@@ -438,9 +441,9 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                               {emp.employeeId}
                             </span>
                           </div>
-                          <div className="text-[11.5px] text-muted">
-                            {emp.position || formatEmploymentStatus(emp.employmentStatus, isId)}
-                          </div>
+                          {emp.position && (
+                            <div className="text-[11.5px] text-muted">{emp.position}</div>
+                          )}
                         </div>
                       </div>
                     </TableCell>
@@ -553,7 +556,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                   : "Scan the QR or enter this code in the AiraPay employee app."}
               </p>
 
-              <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
+              <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-sm">
                 <QrCodeImage
                   value={portalUrl}
                   alt={isId ? "QR Gabung Toko" : "Store Join QR"}
@@ -604,26 +607,28 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
               {/* Row 1: Nama Lengkap | Posisi */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-[12px] font-medium mb-1.5">
+                  <label htmlFor="create-emp-name" className="block text-[12px] font-medium mb-1.5">
                     {isId ? "Nama Lengkap" : t.employees.fullName}
                   </label>
                   <input
+                    id="create-emp-name"
                     className="hig-input"
                     value={fullName}
                     onChange={(e) => setFullName(e.target.value)}
-                    placeholder={isId ? "Contoh: Reza Mahendra" : "e.g. Reza Mahendra"}
+                    placeholder={isId ? "Nama lengkap karyawan" : "Employee full name"}
                     required
                   />
                 </div>
                 <div>
-                  <label className="block text-[12px] font-medium mb-1.5">
+                  <label htmlFor="create-emp-position" className="block text-[12px] font-medium mb-1.5">
                     {isId ? "Posisi" : "Position"}
                   </label>
                   <input
+                    id="create-emp-position"
                     className="hig-input"
                     value={position}
                     onChange={(e) => setPosition(e.target.value)}
-                    placeholder={isId ? "Barista" : "Barista"}
+                    placeholder={isId ? "Contoh jabatan atau divisi" : "Role or department"}
                   />
                 </div>
               </div>
@@ -695,41 +700,44 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                         placeholder={`EMP-${String(employees.length + 1).padStart(3, "0")}`}
                       />
                     </div>
-                    <div className="grid grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div>
-                        <label className="block text-[11.5px] font-medium mb-1">
+                        <label htmlFor="create-emp-username" className="block text-[11.5px] font-medium mb-1">
                           {t.employees.username}
                         </label>
                         <input
+                          id="create-emp-username"
                           className="hig-input"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          placeholder="auto"
+                          placeholder={isId ? "Otomatis" : "Auto"}
                         />
                       </div>
                       <div>
-                        <label className="block text-[11.5px] font-medium mb-1">
+                        <label htmlFor="create-emp-email" className="block text-[11.5px] font-medium mb-1">
                           {t.employees.email}
                         </label>
                         <input
+                          id="create-emp-email"
                           className="hig-input"
                           type="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="auto"
+                          placeholder={isId ? "Otomatis" : "Auto"}
                         />
                       </div>
-                      <div>
-                        <label className="block text-[11.5px] font-medium mb-1">
+                      <div className="sm:col-span-2">
+                        <label htmlFor="create-emp-password" className="block text-[11.5px] font-medium mb-1">
                           {t.employees.initialPassword}
                         </label>
                         <input
+                          id="create-emp-password"
                           className="hig-input"
                           type="password"
                           minLength={6}
                           value={initialPassword}
                           onChange={(e) => setInitialPassword(e.target.value)}
-                          placeholder="auto"
+                          placeholder={isId ? "Otomatis" : "Auto"}
                         />
                       </div>
                     </div>
@@ -834,22 +842,23 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 className="hig-input"
                 value={editPosition}
                 onChange={(e) => setEditPosition(e.target.value)}
-                placeholder="Barista"
+                placeholder={isId ? "Jabatan atau divisi" : "Role or department"}
               />
             </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[12px] font-medium mb-1.5">{t.employees.shift}</label>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="sm:col-span-2">
+              <label htmlFor="edit-emp-shift" className="block text-[12px] font-medium mb-1.5">{t.employees.shift}</label>
               <select
+                id="edit-emp-shift"
                 className="hig-input"
                 value={editShiftId}
                 onChange={(e) => setEditShiftId(e.target.value)}
               >
                 {shifts.map((s) => (
                   <option key={s.id} value={s.id}>
-                    {s.name}
+                    {formatShiftPill(s, isId)}
                   </option>
                 ))}
               </select>
@@ -949,7 +958,7 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
                 : "Scan the QR or enter this code in the AiraPay employee app."}
             </p>
 
-            <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-line shadow-xs">
+            <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-line shadow-sm">
               <QrCodeImage
                 value={pairingModal.pairingCode.qrPayload}
                 alt={isId ? "QR Login Karyawan" : "Employee Pairing QR"}

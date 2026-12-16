@@ -238,21 +238,23 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
               <button
                 key={item.num}
                 type="button"
+                disabled={item.num > step}
+                aria-current={active ? "step" : undefined}
                 onClick={() => {
                   if (item.num <= step) setStep(item.num);
                 }}
-                className="flex items-center gap-2 whitespace-nowrap text-[12px]"
+                className="flex items-center gap-2 whitespace-nowrap text-[12px] disabled:opacity-60"
               >
                 <span
                   className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] font-bold tabular-nums ${
                     done
-                      ? "bg-success text-white"
+                      ? "bg-success-solid text-white"
                       : active
-                      ? "bg-accent text-white"
+                      ? "bg-accent-solid text-white"
                       : "bg-pill text-muted"
                   }`}
                 >
-                  {done ? <Check className="w-3 h-3 stroke-[3]" /> : item.num}
+                  {done ? <Check className="w-3 h-3 stroke-[3]" aria-hidden="true" /> : item.num}
                 </span>
                 <span
                   className={
@@ -298,32 +300,35 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
               <Card className="space-y-4">
                 <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="hig-label">
+                    <label htmlFor="onboard-tenant-name" className="hig-label">
                       {isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}
                     </label>
                     <input
+                      id="onboard-tenant-name"
                       className="hig-input"
                       value={tenantName}
                       onChange={(e) => setTenantName(e.target.value)}
-                      placeholder="Kopi Senja"
+                      placeholder={isId ? "Nama bisnis Anda" : "Your business name"}
                     />
                   </div>
                   <div className="sm:col-span-2">
-                    <label className="hig-label">
+                    <label htmlFor="onboard-location-label" className="hig-label">
                       {isId ? "Lokasi / Cabang" : "Branch / Location"}
                     </label>
                     <input
+                      id="onboard-location-label"
                       className="hig-input"
                       value={locationLabel}
                       onChange={(e) => setLocationLabel(e.target.value)}
-                      placeholder={isId ? "Kemang" : "Downtown"}
+                      placeholder={isId ? "Nama cabang atau area" : "Branch or area"}
                     />
                   </div>
                   <div>
-                    <label className="hig-label">
+                    <label htmlFor="onboard-radius" className="hig-label">
                       {t.onboarding.step1RadiusLabel}
                     </label>
                     <select
+                      id="onboard-radius"
                       className="hig-input tabular-nums"
                       value={radiusMeters}
                       onChange={(e) => setRadiusMeters(Number(e.target.value))}
@@ -529,7 +534,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                   <div className="text-[10px] font-semibold uppercase tracking-wider text-subtle">
                     {t.onboarding.step3KioskLabel}
                   </div>
-                  <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
+                  <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-sm">
                     <QrCodeImage
                       value={`AIRAPAY-DEMO-${demoQrSeed}`}
                       alt="Demo Dynamic QR"

@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AiraPay — Native Attendance & Daily Payroll Platform",
+  title: "AiraPay: Presensi Native & Penggajian Harian",
   description:
-    "Backend API & native app distribution hub for AiraPay Admin Desktop (macOS/Windows) and AiraPay Employee (Android).",
+    "Pusat distribusi aplikasi native AiraPay Admin Desktop (macOS/Windows) dan AiraPay Employee (Android).",
   icons: {
     icon: [
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -16,8 +16,8 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0f19" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f5f7" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -26,7 +26,7 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="id">
-      <body className="antialiased bg-slate-50 dark:bg-[#0b0f19] text-neutral-900 dark:text-neutral-100 min-h-screen">
+      <body className="antialiased bg-[#f5f5f7] dark:bg-black text-[#1d1d1f] dark:text-[#f5f5f7] min-h-screen">
         {children}
       </body>
     </html>

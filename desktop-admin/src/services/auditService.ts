@@ -36,6 +36,7 @@ export class AuditService {
     const failedCount = Number(raw?.outbox?.failedCount ?? 0);
     return {
       healthy: chainValid && pendingCount === 0 && failedCount === 0,
+      chainValid,
       pendingOutboxCount: pendingCount + failedCount,
       lastFlushedAt: raw?.outbox?.lastFlushedAt ?? null,
     };

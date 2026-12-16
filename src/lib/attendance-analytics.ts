@@ -227,8 +227,8 @@ export function computeAttendanceAnalytics(params: {
         totalPresentOnTime++;
       }
       totalLateMinutes += rec.lateMinutes || 0;
-      totalLateDeductions += rec.lateDeduction || 0;
       if (rec.status === "COMPLETED" || rec.status === "LATE_COMPLETED") {
+        totalLateDeductions += rec.lateDeduction || 0;
         totalAccumulatedWages += rec.netDailyEarnings || 0;
       }
     }
@@ -324,7 +324,7 @@ export function computeAttendanceAnalytics(params: {
       name: emp.fullName,
       employeeCode: emp.employeeId,
       dailySalary: emp.dailySalary,
-      shiftName: emp.shift?.name || "General Shift",
+      shiftName: emp.shift?.name || "Shift Reguler",
       assignedShiftCount: empAssignedCount,
       presentCount: empPresentCount,
       onTimeCount: empOnTime,

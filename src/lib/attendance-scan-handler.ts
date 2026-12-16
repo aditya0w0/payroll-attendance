@@ -75,13 +75,13 @@ export async function handleAttendanceScan(req: Request) {
   try {
     const current = await getCurrentUser(req);
     if (!current) {
-      return NextResponse.json({ error: "Unauthenticated. Please log in." }, { status: 401 });
+      return NextResponse.json({ error: "Sesi belum masuk. Silakan login kembali.", code: "UNAUTHENTICATED" }, { status: 401 });
     }
 
     const { user } = current;
     if (user.role !== "EMPLOYEE" || !user.employeeProfile) {
       return NextResponse.json(
-        { error: "Only registered employees can scan for attendance." },
+        { error: "Hanya karyawan terdaftar yang dapat melakukan presensi.", code: "EMPLOYEE_ONLY" },
         { status: 403 }
       );
     }
@@ -90,7 +90,7 @@ export async function handleAttendanceScan(req: Request) {
     const parseRes = scanPayloadSchema.safeParse(body);
     if (!parseRes.success) {
       return NextResponse.json(
-        { error: "Invalid scan payload", details: parseRes.error.flatten() },
+        { error: "Data pindaian QR tidak valid.", code: "INVALID_SCAN_PAYLOAD", details: parseRes.error.flatten() },
         { status: 400 }
       );
     }
@@ -413,6 +413,7 @@ export async function handleAttendanceScan(req: Request) {
         return NextResponse.json(
           {
             error: "DEVICE_NOT_AUTHORIZED",
+            code: "DEVICE_NOT_AUTHORIZED",
             message:
               "Presensi ditolak: Akun belum terikat pada perangkat resmi. Silakan login ulang untuk mendaftarkan perangkat Anda.",
           },
@@ -446,8 +447,9 @@ export async function handleAttendanceScan(req: Request) {
         return NextResponse.json(
           {
             error: "DEVICE_MISMATCH",
+            code: "DEVICE_MISMATCH",
             message:
-              "Attendance scan rejected: You can only punch attendance from your registered authorized device. This security alert has been reported to the Owner.",
+              "Presensi ditolak: Anda hanya dapat absen dari perangkat terdaftar milik Anda. Insiden ini telah dilaporkan ke Owner.",
           },
           { status: 403 }
         );
@@ -477,6 +479,7 @@ export async function handleAttendanceScan(req: Request) {
         return NextResponse.json(
           {
             error: "SHARED_DEVICE_BLOCKED",
+            code: "SHARED_DEVICE_BLOCKED",
             message:
               "Presensi ditolak: Perangkat ini sudah terdaftar untuk akun karyawan lain. Insiden ini telah dilaporkan ke Owner.",
             cheatingDetected: true,
@@ -663,12 +666,17 @@ export async function handleAttendanceScan(req: Request) {
 
       if (isEarlyCheckOut) {
         if (!parseRes.data.forceEarlyCheckout) {
+          const endHm = formatJakartaTime(existingRecord.scheduledEndTime, false, orgTimeZone);
+          const remainingText =
+            minutesEarly >= 60
+              ? `${Math.floor(minutesEarly / 60)}j ${minutesEarly % 60 ? `${minutesEarly % 60}m` : ""}`.trim()
+              : `${minutesEarly} menit`;
           return NextResponse.json(
             {
               error: "Shift kerja Anda belum berakhir.",
               code: "EARLY_CHECKOUT_RESTRICTED",
-              message: `Shift Anda dijadwalkan selesai pukul ${formatJakartaTime(existingRecord.scheduledEndTime, true, orgTimeZone)} ${tzLabel} (${minutesEarly} menit lagi). Pulang lebih awal memerlukan konfirmasi alasan dan izin atasan.`,
-              scheduledEndTime: formatJakartaTime(existingRecord.scheduledEndTime, true, orgTimeZone),
+              message: `Shift dijadwalkan selesai pukul ${endHm} ${tzLabel} (${remainingText} lagi). Pulang lebih awal memerlukan alasan dan persetujuan Owner.`,
+              scheduledEndTime: endHm,
               minutesEarly,
               checkInTime: existingRecord.checkInTime,
             },
@@ -726,13 +734,13 @@ export async function handleAttendanceScan(req: Request) {
         ? calculateEarlyCheckOutDeduction(
             minutesEarly,
             existingRecord.dailySalarySnapshot,
-            existingRecord.lateDeduction,
+            lateCalc.lateDeduction,
             policyConfig
           )
         : {
             earlyDeduction: 0,
-            totalDeduction: existingRecord.lateDeduction,
-            netDailyEarnings: existingRecord.netDailyEarnings,
+            totalDeduction: lateCalc.lateDeduction,
+            netDailyEarnings: lateCalc.netDailyEarnings,
           };
 
       const finalStatus = existingRecord.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED";
@@ -929,8 +937,8 @@ export async function handleAttendanceScan(req: Request) {
           lateMinutes: latePreview.lateMinutes,
           dailySalarySnapshot: employee.dailySalary,
           deductionPolicySnapshot: JSON.stringify(policyConfig),
-          lateDeduction: latePreview.lateDeduction,
-          netDailyEarnings: latePreview.netDailyEarnings,
+          lateDeduction: 0,
+          netDailyEarnings: 0,
           checkInDeviceFingerprint: deviceFingerprint || null,
           checkInLatitude: latitude ?? null,
           checkInLongitude: longitude ?? null,
@@ -976,8 +984,12 @@ export async function handleAttendanceScan(req: Request) {
       action: "CHECK_IN",
       status: "CHECKED_IN",
       message: latePreview.isLate
-        ? `Berhasil Check-In kehadiran (Terlambat ${latePreview.lateMinutes} menit). Potongan: -Rp${latePreview.lateDeduction.toLocaleString()}.`
-        : "Berhasil Check-In kehadiran.",
+        ? `Absen masuk tercatat (terlambat ${
+            latePreview.lateMinutes >= 60
+              ? `${Math.floor(latePreview.lateMinutes / 60)}j ${latePreview.lateMinutes % 60 ? `${latePreview.lateMinutes % 60}m` : ""}`.trim()
+              : `${latePreview.lateMinutes} menit`
+          }).`
+        : "Absen masuk berhasil dicatat.",
       attendance: {
         id: newRecord.id,
         shiftName: shift.name,

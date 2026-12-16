@@ -67,8 +67,18 @@ function WorkspaceRouter() {
       } else if (cfg?.officeName) {
         setOfficeSubtitle(cfg.officeName);
       }
+      const orgTz = orgInfo?.timezone || "Asia/Jakarta";
+      const todayInOrgTz = new Intl.DateTimeFormat("en-CA", {
+        timeZone: orgTz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
       const pendingAttendance = records.filter(
-        (r) => r.status === "EXCEPTION" || (r.status === "CHECKED_IN" && !r.checkOutTime)
+        (r) =>
+          r.status === "EXCEPTION" ||
+          (r.status === "CHECKED_IN" && !r.checkOutTime && r.shiftDate < todayInOrgTz) ||
+          Boolean(r.isEarlyCheckOut && !r.earlyCheckOutApproved)
       ).length;
       const pendingDevices =
         devRes?.unlockRequests.filter((r) => r.status === "PENDING").length ?? 0;
@@ -219,7 +229,7 @@ function WorkspaceRouter() {
     const navCmds: CommandItem[] = entries.map((entry) => ({
       id: `nav-${entry.id}`,
       label: entry.label,
-      group: entry.group,
+      group: t.nav.groups[entry.group],
       shortcut: entry.shortcut,
       icon: entry.icon,
       onSelect: () => selectSection(entry.id),
@@ -239,8 +249,16 @@ function WorkspaceRouter() {
 
   if (booting) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-canvas text-[13px] text-muted">
-        {t.app.loading}
+      <div
+        role="status"
+        aria-live="polite"
+        className="h-screen w-screen flex flex-col items-center justify-center gap-2.5 bg-canvas text-[13px] text-muted"
+      >
+        <div
+          aria-hidden="true"
+          className="w-5 h-5 rounded-full border-2 border-line border-t-accent animate-spin"
+        />
+        <span>{locale === "id" ? "Memuat sesi AiraPay Admin..." : "Loading AiraPay Admin session..."}</span>
       </div>
     );
   }

@@ -8,7 +8,6 @@ import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
-import { Badge } from "@/components/hig/Badge";
 import { ToggleSwitch } from "@/components/hig/ToggleSwitch";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
 import { Field, Input, SettingRow } from "@/components/hig/Field";
@@ -340,14 +339,14 @@ export function OfficeSettingsView({
                 <Input
                   value={draft.tenantName}
                   onChange={(e) => updateAndAutoSave({ tenantName: e.target.value }, false)}
-                  placeholder="Kopi Senja"
+                  placeholder={isId ? "Nama bisnis Anda" : "Your business name"}
                 />
               </Field>
               <Field label={isId ? "Lokasi / Cabang" : "Branch / Location"}>
                 <Input
                   value={draft.locationLabel}
                   onChange={(e) => updateAndAutoSave({ locationLabel: e.target.value }, false)}
-                  placeholder={isId ? "Kemang" : "Downtown"}
+                  placeholder={isId ? "Nama cabang atau area" : "Branch or area"}
                 />
               </Field>
             </div>
@@ -437,6 +436,7 @@ export function OfficeSettingsView({
           }
           action={
             <ToggleSwitch
+              label={isId ? "Wajib di Dalam Radius GPS" : t.office.enforceGeofence}
               checked={draft.enforceGeofence}
               onChange={(checked) => updateAndAutoSave({ enforceGeofence: checked }, true)}
             />
@@ -452,6 +452,7 @@ export function OfficeSettingsView({
           }
           action={
             <ToggleSwitch
+              label={isId ? "Wajib Wi-Fi Kantor" : t.office.enforceWifi}
               checked={draft.enforceWifiIp}
               onChange={(checked) => updateAndAutoSave({ enforceWifiIp: checked }, true)}
             />
@@ -461,11 +462,6 @@ export function OfficeSettingsView({
         <SettingRow
           className="flex-wrap sm:flex-nowrap"
           title={isId ? "Auto-Sync IP Publik" : "Auto-Sync Public IP"}
-          badge={
-            <Badge tone={draft.autoSyncIp ? "green" : "neutral"}>
-              {draft.autoSyncIp ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
-            </Badge>
-          }
           description={
             <span className="tabular-nums">
               {draft.officePublicIp || (isId ? "Belum terdeteksi" : "Not detected")}
@@ -482,10 +478,14 @@ export function OfficeSettingsView({
                 loading={detectingIp}
                 onClick={() => void handleDetectIp()}
               >
-                <RefreshCw className="w-3.5 h-3.5" />
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                 <span>{isId ? "Perbarui IP" : t.office.detectIp}</span>
               </Button>
-              <ToggleSwitch checked={draft.autoSyncIp} onChange={handleToggleAutoSync} />
+              <ToggleSwitch
+                label={isId ? "Auto-Sync IP Publik" : "Auto-Sync Public IP"}
+                checked={draft.autoSyncIp}
+                onChange={handleToggleAutoSync}
+              />
             </>
           }
         />
@@ -498,9 +498,6 @@ export function OfficeSettingsView({
                 <span className="text-[13.5px] font-semibold text-ink">
                   {isId ? "Cadangan BSSID Router Wi-Fi" : "Wi-Fi Router BSSID Fallback"}
                 </span>
-                <Badge tone={draft.allowBssidFallback ? "green" : "neutral"}>
-                  {draft.allowBssidFallback ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
-                </Badge>
               </div>
               <p className="text-[12.5px] text-muted mt-0.5">
                 {isId
@@ -510,6 +507,7 @@ export function OfficeSettingsView({
             </div>
             <div className="shrink-0">
               <ToggleSwitch
+                label={isId ? "Cadangan BSSID Router Wi-Fi" : "Wi-Fi Router BSSID Fallback"}
                 checked={draft.allowBssidFallback}
                 onChange={(checked) => updateAndAutoSave({ allowBssidFallback: checked }, true)}
               />

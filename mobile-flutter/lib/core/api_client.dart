@@ -194,12 +194,19 @@ class ApiClient {
         }
 
         if (response.statusCode >= 400) {
+          final rawError = decoded['error']?.toString();
+          final rawMessage = decoded['message']?.toString();
+          final inferredCode = decoded['code']?.toString() ??
+              (rawError != null && RegExp(r'^[A-Z0-9_]+$').hasMatch(rawError) ? rawError : null);
+          final displayMsg = (rawMessage != null && rawMessage.trim().isNotEmpty)
+              ? rawMessage.trim()
+              : (rawError != null && rawError.trim().isNotEmpty && rawError != inferredCode)
+                  ? rawError.trim()
+                  : 'Permintaan gagal (kode ${response.statusCode}).';
           throw ApiException(
             statusCode: response.statusCode,
-            message:
-                (decoded['message'] ?? decoded['error'] ?? 'Request failed (${response.statusCode})')
-                    .toString(),
-            code: decoded['code']?.toString(),
+            message: displayMsg,
+            code: inferredCode,
             body: decoded,
           );
         }

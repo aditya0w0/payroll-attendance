@@ -5,19 +5,19 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors duration-150 active:scale-[0.98] disabled:opacity-50 disabled:pointer-events-none select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-medium transition-colors duration-150 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed select-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface",
   {
     variants: {
       variant: {
-        primary: "bg-accent hover:bg-accent-hover text-white border border-transparent shadow-xs",
-        secondary: "bg-surface hover:bg-surface-alt text-ink border border-line",
-        destructive: "bg-danger hover:opacity-90 text-white border border-transparent",
+        primary: "bg-accent-solid hover:bg-accent-solid-hover text-white border border-transparent shadow-sm",
+        secondary: "bg-surface hover:bg-surface-alt text-ink border border-control-line",
+        destructive: "bg-danger-solid hover:opacity-90 text-white border border-transparent",
         ghost: "bg-transparent hover:bg-pill text-muted hover:text-ink border border-transparent",
       },
       size: {
-        sm: "h-7 px-2.5 text-[12px] rounded-[7px]",
-        md: "h-9 px-3.5 text-[13px] rounded-[8px]",
-        lg: "h-10 px-4 text-[14px] rounded-[10px]",
+        sm: "h-8 px-2.5 text-[12px] rounded-lg",
+        md: "h-9 px-3.5 text-[13px] rounded-lg",
+        lg: "h-10 px-4 text-[14px] rounded-xl",
         icon: "h-8 w-8 rounded-lg",
       },
     },
@@ -45,7 +45,7 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         className={cn(buttonVariants({ variant, size, className }))}
         {...props}
       >
-        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />}
+        {loading && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" aria-hidden="true" />}
         {children}
       </Comp>
     );

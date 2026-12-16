@@ -90,7 +90,7 @@ export async function ensureOwnerOrganization(userId: string, displayName?: stri
     const defaultPolicy = await tx.deductionPolicy.create({
       data: {
         organizationId: createdOrg.id,
-        name: "Standard Per Minute (Rp500/min)",
+        name: "Potongan Per Menit",
         mode: "PER_MINUTE",
         rate: 500,
         hourlyRounding: "EXACT",
@@ -102,7 +102,7 @@ export async function ensureOwnerOrganization(userId: string, displayName?: stri
     await tx.shift.create({
       data: {
         organizationId: createdOrg.id,
-        name: "Regular Shift (08:00 - 17:00)",
+        name: "Shift Reguler",
         startTime: "08:00",
         endTime: "17:00",
         isOvernight: false,
@@ -169,7 +169,7 @@ export async function provisionGoogleOwnerInTx(
   const defaultPolicy = await tx.deductionPolicy.create({
     data: {
       organizationId: org.id,
-      name: "Standard Per Minute (Rp500/min)",
+      name: "Potongan Per Menit",
       mode: "PER_MINUTE",
       rate: 500,
       hourlyRounding: "EXACT",
@@ -181,7 +181,7 @@ export async function provisionGoogleOwnerInTx(
   await tx.shift.create({
     data: {
       organizationId: org.id,
-      name: "Regular Shift (08:00 - 17:00)",
+      name: "Shift Reguler",
       startTime: "08:00",
       endTime: "17:00",
       isOvernight: false,

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:credential_manager/credential_manager.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import '../core/api_client.dart';
@@ -112,7 +113,7 @@ class AuthService {
     await api.saveToken(token);
     final user = res['user'];
     if (user is Map) {
-      final hint = (user['email'] ?? user['username'])?.toString();
+      final hint = (user['email'] ?? user['username'] ?? user['employeeId'])?.toString();
       await api.saveLastUserIdentifier(hint);
     }
     return res;
@@ -228,17 +229,18 @@ class AuthService {
         throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
       }
       final diag = formatNativeDiagnostics(e, rpId: rpId);
+      debugPrint('AiraPay Passkey create error: $diag');
       if (e.code == 'NO_CREATE_OPTION' || e.code == 'PROVIDER_CONFIG') {
         throw ApiException(
           statusCode: 400,
           code: 'PASSKEY_NO_CREATE_OPTION',
           message:
-              'Google Password Manager belum aktif sebagai layanan Passkey di HP ini. Ketuk Pengaturan lalu aktifkan kunci layar & layanan Google. [$diag]',
+              'Google Password Manager belum aktif sebagai layanan Passkey di HP ini. Aktifkan kunci layar dan layanan Google di Pengaturan perangkat.',
         );
       }
       throw ApiException(
         statusCode: 400,
-        message: 'Gagal membuat Passkey: ${e.message ?? e.code} [$diag]',
+        message: 'Gagal membuat Passkey di perangkat ini. Pastikan kunci layar dan biometrik aktif.',
       );
     }
   }
@@ -408,9 +410,10 @@ class AuthService {
           );
         }
         final diag = formatNativeDiagnostics(e, rpId: rpId);
+        debugPrint('AiraPay Passkey get error: $diag');
         throw ApiException(
           statusCode: 400,
-          message: 'Passkey error: ${e.message ?? e.code} [$diag]',
+          message: 'Gagal memverifikasi Passkey di perangkat ini. Coba lagi atau gunakan Kode Login dari Admin.',
         );
       }
     } else {

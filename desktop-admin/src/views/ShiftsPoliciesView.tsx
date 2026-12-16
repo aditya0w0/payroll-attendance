@@ -10,7 +10,7 @@ import { shiftPolicyService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
-import { formatIdr } from "@/i18n";
+import { cleanShiftName, formatIdr } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Badge } from "@/components/hig/Badge";
@@ -245,10 +245,15 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   const previewRate = Math.max(0, parseInt(policyRate, 10) || 0);
   const previewGrace = Math.max(0, parseInt(policyGrace, 10) || 0);
   const previewBillable = Math.max(0, 25 - previewGrace);
-  const previewDeduction =
-    policyMode === "PER_HOUR"
-      ? Math.round((previewBillable / 60) * previewRate)
-      : previewBillable * previewRate;
+  const previewDeduction = (() => {
+    if (previewBillable <= 0) return 0;
+    if (policyMode !== "PER_HOUR") return previewBillable * previewRate;
+    const hoursFraction = previewBillable / 60;
+    if (policyRounding === "ROUND_UP") return Math.ceil(hoursFraction) * previewRate;
+    if (policyRounding === "ROUND_DOWN") return Math.floor(hoursFraction) * previewRate;
+    if (policyRounding === "ROUND_NEAREST") return Math.round(hoursFraction) * previewRate;
+    return Math.round(hoursFraction * previewRate);
+  })();
 
   return (
     <div className="space-y-5">
@@ -310,16 +315,16 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                       <div className="min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
                           <h3 className="text-[16px] font-semibold tracking-tight text-ink truncate">
-                            {s.name}
+                            {cleanShiftName(s.name)}
                           </h3>
                           {s.isOvernight && (
                             <Badge tone="purple">{isId ? "Lintas Hari" : "Overnight"}</Badge>
                           )}
                         </div>
                         <div className="mt-1.5 flex items-center gap-1.5 text-[15px] font-semibold text-accent tabular-nums">
-                          <Clock className="w-3.5 h-3.5 shrink-0" />
+                          <Clock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                           <span>
-                            {s.startTime} – {s.endTime} WIB
+                            {s.startTime} - {s.endTime}
                           </span>
                         </div>
                       </div>
@@ -339,7 +344,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                             key={day.code}
                             className={`px-2.5 py-1 rounded-lg text-[11.5px] font-semibold transition-colors ${
                               active
-                                ? "bg-[rgba(0,113,227,0.12)] text-accent"
+                                ? "bg-accent-tint text-accent"
                                 : "bg-surface-alt text-subtle"
                             }`}
                           >

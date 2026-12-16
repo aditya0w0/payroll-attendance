@@ -32,7 +32,8 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  String _version = '1.0.7-beta.1';
+  String _version = '';
+  bool _signingOut = false;
   String _channel = 'stable';
   MobileUpdateInfo? _updateInfo;
   bool _checkingUpdate = false;
@@ -99,12 +100,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() {
         _updateInfo = info;
         _updateStatus = info.hasUpdate
-            ? 'Pembaruan ${targetChannel == 'beta' ? 'Beta' : 'Stable'} v${info.latestVersion} tersedia!'
-            : 'Aplikasi sudah versi terbaru (v${info.currentVersion}).';
+            ? 'Pembaruan ${targetChannel == 'beta' ? 'Beta' : 'Stabil'} ${formatVersionTag(info.latestVersion)} tersedia!'
+            : 'Aplikasi sudah versi terbaru (${formatVersionTag(info.currentVersion)}).';
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _updateStatus = 'Gagal cek pembaruan: $e');
+      setState(() => _updateStatus = 'Gagal cek pembaruan: ${friendlyErrorMessage(e)}');
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
@@ -116,7 +117,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
-      _updateStatus = 'Mengunduh AiraPay v${info.latestVersion}...';
+      _updateStatus = 'Mengunduh AiraPay ${formatVersionTag(info.latestVersion)}...';
     });
     try {
       await widget.updater.downloadAndInstall(
@@ -129,7 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       setState(() => _updateStatus = 'Installer dibuka. Ketuk Pasang untuk melanjutkan.');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _updateStatus = e.toString());
+      setState(() => _updateStatus = friendlyErrorMessage(e));
     } finally {
       if (mounted) setState(() => _downloading = false);
     }
@@ -150,7 +151,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           duration: Duration(seconds: isNoOption ? 10 : 5),
-          content: Text(e.toString()),
+          content: Text(friendlyErrorMessage(e)),
           action: isNoOption
               ? SnackBarAction(
                   label: 'Pengaturan',
@@ -197,33 +198,41 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
                   children: [
-                    HigIconBadge(icon: Icons.system_update_rounded, color: p.accent, size: 32),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Versi',
-                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
-                          ),
-                          Text(
-                            'v$_version',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: p.muted,
-                              fontFeatures: const [FontFeature.tabularFigures()],
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        HigIconBadge(icon: Icons.system_update_rounded, color: p.accentSolid, size: 32),
+                        const SizedBox(width: 12),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Versi',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
                             ),
-                          ),
-                        ],
-                      ),
+                            Text(
+                              _version.isNotEmpty ? formatVersionTag(_version) : 'Memuat...',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: p.muted,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                     HigSegmentedControl<String>(
                       value: _channel,
+                      enabled: !_checkingUpdate && !_downloading,
                       options: const [
-                        (value: 'stable', label: 'Stable'),
+                        (value: 'stable', label: 'Stabil'),
                         (value: 'beta', label: 'Beta'),
                       ],
                       onChanged: (next) => _switchChannel(next),
@@ -251,7 +260,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
                 if (hasUpdate && info!.notes.isNotEmpty) ...[
                   const SizedBox(height: 8),
-                  Text(info.notes, style: TextStyle(fontSize: 12, color: p.muted, height: 1.4)),
+                  Text(
+                    cleanReleaseNotes(info.notes),
+                    style: TextStyle(fontSize: 12, color: p.muted, height: 1.4),
+                  ),
                 ],
                 if (_downloading) ...[
                   const SizedBox(height: 12),
@@ -288,7 +300,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       Expanded(
                         child: FilledButton(
                           onPressed: _downloading ? null : _downloadAndInstall,
-                          child: Text('Pasang v${info!.latestVersion}'),
+                          child: Text('Pasang ${formatVersionTag(info!.latestVersion)}'),
                         ),
                       ),
                     ],
@@ -304,7 +316,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               _SettingsRow(
                 icon: Icons.camera_alt_rounded,
-                iconColor: _cameraGranted ? p.green : p.orange,
+                iconColor: _cameraGranted ? p.greenSolid : p.orangeSolid,
                 title: 'Kamera',
                 subtitle: _cameraGranted ? 'Aktif' : 'Belum diizinkan',
                 trailing: _cameraGranted
@@ -313,7 +325,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               _SettingsRow(
                 icon: Icons.my_location_rounded,
-                iconColor: (_locationGranted && _gpsEnabled) ? p.green : p.orange,
+                iconColor: (_locationGranted && _gpsEnabled) ? p.greenSolid : p.orangeSolid,
                 title: 'Lokasi & GPS',
                 subtitle: !_locationGranted
                     ? 'Belum diizinkan'
@@ -326,13 +338,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
               _SettingsRow(
                 icon: Icons.wifi_rounded,
-                iconColor: _wifi?.hasWifiBssid == true ? p.accent : p.subtle,
+                iconColor: (_wifi?.hasWifiBssid == true || _wifi?.hasLocalLanIp == true)
+                    ? p.accentSolid
+                    : p.subtle,
                 title: 'Wi-Fi Kantor',
                 subtitle: _wifi?.hasWifiBssid == true
                     ? '${_wifi?.wifiSsid ?? "Wi-Fi"} · ${_wifi!.wifiBssid}'
-                    : 'Belum terdeteksi',
+                    : _wifi?.hasLocalLanIp == true
+                        ? 'Wi-Fi LAN · ${_wifi!.localLanIp}'
+                        : 'Belum terdeteksi',
                 trailing: _wifi?.hasWifiBssid == true
                     ? IconButton(
+                        tooltip: 'Salin BSSID',
                         icon: Icon(Icons.copy_rounded, size: 18, color: p.muted),
                         onPressed: () async {
                           await Clipboard.setData(ClipboardData(text: _wifi!.wifiBssid!));
@@ -353,7 +370,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             children: [
               _SettingsRow(
                 icon: _hasPasskey ? Icons.verified_user_rounded : Icons.fingerprint_rounded,
-                iconColor: _hasPasskey ? p.green : p.accent,
+                iconColor: _hasPasskey ? p.greenSolid : p.accentSolid,
                 title: 'Passkey',
                 subtitle: _hasPasskey ? 'Aktif' : 'Belum aktif',
                 trailing: _hasPasskey
@@ -373,14 +390,43 @@ class _SettingsScreenState extends State<SettingsScreen> {
             child: OutlinedButton.icon(
               style: OutlinedButton.styleFrom(
                 foregroundColor: p.red,
-                side: BorderSide(color: p.red.withValues(alpha: 0.3)),
+                side: BorderSide(color: p.red),
               ),
-              onPressed: () async {
-                await widget.auth.logout();
-                widget.onSignedOut();
-              },
+              onPressed: _signingOut
+                  ? null
+                  : () async {
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Keluar dari Akun?'),
+                          content: const Text(
+                            'Anda perlu masuk kembali menggunakan QR, kode, atau Passkey untuk presensi.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Batal'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(backgroundColor: p.redSolid),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Keluar'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm != true || !mounted) return;
+                      setState(() => _signingOut = true);
+                      try {
+                        await widget.auth.logout();
+                        widget.attendance.invalidateAttendanceCaches();
+                        if (mounted) widget.onSignedOut();
+                      } finally {
+                        if (mounted) setState(() => _signingOut = false);
+                      }
+                    },
               icon: const Icon(Icons.logout_rounded, size: 18),
-              label: const Text('Keluar dari Akun'),
+              label: Text(_signingOut ? 'Keluar...' : 'Keluar dari Akun'),
             ),
           ),
         ],

@@ -56,7 +56,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       }
     } catch (e) {
       if (mounted && _records.isEmpty) {
-        setState(() => _error = e.toString());
+        setState(() => _error = friendlyErrorMessage(e));
       }
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -67,7 +67,18 @@ class _HistoryScreenState extends State<HistoryScreen> {
   Widget build(BuildContext context) {
     final p = HigPalette.of(context);
 
-    if (_loading) return const Center(child: CircularProgressIndicator.adaptive());
+    if (_loading) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator.adaptive(),
+            const SizedBox(height: 12),
+            Text('Memuat riwayat presensi...', style: TextStyle(fontSize: 13, color: p.muted)),
+          ],
+        ),
+      );
+    }
     if (_error != null) {
       return Center(
         child: Padding(
@@ -76,7 +87,15 @@ class _HistoryScreenState extends State<HistoryScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: p.muted)),
+                Icon(Icons.cloud_off_rounded, size: 36, color: p.muted),
+                const SizedBox(height: 10),
+                Text(
+                  'Gagal Memuat Riwayat',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: p.muted, fontSize: 13)),
                 const SizedBox(height: 14),
                 SizedBox(
                   width: double.infinity,
@@ -94,54 +113,59 @@ class _HistoryScreenState extends State<HistoryScreen> {
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
-          // Apple Wallet-style Earnings Summary Card
-          HigCard(
-            padding: const EdgeInsets.all(20),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          if (((_summary['totalCompletedDays'] as num?)?.toInt() ?? 0) > 0) ...[
+            HigCard(
+              padding: const EdgeInsets.all(20),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Total Upah Bersih', style: TextStyle(fontSize: 12.5, color: p.muted)),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            _idr.format(_summary['totalEarned'] ?? 0),
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.6,
+                              color: p.green,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Container(width: 0.75, height: 42, color: p.separator),
+                  const SizedBox(width: 16),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      Text('Total Upah Bersih', style: TextStyle(fontSize: 12.5, color: p.muted)),
+                      Text('Hari Selesai', style: TextStyle(fontSize: 12.5, color: p.muted)),
                       const SizedBox(height: 4),
                       Text(
-                        _idr.format(_summary['totalEarned'] ?? 0),
+                        '${_summary['totalCompletedDays'] ?? 0} hari',
                         style: TextStyle(
-                          fontSize: 24,
+                          fontSize: 20,
                           fontWeight: FontWeight.w700,
-                          letterSpacing: -0.6,
-                          color: p.green,
+                          letterSpacing: -0.4,
+                          color: p.ink,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),
                     ],
                   ),
-                ),
-                Container(width: 0.75, height: 42, color: p.separator),
-                const SizedBox(width: 16),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text('Hari Selesai', style: TextStyle(fontSize: 12.5, color: p.muted)),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${_summary['totalCompletedDays'] ?? 0} hari',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.4,
-                        color: p.ink,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ],
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-
-          const SizedBox(height: 20),
+            const SizedBox(height: 20),
+          ],
           const HigSectionHeader('Riwayat Shift & Slip Harian'),
 
           if (_records.isEmpty)
@@ -153,19 +177,30 @@ class _HistoryScreenState extends State<HistoryScreen> {
                   const SizedBox(height: 10),
                   Text(
                     'Belum ada riwayat presensi.',
-                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.muted),
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: p.ink),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Catat kehadiran lewat tab Pindai untuk mulai melihat rekap shift dan upah harian.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: p.muted, height: 1.4),
                   ),
                 ],
               ),
             )
           else
             HigGroupedSection(
+              dividerIndent: 16,
               children: _records.map((raw) {
                 final r = raw as Map<String, dynamic>;
                 final lateMins = (r['lateMinutes'] as num?)?.toInt() ?? 0;
-                final lateDed = (r['lateDeduction'] as num?)?.toInt() ?? 0;
-                final shiftName = (r['shift']?['name'] ?? '').toString().split('—').first.trim();
-                final statusMeta = formatAttendanceStatus(r['status']?.toString() ?? '');
+                final isEarlyOut = r['isEarlyCheckOut'] == true;
+                final earlyMins = (r['earlyCheckOutMinutes'] as num?)?.toInt() ?? 0;
+                final rawStatus = (r['status']?.toString() ?? '').toUpperCase();
+                final isCompleted = rawStatus == 'COMPLETED' || rawStatus == 'LATE_COMPLETED';
+                final isCheckedIn = rawStatus == 'CHECKED_IN';
+                final shiftName = cleanShiftName(r['shift']?['name']?.toString());
+                final statusMeta = formatAttendanceStatus(rawStatus);
                 final Color badgeColor = statusMeta.isGood
                     ? p.green
                     : statusMeta.isWarn
@@ -181,25 +216,35 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             ? p.redTint
                             : p.accentTint;
 
+                final details = <String>[shiftName];
+                if (lateMins > 0) details.add('Terlambat ${formatLateDuration(lateMins)}');
+                if (isEarlyOut && earlyMins > 0) {
+                  details.add('Pulang awal ${formatLateDuration(earlyMins)}');
+                }
+                final rightLabel = isCompleted
+                    ? _idr.format(r['netDailyEarnings'] ?? 0)
+                    : isCheckedIn
+                        ? 'Berjalan'
+                        : rawStatus == 'EXCEPTION'
+                            ? 'Ditinjau'
+                            : '--';
+
                 return Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.center,
                     children: [
-                      Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(color: badgeColor, shape: BoxShape.circle),
-                      ),
-                      const SizedBox(width: 14),
                       Expanded(
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
                               children: [
                                 Text(
-                                  r['shiftDate']?.toString() ?? '--',
+                                  formatShortIndoDate(r['shiftDate']?.toString()),
                                   style: TextStyle(
                                     fontSize: 14.5,
                                     fontWeight: FontWeight.w600,
@@ -207,7 +252,6 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                     fontFeatures: const [FontFeature.tabularFigures()],
                                   ),
                                 ),
-                                const SizedBox(width: 8),
                                 HigPillBadge(
                                   label: statusMeta.label,
                                   color: badgeColor,
@@ -217,21 +261,19 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              lateMins > 0
-                                  ? '$shiftName · Terlambat ${lateMins}m (-${_idr.format(lateDed)})'
-                                  : '$shiftName · Tepat waktu',
-                              style: TextStyle(fontSize: 12, color: p.muted),
+                              details.join(' · '),
+                              style: TextStyle(fontSize: 12.5, color: p.muted),
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 10),
                       Text(
-                        _idr.format(r['netDailyEarnings'] ?? 0),
+                        rightLabel,
                         style: TextStyle(
-                          fontSize: 14.5,
-                          fontWeight: FontWeight.w700,
-                          color: p.ink,
+                          fontSize: isCompleted ? 14.5 : 12.5,
+                          fontWeight: isCompleted ? FontWeight.w700 : FontWeight.w500,
+                          color: isCompleted ? p.ink : p.muted,
                           fontFeatures: const [FontFeature.tabularFigures()],
                         ),
                       ),

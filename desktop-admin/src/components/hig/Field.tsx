@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { cloneElement, isValidElement, useId, type ReactElement, type ReactNode } from "react";
 import { Label } from "@/components/ui/label";
 import { Input, Select, Textarea } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
@@ -8,19 +8,42 @@ export { Input, Select, Textarea, Label };
 export function Field({
   label,
   hint,
+  htmlFor,
   className,
   children,
 }: {
   label: string;
   hint?: string;
+  htmlFor?: string;
   className?: string;
   children: ReactNode;
 }) {
+  const autoId = useId();
+  let resolvedId = htmlFor;
+  let boundChild = children;
+
+  if (!resolvedId && isValidElement(children)) {
+    const props = (children as ReactElement<{ id?: string }>).props;
+    if (props?.id) {
+      resolvedId = props.id;
+    } else if (
+      children.type === "input" ||
+      children.type === "select" ||
+      children.type === "textarea" ||
+      children.type === Input ||
+      children.type === Select ||
+      children.type === Textarea
+    ) {
+      resolvedId = autoId;
+      boundChild = cloneElement(children as ReactElement<{ id?: string }>, { id: autoId });
+    }
+  }
+
   return (
     <div className={className}>
-      <Label>{label}</Label>
-      {children}
-      {hint && <p className="mt-1 text-[11px] text-subtle leading-snug">{hint}</p>}
+      <Label htmlFor={resolvedId}>{label}</Label>
+      {boundChild}
+      {hint && <p className="mt-1 text-[11.5px] text-subtle leading-snug">{hint}</p>}
     </div>
   );
 }

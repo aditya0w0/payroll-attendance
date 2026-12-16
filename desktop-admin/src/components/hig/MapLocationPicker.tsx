@@ -10,6 +10,7 @@ import {
   type BrowserCoords,
 } from "@/lib/locationResolver";
 import { Button } from "@/components/hig/Button";
+import { usePreferences } from "@/state/PreferencesContext";
 
 interface MapLocationPickerProps {
   latitude: number;
@@ -68,6 +69,12 @@ export function MapLocationPicker({
   radiusBadgeValue,
   onChange,
 }: MapLocationPickerProps) {
+  const { locale } = usePreferences();
+  const isId = locale === "id";
+  const prefersReducedMotion = () =>
+    typeof window !== "undefined" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const searchWrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
@@ -123,14 +130,16 @@ export function MapLocationPicker({
       }
       if (outcome.coords && outcome.zoom) {
         mapRef.current?.setView([outcome.coords.latitude, outcome.coords.longitude], outcome.zoom, {
-          animate: true,
+          animate: !prefersReducedMotion(),
         });
       }
       setLocationNotice(outcome.notice);
     } catch {
       setLocationNotice({
         tone: "warning",
-        text: "Gagal mendeteksi lokasi otomatis. Geser pin di peta (mode Satelit) atau tempel koordinat / link Google Maps di kolom pencarian.",
+        text: isId
+          ? "Gagal mendeteksi lokasi otomatis. Geser pin di peta (mode Satelit) atau tempel koordinat / link Google Maps di kolom pencarian."
+          : "Automatic location detection failed. Drag the map pin (Satellite mode) or paste coordinates / a Google Maps link into search.",
       });
     } finally {
       setLocating(false);
@@ -158,7 +167,7 @@ export function MapLocationPicker({
         mapRef.current?.setView(
           [resolved.coords.latitude, resolved.coords.longitude],
           resolved.zoom,
-          { animate: true }
+          { animate: !prefersReducedMotion() }
         );
         if (resolved.label) setQuery(resolved.label);
         setResults([]);
@@ -170,19 +179,34 @@ export function MapLocationPicker({
         setResults([]);
         setLocationNotice({
           tone: "warning",
-          text: `Lokasi tidak ditemukan untuk "${q}". Coba tempel koordinat (-6.9275, 109.6581), Plus Code Google Maps (3MC5+X7 Pekalongan), atau link Google Maps.`,
+          text: isId
+            ? `Lokasi tidak ditemukan untuk "${q}". Coba tempel koordinat (-6.9275, 109.6581), Plus Code, atau link Google Maps.`
+            : `No location found for "${q}". Paste coordinates (-6.9275, 109.6581), a Plus Code, or a Google Maps link.`,
         });
       }
     } catch {
       setResults([]);
       setLocationNotice({
         tone: "warning",
-        text: "Gagal mencari lokasi. Periksa koneksi internet atau tempel koordinat Google Maps langsung.",
+        text: isId
+          ? "Gagal mencari lokasi. Periksa koneksi internet atau tempel koordinat Google Maps langsung."
+          : "Location search failed. Check your connection or paste Google Maps coordinates directly.",
       });
     } finally {
       setSearching(false);
     }
   };
+
+  useEffect(() => {
+    if (results.length === 0) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (searchWrapperRef.current && !searchWrapperRef.current.contains(e.target as Node)) {
+        setResults([]);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    return () => document.removeEventListener("mousedown", onPointerDown);
+  }, [results.length]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -314,22 +338,31 @@ export function MapLocationPicker({
   return (
     <div className="space-y-3">
       <div className="relative flex items-center gap-2.5">
-        <div className="relative flex-1">
-          <Search className="w-3.5 h-3.5 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <div ref={searchWrapperRef} className="relative flex-1">
+          <Search
+            className="w-3.5 h-3.5 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            aria-hidden="true"
+          />
           <input
             className="hig-input pl-9 pr-9"
+            aria-label={searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
                 void handleImmediateSearchLock();
+              } else if (e.key === "Escape") {
+                setResults([]);
               }
             }}
             placeholder={searchPlaceholder}
           />
           {searching && (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-muted absolute right-3 top-1/2 -translate-y-1/2" />
+            <Loader2
+              className="w-3.5 h-3.5 animate-spin text-muted absolute right-3 top-1/2 -translate-y-1/2"
+              aria-hidden="true"
+            />
           )}
 
           {results.length > 0 && (
@@ -371,16 +404,17 @@ export function MapLocationPicker({
 
       {locationNotice && (
         <div
+          role={locationNotice.tone === "warning" ? "alert" : "status"}
           className={`flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] border ${
             locationNotice.tone === "accurate"
-              ? "bg-emerald-500/10 border-emerald-500/25 text-emerald-700 dark:text-emerald-300"
-              : "bg-amber-500/10 border-amber-500/25 text-amber-800 dark:text-amber-300"
+              ? "bg-success-tint border-[var(--hig-green)]/25 text-success"
+              : "bg-warning-tint border-[var(--hig-orange)]/25 text-warning"
           }`}
         >
           {locationNotice.tone === "accurate" ? (
-            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+            <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           ) : (
-            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
           )}
           <span className="leading-snug">{locationNotice.text}</span>
         </div>
@@ -393,25 +427,27 @@ export function MapLocationPicker({
           <button
             type="button"
             onClick={() => setMapStyle("street")}
+            aria-pressed={mapStyle === "street"}
             className={`px-2.5 py-1 rounded-md transition-colors ${
               mapStyle === "street"
-                ? "bg-accent text-white shadow-xs"
+                ? "bg-accent-solid text-white shadow-sm"
                 : "text-muted hover:text-ink"
             }`}
           >
-            Peta
+            {isId ? "Peta" : "Map"}
           </button>
           <button
             type="button"
             onClick={() => setMapStyle("satellite")}
+            aria-pressed={mapStyle === "satellite"}
             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md transition-colors ${
               mapStyle === "satellite"
-                ? "bg-accent text-white shadow-xs"
+                ? "bg-accent-solid text-white shadow-sm"
                 : "text-muted hover:text-ink"
             }`}
           >
-            <Layers className="w-3 h-3" />
-            <span>Satelit</span>
+            <Layers className="w-3 h-3" aria-hidden="true" />
+            <span>{isId ? "Satelit" : "Satellite"}</span>
           </button>
         </div>
 
@@ -428,25 +464,32 @@ export function MapLocationPicker({
             onClick={() => void handleGetCurrentLocation()}
             disabled={locating}
             className="hig-icon-btn text-accent"
-            title="Use Current Location"
+            aria-label={isId ? "Gunakan Lokasi Saat Ini" : "Use Current Location"}
+            title={isId ? "Gunakan Lokasi Saat Ini" : "Use Current Location"}
           >
-            {locating ? <Loader2 className="w-4 h-4 animate-spin" /> : <LocateFixed className="w-4 h-4" />}
+            {locating ? (
+              <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <LocateFixed className="w-4 h-4" aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
             onClick={() => mapRef.current?.zoomIn()}
             className="hig-icon-btn"
-            title="Zoom in"
+            aria-label={isId ? "Perbesar peta" : "Zoom in"}
+            title={isId ? "Perbesar peta" : "Zoom in"}
           >
-            <ZoomIn className="w-4 h-4" />
+            <ZoomIn className="w-4 h-4" aria-hidden="true" />
           </button>
           <button
             type="button"
             onClick={() => mapRef.current?.zoomOut()}
             className="hig-icon-btn"
-            title="Zoom out"
+            aria-label={isId ? "Perkecil peta" : "Zoom out"}
+            title={isId ? "Perkecil peta" : "Zoom out"}
           >
-            <ZoomOut className="w-4 h-4" />
+            <ZoomOut className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>

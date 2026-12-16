@@ -54,11 +54,12 @@ export class DashboardService {
 
     const todayRoster = rosterList.map((emp) => {
       const todayRec = Array.isArray(emp.records)
-        ? emp.records.find((r: Record<string, any>) => r.shiftDate === todayStr) || emp.records[0]
+        ? emp.records.find((r: Record<string, any>) => r.shiftDate === todayStr) ?? null
         : null;
-      let status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" = "ABSENT";
+      let status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" | "EXCEPTION" = "ABSENT";
       if (todayRec) {
-        if (todayRec.status === "CHECKED_IN") status = "CHECKED_IN";
+        if (todayRec.status === "EXCEPTION") status = "EXCEPTION";
+        else if (todayRec.status === "CHECKED_IN") status = "CHECKED_IN";
         else if (Number(todayRec.lateMinutes ?? 0) > 0 || todayRec.status === "LATE_COMPLETED") status = "LATE";
         else status = "ON_TIME";
       }
@@ -70,14 +71,14 @@ export class DashboardService {
         status,
         checkInTime: todayRec?.checkInTime ?? null,
         checkOutTime: todayRec?.checkOutTime ?? null,
-        lateMinutes: Number(todayRec?.lateMinutes ?? emp.totalLateMinutes ?? 0),
+        lateMinutes: Number(todayRec?.lateMinutes ?? 0),
         lateDeduction: Number(todayRec?.lateDeduction ?? 0),
       };
     });
 
-    const onTimeToday = Number(todayTrend?.hadir ?? kpi.totalPresentOnTime ?? 0);
-    const lateToday = Number(todayTrend?.terlambat ?? kpi.totalPresentLate ?? 0);
-    const absentToday = Number(todayTrend?.alpa ?? kpi.totalAbsent ?? 0);
+    const onTimeToday = Number(todayTrend?.hadir ?? 0);
+    const lateToday = Number(todayTrend?.terlambat ?? 0);
+    const absentToday = Number(todayTrend?.alpa ?? 0);
 
     return {
       success: Boolean(raw?.success ?? true),

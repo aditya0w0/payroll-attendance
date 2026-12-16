@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/state/AuthContext";
 import { usePreferences } from "@/state/PreferencesContext";
+import { isMacOS } from "@/core/platform";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { ErrorBanner } from "@/components/hig/EmptyState";
@@ -57,10 +58,7 @@ export function LoginView() {
   const isId = locale === "id";
   const [activationCode, setActivationCode] = useState("");
 
-  const [step, setStep] = useState<number>(() => {
-    const seen = localStorage.getItem(WELCOME_SEEN_KEY) === "true";
-    return seen ? 3 : 0;
-  });
+  const [step, setStep] = useState<number>(3);
 
   const handleActivateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,9 +87,9 @@ export function LoginView() {
         data-tauri-drag-region
         className="h-14 px-6 border-b border-separator bg-surface flex items-center justify-between shrink-0"
       >
-        <div className="pl-16 flex items-center gap-2">
-          <div className="w-6 h-6 rounded-md bg-accent text-white flex items-center justify-center">
-            <Shield className="w-3.5 h-3.5 stroke-[2.2]" />
+        <div className={`${isMacOS ? "pl-16" : ""} flex items-center gap-2`}>
+          <div className="w-6 h-6 rounded-md bg-accent-solid text-white flex items-center justify-center">
+            <Shield className="w-3.5 h-3.5 stroke-[2.2]" aria-hidden="true" />
           </div>
           <span className="text-[13px] font-semibold tracking-tight">{t.app.name}</span>
         </div>
@@ -132,12 +130,9 @@ export function LoginView() {
           {step === 0 && (
             <div className="text-center space-y-6">
               <div className="space-y-3">
-                <div className="w-16 h-16 rounded-[20px] bg-accent text-white flex items-center justify-center mx-auto shadow-md">
-                  <Shield className="w-8 h-8 stroke-[2]" />
+                <div className="w-16 h-16 rounded-2xl bg-accent-solid text-white flex items-center justify-center mx-auto shadow-md">
+                  <Shield className="w-8 h-8 stroke-[2]" aria-hidden="true" />
                 </div>
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
-                  {t.welcome.slide1Badge}
-                </span>
                 <h1 className="text-[28px] font-bold tracking-tight text-ink leading-tight">
                   {t.welcome.slide1Title}
                 </h1>
@@ -146,22 +141,22 @@ export function LoginView() {
                 </p>
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-2">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2">
                 <Card padding="sm" className="text-center space-y-2">
                   <div className="w-9 h-9 rounded-xl bg-accent-tint text-accent flex items-center justify-center mx-auto">
-                    <QrCode className="w-4 h-4" />
+                    <QrCode className="w-4 h-4" aria-hidden="true" />
                   </div>
                   <div className="text-[12px] font-semibold">{t.welcome.slide1Pill1}</div>
                 </Card>
                 <Card padding="sm" className="text-center space-y-2">
                   <div className="w-9 h-9 rounded-xl bg-success-tint text-success flex items-center justify-center mx-auto">
-                    <MapPin className="w-4 h-4" />
+                    <MapPin className="w-4 h-4" aria-hidden="true" />
                   </div>
                   <div className="text-[12px] font-semibold">{t.welcome.slide1Pill2}</div>
                 </Card>
                 <Card padding="sm" className="text-center space-y-2">
                   <div className="w-9 h-9 rounded-xl bg-warning-tint text-warning flex items-center justify-center mx-auto">
-                    <Wallet className="w-4 h-4" />
+                    <Wallet className="w-4 h-4" aria-hidden="true" />
                   </div>
                   <div className="text-[12px] font-semibold">{t.welcome.slide1Pill3}</div>
                 </Card>
@@ -172,9 +167,6 @@ export function LoginView() {
           {step === 1 && (
             <div className="space-y-6">
               <div className="text-center space-y-2">
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
-                  {t.welcome.slide2Badge}
-                </span>
                 <h1 className="text-[26px] font-bold tracking-tight text-ink">
                   {t.welcome.slide2Title}
                 </h1>
@@ -186,7 +178,7 @@ export function LoginView() {
               <Card padding="none" className="divide-y divide-separator">
                 <div className="p-4 flex items-start gap-3.5">
                   <div className="w-9 h-9 rounded-xl bg-accent-tint text-accent flex items-center justify-center shrink-0">
-                    <Smartphone className="w-4 h-4" />
+                    <Smartphone className="w-4 h-4" aria-hidden="true" />
                   </div>
                   <div>
                     <div className="text-[13px] font-semibold">{t.welcome.slide2Item1Title}</div>
@@ -197,7 +189,7 @@ export function LoginView() {
                 </div>
                 <div className="p-4 flex items-start gap-3.5">
                   <div className="w-9 h-9 rounded-xl bg-success-tint text-success flex items-center justify-center shrink-0">
-                    <QrCode className="w-4 h-4" />
+                    <QrCode className="w-4 h-4" aria-hidden="true" />
                   </div>
                   <div>
                     <div className="text-[13px] font-semibold">{t.welcome.slide2Item2Title}</div>
@@ -208,7 +200,7 @@ export function LoginView() {
                 </div>
                 <div className="p-4 flex items-start gap-3.5">
                   <div className="w-9 h-9 rounded-xl bg-warning-tint text-warning flex items-center justify-center shrink-0">
-                    <MapPin className="w-4 h-4" />
+                    <MapPin className="w-4 h-4" aria-hidden="true" />
                   </div>
                   <div>
                     <div className="text-[13px] font-semibold">{t.welcome.slide2Item3Title}</div>
@@ -224,9 +216,6 @@ export function LoginView() {
           {step === 2 && (
             <div className="space-y-6">
               <div className="text-center space-y-2">
-                <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
-                  {t.welcome.slide3Badge}
-                </span>
                 <h1 className="text-[26px] font-bold tracking-tight text-ink">
                   {t.welcome.slide3Title}
                 </h1>
@@ -236,6 +225,9 @@ export function LoginView() {
               </div>
 
               <Card padding="lg" className="space-y-4">
+                <div className="text-[11px] font-semibold uppercase tracking-wide text-subtle text-center">
+                  {isId ? "Contoh Perhitungan Harian" : "Sample Daily Calculation"}
+                </div>
                 <div className="grid grid-cols-3 gap-3 text-center">
                   <div className="p-3 rounded-xl bg-surface-alt border border-separator">
                     <div className="text-[11px] text-muted">
@@ -262,7 +254,7 @@ export function LoginView() {
                 </div>
 
                 <div className="flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-surface-alt border border-separator text-[12px] text-muted">
-                  <ShieldCheck className="w-4 h-4 text-success shrink-0" />
+                  <ShieldCheck className="w-4 h-4 text-success shrink-0" aria-hidden="true" />
                   <span>{t.welcome.slide3AuditNote}</span>
                 </div>
               </Card>
@@ -274,12 +266,9 @@ export function LoginView() {
               {pendingActivation ? (
                 <>
                   <div className="text-center space-y-2.5">
-                    <div className="w-14 h-14 rounded-2xl bg-accent text-white flex items-center justify-center mx-auto shadow-sm">
-                      <KeyRound className="w-6 h-6 stroke-[2]" />
+                    <div className="w-14 h-14 rounded-2xl bg-accent-solid text-white flex items-center justify-center mx-auto shadow-sm">
+                      <KeyRound className="w-6 h-6 stroke-[2]" aria-hidden="true" />
                     </div>
-                    <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
-                      {isId ? "Aktivasi Workspace Baru" : "New Workspace Activation"}
-                    </span>
                     <h1 className="text-[24px] font-bold tracking-tight text-ink">
                       {isId ? "Masukkan Kode Aktivasi" : "Enter Activation Code"}
                     </h1>
@@ -302,6 +291,8 @@ export function LoginView() {
                           <img
                             src={pendingActivation.picture}
                             alt={pendingActivation.name || pendingActivation.email}
+                            width={32}
+                            height={32}
                             referrerPolicy="no-referrer"
                             className="w-8 h-8 rounded-full object-cover border border-line shrink-0"
                           />
@@ -335,10 +326,11 @@ export function LoginView() {
 
                     <form onSubmit={handleActivateSubmit} className="space-y-3.5">
                       <div>
-                        <label className="hig-label">
+                        <label htmlFor="airapay-activation-code" className="hig-label">
                           {isId ? "Kode Aktivasi / Lisensi AiraPay" : "AiraPay Activation Code"}
                         </label>
                         <input
+                          id="airapay-activation-code"
                           className="hig-input font-mono uppercase tracking-widest text-center text-[14px] font-semibold"
                           value={activationCode}
                           onChange={(e) => {
@@ -367,12 +359,9 @@ export function LoginView() {
               ) : (
                 <>
                   <div className="text-center space-y-2.5">
-                    <div className="w-14 h-14 rounded-2xl bg-accent text-white flex items-center justify-center mx-auto shadow-sm">
-                      <Lock className="w-6 h-6 stroke-[2]" />
+                    <div className="w-14 h-14 rounded-2xl bg-accent-solid text-white flex items-center justify-center mx-auto shadow-sm">
+                      <Lock className="w-6 h-6 stroke-[2]" aria-hidden="true" />
                     </div>
-                    <span className="inline-block px-3 py-1 rounded-full text-[11px] font-semibold bg-accent-tint text-accent">
-                      {t.welcome.slide4Badge}
-                    </span>
                     <h1 className="text-[24px] font-bold tracking-tight text-ink">
                       {t.welcome.slide4Title}
                     </h1>
@@ -424,19 +413,24 @@ export function LoginView() {
         </div>
 
         {/* Apple HIG Progress Dots */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1">
           {[0, 1, 2, 3].map((idx) => (
             <button
               key={idx}
               type="button"
-              aria-label={`Slide ${idx + 1}`}
+              aria-label={isId ? `Langkah ${idx + 1} dari 4` : `Step ${idx + 1} of 4`}
+              aria-current={step === idx ? "step" : undefined}
               onClick={() => setStep(idx)}
-              className={`h-1.5 rounded-full transition-all ${
-                step === idx
-                  ? "w-6 bg-accent"
-                  : "w-1.5 bg-[var(--hig-border)] hover:bg-[var(--hig-text-tertiary)]"
-              }`}
-            />
+              className="h-7 px-1.5 flex items-center justify-center rounded-md"
+            >
+              <span
+                className={`block h-1.5 rounded-full transition-all ${
+                  step === idx
+                    ? "w-6 bg-accent"
+                    : "w-1.5 bg-[var(--hig-control-border)] hover:bg-muted"
+                }`}
+              />
+            </button>
           ))}
         </div>
 

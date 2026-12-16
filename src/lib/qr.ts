@@ -199,7 +199,7 @@ export async function validateAndConsumeQRToken(
       code: "FORGED_QR",
       cheatingDetected: true,
       cheatingType: "FORGED_QR",
-      error: "Security Alert: Invalid or forged QR challenge token. This security incident has been flagged to the Owner.",
+      error: "Kode QR tidak valid atau tidak dikenali. Pindai langsung QR aktif di layar Kiosk Admin.",
     };
   }
 
@@ -285,7 +285,7 @@ export async function validateAndConsumeQRToken(
       code: "QR_ALREADY_USED",
       cheatingDetected: true,
       cheatingType: "REUSED_QR",
-      error: `Security Alert: This QR code has already been scanned and consumed. Each QR code is single-use only. Token sharing has been flagged to the Owner.`,
+      error: "Kode QR ini sudah digunakan. Setiap QR hanya berlaku sekali pakai, silakan pindai QR terbaru di layar.",
     };
   }
 
@@ -316,7 +316,7 @@ export async function validateAndConsumeQRToken(
       code: "EXPIRED_QR",
       cheatingDetected: true,
       cheatingType: "EXPIRED_QR",
-      error: `QR code expired ${delaySeconds}s ago. Tokens strictly expire after 15 seconds. Please scan the live workplace terminal directly.`,
+      error: `Kode QR kedaluwarsa ${delaySeconds} detik lalu. Pindai langsung QR aktif di layar Kiosk Admin.`,
     };
   }
 
@@ -380,7 +380,7 @@ export async function validateAndConsumeQRToken(
       code: "QR_ALREADY_USED",
       cheatingDetected: true,
       cheatingType: "REUSED_QR",
-      error: "Security Alert: This QR code has already been scanned and consumed. Each QR code is single-use only.",
+      error: "Kode QR ini sudah digunakan. Silakan pindai QR terbaru di layar Kiosk Admin.",
     };
   }
 

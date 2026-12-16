@@ -10,6 +10,7 @@ export default {
         "surface-alt": "var(--hig-surface-alt)",
         sidebar: "var(--hig-sidebar)",
         line: "var(--hig-border)",
+        "control-line": "var(--hig-control-border)",
         separator: "var(--hig-separator)",
         ink: "var(--hig-text)",
         muted: "var(--hig-text-secondary)",
@@ -17,10 +18,13 @@ export default {
         accent: {
           DEFAULT: "var(--hig-accent)",
           hover: "var(--hig-accent-hover)",
+          solid: "var(--hig-accent-solid)",
+          "solid-hover": "var(--hig-accent-solid-hover)",
           tint: "var(--hig-accent-tint)",
         },
         success: {
           DEFAULT: "var(--hig-green)",
+          solid: "var(--hig-green-solid)",
           tint: "var(--hig-green-tint)",
         },
         warning: {
@@ -29,6 +33,7 @@ export default {
         },
         danger: {
           DEFAULT: "var(--hig-red)",
+          solid: "var(--hig-red-solid)",
           tint: "var(--hig-red-tint)",
         },
         pill: "var(--hig-pill)",
