@@ -249,28 +249,37 @@ void main() {
   });
 
   group('AuthService Android Credential Manager Passkey options', () {
-    test('builds primary platform payload and relaxed fallback without authenticatorAttachment', () {
+    test('omits authenticatorAttachment completely (never null) by default and supports platform fallback', () {
       final raw = <String, dynamic>{
         'challenge': 'abc123',
         'rp': {'id': 'airapay-app.vercel.app', 'name': 'AiraPay Attendance'},
         'user': {'id': 'dXNlcg', 'name': 'budi@toko.id', 'displayName': 'Budi'},
+        'extensions': {'credProps': true},
+        'hints': [],
         'authenticatorSelection': {
           'authenticatorAttachment': 'platform',
           'userVerification': 'required',
         },
       };
 
-      final primary = AuthService.buildPasskeyCreationPayload(raw, includePlatformAttachment: true);
-      final primarySel = primary['authenticatorSelection'] as Map<String, dynamic>;
-      expect(primarySel['authenticatorAttachment'], 'platform');
-      expect(primarySel['residentKey'], 'required');
-      expect(primarySel['requireResidentKey'], true);
-      expect(primarySel['userVerification'], 'preferred');
+      final cleanDefault = AuthService.buildPasskeyCreationPayload(raw);
+      final encodedDefault = jsonEncode(cleanDefault);
+      expect(encodedDefault.contains('authenticatorAttachment'), false);
+      expect(encodedDefault.contains('extensions'), false);
+      expect(encodedDefault.contains('hints'), false);
+      final defaultSel = cleanDefault['authenticatorSelection'] as Map<String, dynamic>;
+      expect(defaultSel['residentKey'], 'required');
+      expect(defaultSel['requireResidentKey'], true);
+      expect(defaultSel['userVerification'], 'preferred');
 
-      final relaxed = AuthService.buildPasskeyCreationPayload(raw, includePlatformAttachment: false);
-      final relaxedSel = relaxed['authenticatorSelection'] as Map<String, dynamic>;
-      expect(relaxedSel.containsKey('authenticatorAttachment'), false);
-      expect(relaxedSel['residentKey'], 'required');
+      final platformFallback = AuthService.buildPasskeyCreationPayload(
+        raw,
+        includePlatformAttachment: true,
+        userVerification: 'required',
+      );
+      final platformSel = platformFallback['authenticatorSelection'] as Map<String, dynamic>;
+      expect(platformSel['authenticatorAttachment'], 'platform');
+      expect(platformSel['userVerification'], 'required');
     });
 
     test('detects CreateCredentialNoCreateOptionException across message/details variants', () {

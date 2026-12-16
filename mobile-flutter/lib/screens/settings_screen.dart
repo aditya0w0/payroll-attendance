@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../core/api_client.dart';
 import '../services/attendance_service.dart';
 import '../services/auth_service.dart';
 import '../services/update_service.dart';
@@ -145,7 +146,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await _loadStatus();
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      final isNoOption = e is ApiException && e.code == 'PASSKEY_NO_CREATE_OPTION';
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          duration: Duration(seconds: isNoOption ? 10 : 5),
+          content: Text(e.toString()),
+          action: isNoOption
+              ? SnackBarAction(
+                  label: 'Pengaturan',
+                  onPressed: () => widget.auth.openPasskeySettings(),
+                )
+              : null,
+        ),
+      );
     } finally {
       if (mounted) setState(() => _enrollingPasskey = false);
     }

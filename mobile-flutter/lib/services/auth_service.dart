@@ -1,10 +1,14 @@
+import 'dart:convert';
 import 'dart:io';
 import 'package:credential_manager/credential_manager.dart';
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/services.dart';
 import 'package:local_auth/local_auth.dart';
 import '../core/api_client.dart';
 
 class AuthService {
+  static const MethodChannel _nativePasskeyChannel = MethodChannel('airapay/passkey');
+
   final ApiClient api;
   final LocalAuthentication _localAuth = LocalAuthentication();
   final CredentialManager _credentialManager = CredentialManager();
@@ -106,32 +110,51 @@ class AuthService {
 
   static Map<String, dynamic> buildPasskeyCreationPayload(
     Map<String, dynamic> rawOptions, {
-    bool includePlatformAttachment = true,
+    bool includePlatformAttachment = false,
+    String userVerification = 'preferred',
   }) {
-    final authSel = Map<String, dynamic>.from(
-      (rawOptions['authenticatorSelection'] as Map<String, dynamic>?) ?? {},
-    );
+    final rawRp = (rawOptions['rp'] as Map?) ?? const {};
+    final rawUser = (rawOptions['user'] as Map?) ?? const {};
+    final rawExclude = (rawOptions['excludeCredentials'] as List?) ?? const [];
+
+    final authSel = <String, dynamic>{
+      'residentKey': 'required',
+      'requireResidentKey': true,
+      'userVerification': userVerification,
+    };
     if (includePlatformAttachment) {
-      authSel['authenticatorAttachment'] = authSel['authenticatorAttachment'] ?? 'platform';
-    } else {
-      authSel.remove('authenticatorAttachment');
+      authSel['authenticatorAttachment'] = 'platform';
     }
-    authSel['requireResidentKey'] = true;
-    authSel['residentKey'] = 'required';
-    // Google Android Credential Manager recommends `preferred` so devices with PIN/Pattern or
-    // Class-2 biometrics don't reject creation with CreateCredentialNoCreateOptionException;
-    // Android still enforces screen-lock verification and sets UV=true during creation.
-    authSel['userVerification'] = 'preferred';
+
+    final excludeList = rawExclude
+        .whereType<Map>()
+        .where((e) => e['id'] != null && e['id'].toString().isNotEmpty)
+        .map(
+          (e) => <String, dynamic>{
+            'id': e['id'].toString(),
+            'type': (e['type'] ?? 'public-key').toString(),
+          },
+        )
+        .toList();
 
     return <String, dynamic>{
-      ...rawOptions,
-      'timeout': rawOptions['timeout'] ?? 60000,
-      'attestation': rawOptions['attestation'] ?? 'none',
+      'challenge': rawOptions['challenge'].toString(),
+      'rp': <String, dynamic>{
+        'name': (rawRp['name'] ?? 'AiraPay Attendance').toString(),
+        'id': rawRp['id'].toString(),
+      },
+      'user': <String, dynamic>{
+        'id': rawUser['id'].toString(),
+        'name': (rawUser['name'] ?? '').toString(),
+        'displayName': (rawUser['displayName'] ?? rawUser['name'] ?? 'Karyawan').toString(),
+      },
       'pubKeyCredParams': const [
         {'type': 'public-key', 'alg': -7},
         {'type': 'public-key', 'alg': -257},
       ],
-      'excludeCredentials': rawOptions['excludeCredentials'] ?? const [],
+      'timeout': rawOptions['timeout'] is int ? rawOptions['timeout'] : 180000,
+      'attestation': 'none',
+      'excludeCredentials': excludeList,
       'authenticatorSelection': authSel,
     };
   }
@@ -141,58 +164,114 @@ class AuthService {
     return combined.contains('no create option') || combined.contains('nocreateoption');
   }
 
+  static String formatNativeDiagnostics(PlatformException e, {String? rpId}) {
+    final parts = <String>[e.code];
+    final details = e.details;
+    if (details is Map) {
+      final cls = details['exceptionClass']?.toString();
+      final dom = details['domError']?.toString();
+      final sdk = details['sdkInt']?.toString();
+      final dev = details['device']?.toString();
+      final gms = details['gmsStatus']?.toString();
+      if (cls != null && cls.isNotEmpty) parts.add(cls);
+      if (dom != null && dom.isNotEmpty) parts.add('DOM=$dom');
+      if (sdk != null && sdk.isNotEmpty) parts.add('API $sdk${dev != null && dev.isNotEmpty ? ' $dev' : ''}');
+      if (gms != null && gms.isNotEmpty) parts.add('GMS=$gms');
+    }
+    if (rpId != null && rpId.isNotEmpty) parts.add('rp=$rpId');
+    return parts.join(' | ');
+  }
+
+  Future<void> openPasskeySettings() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _nativePasskeyChannel.invokeMethod('openCredentialSettings');
+    } catch (_) {}
+  }
+
+  Future<Map<String, dynamic>> _createAndroidPasskeyNative(
+    Map<String, dynamic> rawOptions,
+  ) async {
+    final rpId = ((rawOptions['rp'] as Map?)?['id'])?.toString();
+    final attempts = <({bool platform, String uv})>[
+      // 1. Google's official Android Credential Manager recommendation: omit authenticatorAttachment
+      //    so Google Password Manager AND 3rd-party managers (Samsung Pass, Bitwarden, 1Password) work.
+      (platform: false, uv: 'preferred'),
+      // 2. Fallback: explicitly request platform authenticator (some older GMS builds require this).
+      (platform: true, uv: 'preferred'),
+      // 3. Fallback: platform + userVerification required (classic strict WebAuthn profile).
+      (platform: true, uv: 'required'),
+    ];
+
+    PlatformException? lastError;
+    for (final attempt in attempts) {
+      final payload = buildPasskeyCreationPayload(
+        rawOptions,
+        includePlatformAttachment: attempt.platform,
+        userVerification: attempt.uv,
+      );
+      try {
+        final responseJson = await _nativePasskeyChannel.invokeMethod<String>(
+          'createPasskey',
+          {'requestJson': jsonEncode(payload)},
+        );
+        if (responseJson == null || responseJson.isEmpty) {
+          throw ApiException(statusCode: 500, message: 'Respons Passkey dari Android kosong.');
+        }
+        return Map<String, dynamic>.from(jsonDecode(responseJson) as Map);
+      } on PlatformException catch (e) {
+        if (e.code == 'CANCELLED') {
+          throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
+        }
+        lastError = e;
+        // Only retry alternate authenticatorSelection profiles when Android reports NO_CREATE_OPTION
+        if (e.code != 'NO_CREATE_OPTION') {
+          break;
+        }
+      }
+    }
+
+    final err = lastError!;
+    final diag = formatNativeDiagnostics(err, rpId: rpId);
+    if (err.code == 'NO_CREATE_OPTION' || err.code == 'PROVIDER_CONFIG') {
+      throw ApiException(
+        statusCode: 400,
+        code: 'PASSKEY_NO_CREATE_OPTION',
+        message:
+            'Tidak ada penyedia Passkey aktif di HP ini. Buka Pengaturan → Sandi, kunci sandi & akun lalu aktifkan Google Password Manager (pastikan kunci layar PIN/Sidik Jari aktif). [$diag]',
+      );
+    }
+    throw ApiException(
+      statusCode: 400,
+      message: 'Gagal membuat Passkey: ${err.message ?? err.code} [$diag]',
+    );
+  }
+
   /// Enrolls a native FIDO2 Passkey in Android Credential Manager / iOS Keychain
   /// so the employee can recover their account in 1 tap if they accidentally delete the app.
   Future<Map<String, dynamic>> enrollPasskey() async {
-    await _ensureCredentialManagerReady();
-    if (!_credentialManager.isSupportedPlatform) {
-      throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
-    }
-
     final rawOptions = await api.request('GET', '/api/auth/webauthn/register-options');
-    final primaryOptions = CredentialCreationOptions.fromJson(
-      buildPasskeyCreationPayload(rawOptions, includePlatformAttachment: true),
-    );
 
-    late final PublicKeyCredential publicKeyCredential;
-    try {
-      publicKeyCredential = await _credentialManager.savePasskeyCredentials(
-        request: primaryOptions,
-      );
-    } on CredentialException catch (e) {
-      if (e.code == 601 || e.code == 301) {
-        throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
+    late final Map<String, dynamic> payload;
+    if (Platform.isAndroid) {
+      payload = await _createAndroidPasskeyNative(rawOptions);
+    } else {
+      await _ensureCredentialManagerReady();
+      if (!_credentialManager.isSupportedPlatform) {
+        throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
       }
-
-      // Some Android 14+ third-party password managers (Bitwarden, 1Password, Samsung Pass)
-      // reject `authenticatorAttachment: "platform"`. Retry once without attachment restriction.
-      if (isNoCreateOptionError(e)) {
-        try {
-          final relaxedOptions = CredentialCreationOptions.fromJson(
-            buildPasskeyCreationPayload(rawOptions, includePlatformAttachment: false),
-          );
-          publicKeyCredential = await _credentialManager.savePasskeyCredentials(
-            request: relaxedOptions,
-          );
-        } on CredentialException catch (retryErr) {
-          if (retryErr.code == 601 || retryErr.code == 301) {
-            throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
-          }
-          if (isNoCreateOptionError(retryErr)) {
-            throw ApiException(
-              statusCode: 400,
-              message:
-                  'Penyedia Passkey tidak tersedia di HP ini. Pastikan: (1) Kunci layar (PIN/Sidik Jari) aktif, (2) Akun Google sudah login & Google Password Manager aktif di Pengaturan → Sandi, kunci sandi & akun, (3) Google Play Services sudah diperbarui.',
-            );
-          }
-          final detail = retryErr.details?.toString();
-          throw ApiException(
-            statusCode: 400,
-            message:
-                'Passkey error (${retryErr.code}): ${detail != null && detail.isNotEmpty ? detail : retryErr.message}',
-          );
+      final creationOptions = CredentialCreationOptions.fromJson(
+        buildPasskeyCreationPayload(rawOptions, includePlatformAttachment: true),
+      );
+      try {
+        final publicKeyCredential = await _credentialManager.savePasskeyCredentials(
+          request: creationOptions,
+        );
+        payload = Map<String, dynamic>.from(publicKeyCredential.toJson());
+      } on CredentialException catch (e) {
+        if (e.code == 601 || e.code == 301) {
+          throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
         }
-      } else {
         final detail = e.details?.toString();
         throw ApiException(
           statusCode: 400,
@@ -203,7 +282,6 @@ class AuthService {
 
     final fp = await api.getOrCreateDeviceFingerprint();
     final deviceName = await _resolveDeviceName();
-    final payload = Map<String, dynamic>.from(publicKeyCredential.toJson());
 
     return api.request(
       'POST',
@@ -218,14 +296,6 @@ class AuthService {
 
   /// Usernameless 1-tap Passkey recovery login (for accidental app uninstall/reinstall on same phone).
   Future<Map<String, dynamic>> loginWithPasskey() async {
-    await _ensureCredentialManagerReady();
-    if (!_credentialManager.isSupportedPlatform) {
-      throw ApiException(
-        statusCode: 400,
-        message: 'Passkey tidak didukung di perangkat ini. Minta kode login ke Admin.',
-      );
-    }
-
     final optionsRes = await api.request(
       'POST',
       '/api/auth/webauthn/login-options',
@@ -238,44 +308,91 @@ class AuthService {
       throw ApiException(statusCode: 500, message: 'Gagal memuat tantangan Passkey dari server.');
     }
 
-    late final Credentials credentials;
-    try {
-      credentials = await _credentialManager.getCredentials(
-        passKeyOption: CredentialLoginOptions(
-          challenge: challenge,
-          rpId: rpId,
-          userVerification: 'required',
-          conditionalUI: false,
-        ),
-        fetchOptions: FetchOptionsAndroid(
-          passKey: true,
-          passwordCredential: false,
-          googleCredential: false,
-        ),
-      );
-    } on CredentialException catch (e) {
-      if (e.code == 201 || e.code == 601) {
-        throw ApiException(statusCode: 400, message: 'Login Passkey dibatalkan.');
+    late final Map<String, dynamic> responsePayload;
+    if (Platform.isAndroid) {
+      final getJson = jsonEncode({
+        'challenge': challenge,
+        'rpId': rpId,
+        'timeout': 180000,
+        'userVerification': 'preferred',
+      });
+      try {
+        final rawResp = await _nativePasskeyChannel.invokeMethod<String>(
+          'getPasskey',
+          {'requestJson': getJson},
+        );
+        if (rawResp == null || rawResp.isEmpty) {
+          throw ApiException(
+            statusCode: 404,
+            message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+          );
+        }
+        responsePayload = Map<String, dynamic>.from(jsonDecode(rawResp) as Map);
+      } on PlatformException catch (e) {
+        if (e.code == 'CANCELLED') {
+          throw ApiException(statusCode: 400, message: 'Login Passkey dibatalkan.');
+        }
+        if (e.code == 'NO_CREDENTIAL') {
+          throw ApiException(
+            statusCode: 404,
+            message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+          );
+        }
+        final diag = formatNativeDiagnostics(e, rpId: rpId);
+        throw ApiException(
+          statusCode: 400,
+          message: 'Passkey error: ${e.message ?? e.code} [$diag]',
+        );
       }
-      if (e.code == 202) {
+    } else {
+      await _ensureCredentialManagerReady();
+      if (!_credentialManager.isSupportedPlatform) {
+        throw ApiException(
+          statusCode: 400,
+          message: 'Passkey tidak didukung di perangkat ini. Minta kode login ke Admin.',
+        );
+      }
+
+      late final Credentials credentials;
+      try {
+        credentials = await _credentialManager.getCredentials(
+          passKeyOption: CredentialLoginOptions(
+            challenge: challenge,
+            rpId: rpId,
+            userVerification: 'required',
+            conditionalUI: false,
+          ),
+          fetchOptions: FetchOptionsAndroid(
+            passKey: true,
+            passwordCredential: false,
+            googleCredential: false,
+          ),
+        );
+      } on CredentialException catch (e) {
+        if (e.code == 201 || e.code == 601) {
+          throw ApiException(statusCode: 400, message: 'Login Passkey dibatalkan.');
+        }
+        if (e.code == 202) {
+          throw ApiException(
+            statusCode: 404,
+            message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+          );
+        }
+        final detail = e.details?.toString();
+        throw ApiException(
+          statusCode: 400,
+          message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
+        );
+      }
+
+      final passkeyCred = credentials.publicKeyCredential;
+      if (passkeyCred == null) {
         throw ApiException(
           statusCode: 404,
           message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
         );
       }
-      final detail = e.details?.toString();
-      throw ApiException(
-        statusCode: 400,
-        message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
-      );
-    }
-
-    final passkeyCred = credentials.publicKeyCredential;
-    if (passkeyCred == null) {
-      throw ApiException(
-        statusCode: 404,
-        message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
-      );
+      responsePayload = Map<String, dynamic>.from(passkeyCred.toJson());
     }
 
     final fp = await api.getOrCreateDeviceFingerprint();
@@ -285,7 +402,7 @@ class AuthService {
       '/api/auth/webauthn/login-verify',
       authenticated: false,
       body: {
-        'response': passkeyCred.toJson(),
+        'response': responsePayload,
         'deviceFingerprint': fp,
         'deviceName': deviceName,
       },

@@ -95,8 +95,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
       await _load();
     } catch (e) {
       if (!mounted) return;
+      final isNoOption = e.toString().contains('NO_CREATE_OPTION') ||
+          e.toString().contains('PROVIDER_CONFIG');
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal mengaktifkan Passkey: $e')),
+        SnackBar(
+          duration: Duration(seconds: isNoOption ? 10 : 5),
+          content: Text('Gagal mengaktifkan Passkey: $e'),
+          action: isNoOption
+              ? SnackBarAction(
+                  label: 'Pengaturan',
+                  onPressed: () => widget.auth.openPasskeySettings(),
+                )
+              : null,
+        ),
       );
     } finally {
       if (mounted) setState(() => _enrollingPasskey = false);

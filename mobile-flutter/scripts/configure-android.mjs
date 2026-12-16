@@ -77,7 +77,10 @@ const stringsXml = `<?xml version="1.0" encoding="utf-8"?>
 fs.writeFileSync(stringsXmlPath, stringsXml, "utf8");
 console.log("Wrote res/values/strings.xml with Digital Asset Links statement.");
 
-// 2. Patch MainActivity.kt (or .java) to extend FlutterFragmentActivity (required by local_auth BiometricPrompt)
+// 2. Patch MainActivity.kt to extend FlutterFragmentActivity (required by local_auth BiometricPrompt)
+//    AND register a direct native Jetpack CredentialManager MethodChannel ("airapay/passkey")
+//    so Android Passkeys never suffer from third-party plugin JSON serialization bugs
+//    (e.g. serializing `"authenticatorAttachment": null` or swallowing CreateCredentialException subtypes).
 function walkFiles(dir) {
   const results = [];
   if (!fs.existsSync(dir)) return results;
@@ -90,14 +93,203 @@ function walkFiles(dir) {
 }
 
 const mainSrcFiles = walkFiles(path.join(androidRoot, "app", "src", "main"));
-const mainActivity = mainSrcFiles.find((f) => /MainActivity\.(kt|java)$/.test(f));
+const mainActivity = mainSrcFiles.find((f) => /MainActivity\.kt$/.test(f));
 if (mainActivity) {
-  let content = fs.readFileSync(mainActivity, "utf8");
-  content = content
-    .replaceAll("io.flutter.embedding.android.FlutterActivity", "io.flutter.embedding.android.FlutterFragmentActivity")
-    .replace(/\bFlutterActivity\b/g, "FlutterFragmentActivity");
-  fs.writeFileSync(mainActivity, content, "utf8");
-  console.log(`Patched ${path.relative(flutterRoot, mainActivity)} -> FlutterFragmentActivity.`);
+  const existingContent = fs.readFileSync(mainActivity, "utf8");
+  const pkgMatch = existingContent.match(/^package\s+([^\s]+)/m);
+  const pkgName = pkgMatch ? pkgMatch[1] : "com.airapay.airapay_employee";
+
+  const nativeMainActivity = `package ${pkgName}
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.credentials.CreatePublicKeyCredentialRequest
+import androidx.credentials.CreatePublicKeyCredentialResponse
+import androidx.credentials.CredentialManager
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetPublicKeyCredentialOption
+import androidx.credentials.PublicKeyCredential
+import androidx.credentials.exceptions.CreateCredentialCancellationException
+import androidx.credentials.exceptions.CreateCredentialException
+import androidx.credentials.exceptions.CreateCredentialNoCreateOptionException
+import androidx.credentials.exceptions.CreateCredentialProviderConfigurationException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
+import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.common.GoogleApiAvailability
+import io.flutter.embedding.android.FlutterFragmentActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import kotlinx.coroutines.launch
+
+class MainActivity : FlutterFragmentActivity() {
+    companion object {
+        private const val PASSKEY_CHANNEL = "airapay/passkey"
+    }
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, PASSKEY_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "createPasskey" -> {
+                        val requestJson = call.argument<String>("requestJson")
+                        if (requestJson.isNullOrBlank()) {
+                            result.error("INVALID_ARG", "requestJson is required", null)
+                            return@setMethodCallHandler
+                        }
+                        handleCreatePasskey(requestJson, result)
+                    }
+                    "getPasskey" -> {
+                        val requestJson = call.argument<String>("requestJson")
+                        if (requestJson.isNullOrBlank()) {
+                            result.error("INVALID_ARG", "requestJson is required", null)
+                            return@setMethodCallHandler
+                        }
+                        handleGetPasskey(requestJson, result)
+                    }
+                    "openCredentialSettings" -> {
+                        openCredentialProviderSettings()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    private fun gmsStatusCode(): Int {
+        return try {
+            GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this)
+        } catch (_: Throwable) {
+            -1
+        }
+    }
+
+    private fun buildDiagnostics(e: Throwable, type: String? = null, domError: String? = null): Map<String, Any> {
+        val map = mutableMapOf<String, Any>(
+            "exceptionClass" to e.javaClass.simpleName,
+            "errorMessage" to (e.localizedMessage ?: e.message ?: ""),
+            "sdkInt" to Build.VERSION.SDK_INT,
+            "device" to "\${Build.MANUFACTURER} \${Build.MODEL}",
+            "gmsStatus" to gmsStatusCode()
+        )
+        if (!type.isNullOrBlank()) map["type"] = type
+        if (!domError.isNullOrBlank()) map["domError"] = domError
+        return map
+    }
+
+    private fun handleCreatePasskey(requestJson: String, result: MethodChannel.Result) {
+        val credentialManager = CredentialManager.create(this)
+        lifecycleScope.launch {
+            try {
+                val request = CreatePublicKeyCredentialRequest(requestJson = requestJson)
+                val response = credentialManager.createCredential(
+                    context = this@MainActivity,
+                    request = request
+                )
+                val pubKeyResponse = response as? CreatePublicKeyCredentialResponse
+                if (pubKeyResponse != null) {
+                    result.success(pubKeyResponse.registrationResponseJson)
+                } else {
+                    result.error(
+                        "UNEXPECTED_RESPONSE",
+                        "Unexpected credential response type: \${response.javaClass.simpleName}",
+                        null
+                    )
+                }
+            } catch (e: CreateCredentialCancellationException) {
+                result.error("CANCELLED", e.errorMessage?.toString() ?: "Cancelled", buildDiagnostics(e, e.type))
+            } catch (e: CreateCredentialNoCreateOptionException) {
+                result.error("NO_CREATE_OPTION", e.errorMessage?.toString() ?: "No create option available", buildDiagnostics(e, e.type))
+            } catch (e: CreatePublicKeyCredentialDomException) {
+                result.error(
+                    "DOM_ERROR",
+                    e.errorMessage?.toString() ?: e.domError.type,
+                    buildDiagnostics(e, e.type, e.domError.type)
+                )
+            } catch (e: CreateCredentialProviderConfigurationException) {
+                result.error(
+                    "PROVIDER_CONFIG",
+                    e.errorMessage?.toString() ?: "Credential provider not configured",
+                    buildDiagnostics(e, e.type)
+                )
+            } catch (e: CreateCredentialException) {
+                result.error(
+                    "CREATE_ERROR",
+                    e.errorMessage?.toString() ?: e.localizedMessage ?: "Create credential failed",
+                    buildDiagnostics(e, e.type)
+                )
+            } catch (e: Throwable) {
+                result.error("UNKNOWN", e.localizedMessage ?: e.toString(), buildDiagnostics(e))
+            }
+        }
+    }
+
+    private fun handleGetPasskey(requestJson: String, result: MethodChannel.Result) {
+        val credentialManager = CredentialManager.create(this)
+        lifecycleScope.launch {
+            try {
+                val option = GetPublicKeyCredentialOption(requestJson = requestJson)
+                val request = GetCredentialRequest(listOf(option))
+                val response = credentialManager.getCredential(
+                    context = this@MainActivity,
+                    request = request
+                )
+                val cred = response.credential as? PublicKeyCredential
+                if (cred != null) {
+                    result.success(cred.authenticationResponseJson)
+                } else {
+                    result.error(
+                        "UNEXPECTED_RESPONSE",
+                        "Unexpected credential type: \${response.credential.javaClass.simpleName}",
+                        null
+                    )
+                }
+            } catch (e: GetCredentialCancellationException) {
+                result.error("CANCELLED", e.errorMessage?.toString() ?: "Cancelled", buildDiagnostics(e, e.type))
+            } catch (e: NoCredentialException) {
+                result.error("NO_CREDENTIAL", e.errorMessage?.toString() ?: "No credential available", buildDiagnostics(e, e.type))
+            } catch (e: GetCredentialException) {
+                result.error(
+                    "GET_ERROR",
+                    e.errorMessage?.toString() ?: e.localizedMessage ?: "Get credential failed",
+                    buildDiagnostics(e, e.type)
+                )
+            } catch (e: Throwable) {
+                result.error("UNKNOWN", e.localizedMessage ?: e.toString(), buildDiagnostics(e))
+            }
+        }
+    }
+
+    private fun openCredentialProviderSettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                val intent = Intent(Settings.ACTION_CREDENTIAL_PROVIDER).apply {
+                    data = Uri.parse("package:\$packageName")
+                }
+                startActivity(intent)
+                return
+            }
+        } catch (_: Throwable) {
+            // Fall through to general sync/accounts settings
+        }
+        try {
+            startActivity(Intent(Settings.ACTION_SYNC_SETTINGS))
+        } catch (_: Throwable) {
+            try {
+                startActivity(Intent(Settings.ACTION_SETTINGS))
+            } catch (_: Throwable) {}
+        }
+    }
+}
+`;
+  fs.writeFileSync(mainActivity, nativeMainActivity, "utf8");
+  console.log(`Patched ${path.relative(flutterRoot, mainActivity)} -> FlutterFragmentActivity + native CredentialManager bridge.`);
 }
 
 // 3. Ensure minSdk >= 24 (required by local_auth v3, mobile_scanner v7 & flutter_secure_storage v11)
@@ -163,14 +355,14 @@ if (fs.existsSync(gradlePath)) {
     console.log("Attached proguard-rules.pro for Android Credential Manager Passkeys.");
   }
 
-  // Ensure Credential Manager Play Services auth bridge is explicitly present in app dependencies
+  // Ensure Credential Manager Play Services auth bridge + lifecycleScope + GMS check are present
   if (!gradle.includes("credentials-play-services-auth")) {
     const depBlock =
       gradlePath === gradleKtsPath
-        ? `\ndependencies {\n    implementation("androidx.credentials:credentials:1.6.0")\n    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")\n}\n`
-        : `\ndependencies {\n    implementation "androidx.credentials:credentials:1.6.0"\n    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"\n}\n`;
+        ? `\ndependencies {\n    implementation("androidx.credentials:credentials:1.6.0")\n    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")\n    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")\n    implementation("com.google.android.gms:play-services-base:18.9.0")\n}\n`
+        : `\ndependencies {\n    implementation "androidx.credentials:credentials:1.6.0"\n    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"\n    implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.8.7"\n    implementation "com.google.android.gms:play-services-base:18.9.0"\n}\n`;
     gradle = gradle.trimEnd() + "\n" + depBlock;
-    console.log("Added explicit androidx.credentials + play-services-auth dependencies.");
+    console.log("Added explicit androidx.credentials + play-services-auth + lifecycle dependencies.");
   }
 
   fs.writeFileSync(gradlePath, gradle, "utf8");
