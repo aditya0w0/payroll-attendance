@@ -129,8 +129,52 @@ if (fs.existsSync(gradlePath)) {
     console.log("Configured permanent release keystore signing in android/app/build.gradle.kts.");
   }
 
+  // Write ProGuard / R8 keep rules for Jetpack Credential Manager & Google Play Services Passkeys.
+  // Without these rules, R8 release shrinking obfuscates androidx.credentials.CredentialManager and
+  // strips reflective Play Services provider hooks, causing CreateCredentialNoCreateOptionException
+  // ("No create option available") on release APKs.
+  const proguardPath = path.join(androidRoot, "app", "proguard-rules.pro");
+  const proguardRules = `# Keep Jetpack Credential Manager & Google Play Services Passkey provider classes from R8 stripping
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** {
+    *;
+}
+-keep class androidx.credentials.** { *; }
+-keep class com.google.android.libraries.identity.googleid.** { *; }
+-keep class com.google.android.gms.fido.** { *; }
+-keep class com.google.android.gms.auth.api.identity.** { *; }
+-keep class com.smkwinner.cred_manager.** { *; }
+-keepattributes *Annotation*, Signature, InnerClasses, EnclosingMethod
+`;
+  fs.writeFileSync(proguardPath, proguardRules, "utf8");
+
+  if (!gradle.includes("proguard-rules.pro")) {
+    if (gradlePath === gradleKtsPath) {
+      gradle = gradle.replace(
+        /(release\s*\{)/,
+        `$1\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")`
+      );
+    } else {
+      gradle = gradle.replace(
+        /(release\s*\{)/,
+        `$1\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'`
+      );
+    }
+    console.log("Attached proguard-rules.pro for Android Credential Manager Passkeys.");
+  }
+
+  // Ensure Credential Manager Play Services auth bridge is explicitly present in app dependencies
+  if (!gradle.includes("credentials-play-services-auth")) {
+    const depBlock =
+      gradlePath === gradleKtsPath
+        ? `\ndependencies {\n    implementation("androidx.credentials:credentials:1.6.0")\n    implementation("androidx.credentials:credentials-play-services-auth:1.6.0")\n}\n`
+        : `\ndependencies {\n    implementation "androidx.credentials:credentials:1.6.0"\n    implementation "androidx.credentials:credentials-play-services-auth:1.6.0"\n}\n`;
+    gradle = gradle.trimEnd() + "\n" + depBlock;
+    console.log("Added explicit androidx.credentials + play-services-auth dependencies.");
+  }
+
   fs.writeFileSync(gradlePath, gradle, "utf8");
-  console.log(`Patched ${path.relative(flutterRoot, gradlePath)} -> minSdk 24.`);
+  console.log(`Patched ${path.relative(flutterRoot, gradlePath)} -> minSdk 24 + Passkey ProGuard rules.`);
 }
 
 // 4. Replace default Flutter launcher icons with AiraPay branded icon

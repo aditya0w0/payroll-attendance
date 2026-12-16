@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:credential_manager/credential_manager.dart';
 import 'package:airapay_employee/core/api_client.dart';
 import 'package:airapay_employee/services/attendance_service.dart';
+import 'package:airapay_employee/services/auth_service.dart';
 import 'package:airapay_employee/services/update_service.dart';
 import 'package:airapay_employee/services/wifi_hardware_service.dart';
 
@@ -243,6 +245,47 @@ void main() {
       expect(UpdateService.compareSemver('1.0.7', '1.0.7-beta.2') > 0, true);
       expect(UpdateService.compareSemver('1.0.6', '1.0.7-beta.1') < 0, true);
       expect(UpdateService.compareSemver('1.0.7-beta.1+8', '1.0.7-beta.1') == 0, true);
+    });
+  });
+
+  group('AuthService Android Credential Manager Passkey options', () {
+    test('builds primary platform payload and relaxed fallback without authenticatorAttachment', () {
+      final raw = <String, dynamic>{
+        'challenge': 'abc123',
+        'rp': {'id': 'airapay-app.vercel.app', 'name': 'AiraPay Attendance'},
+        'user': {'id': 'dXNlcg', 'name': 'budi@toko.id', 'displayName': 'Budi'},
+        'authenticatorSelection': {
+          'authenticatorAttachment': 'platform',
+          'userVerification': 'required',
+        },
+      };
+
+      final primary = AuthService.buildPasskeyCreationPayload(raw, includePlatformAttachment: true);
+      final primarySel = primary['authenticatorSelection'] as Map<String, dynamic>;
+      expect(primarySel['authenticatorAttachment'], 'platform');
+      expect(primarySel['residentKey'], 'required');
+      expect(primarySel['requireResidentKey'], true);
+      expect(primarySel['userVerification'], 'preferred');
+
+      final relaxed = AuthService.buildPasskeyCreationPayload(raw, includePlatformAttachment: false);
+      final relaxedSel = relaxed['authenticatorSelection'] as Map<String, dynamic>;
+      expect(relaxedSel.containsKey('authenticatorAttachment'), false);
+      expect(relaxedSel['residentKey'], 'required');
+    });
+
+    test('detects CreateCredentialNoCreateOptionException across message/details variants', () {
+      expect(
+        AuthService.isNoCreateOptionError(
+          CredentialException(code: 602, message: 'Create failed', details: 'No create option available'),
+        ),
+        true,
+      );
+      expect(
+        AuthService.isNoCreateOptionError(
+          CredentialException(code: 601, message: 'User cancelled', details: null),
+        ),
+        false,
+      );
     });
   });
 }

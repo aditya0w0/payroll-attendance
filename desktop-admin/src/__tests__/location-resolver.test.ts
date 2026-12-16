@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  buildLocalitySearchCandidates,
+  decodePlusCode,
   parseDirectCoordinates,
+  parsePlusCodeQuery,
+  recoverShortPlusCode,
   resolveDesktopLocationFix,
+  resolveSearchLocation,
 } from "@/lib/locationResolver";
 
 describe("Desktop Admin location resolver & coordinate parser", () => {
@@ -13,6 +18,17 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
         expected: { latitude: -6.930549, longitude: 109.658312 },
       },
       {
+        label: "space-separated lat lng",
+        input: "-6.927563 109.658188",
+        expected: { latitude: -6.927563, longitude: 109.658188 },
+      },
+      {
+        label: "Google Maps exact pin !3d!4d beats viewport @lat,lng",
+        input:
+          "https://www.google.com/maps/place/Kantor/@-6.900000,109.600000,15z/data=!3m1!4b1!4m6!3m5!1s0x0:0x0!8m2!3d-6.927563!4d109.658188",
+        expected: { latitude: -6.927563, longitude: 109.658188 },
+      },
+      {
         label: "Google Maps @lat,lng URL",
         input: "https://www.google.com/maps/place/Kantor/@-6.9305493,109.6583128,19z",
         expected: { latitude: -6.930549, longitude: 109.658313 },
@@ -21,6 +37,16 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
         label: "Google Maps ?q=lat,lng URL",
         input: "https://maps.google.com/?q=-6.208800,106.845600",
         expected: { latitude: -6.2088, longitude: 106.8456 },
+      },
+      {
+        label: "Google Maps DMS coordinates",
+        input: `6°55'39.2"S 109°39'29.5"E`,
+        expected: { latitude: -6.927556, longitude: 109.658194 },
+      },
+      {
+        label: "Full Google Plus Code (10 chars)",
+        input: "6P5F3MC5+X7",
+        expected: { latitude: -6.927563, longitude: 109.658187 },
       },
       {
         label: "out-of-range latitude > 90",
@@ -39,6 +65,62 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
       },
     ])("$label", ({ input, expected }) => {
       expect(parseDirectCoordinates(input)).toEqual(expected);
+    });
+  });
+
+  describe("Google Maps Plus Code (Open Location Code) resolution", () => {
+    it("decodes full 10-char and 11-char refined Plus Codes accurately", () => {
+      const c10 = decodePlusCode("6P5F3MC5+X7");
+      expect(c10).toEqual({ latitude: -6.927563, longitude: 109.658187 });
+
+      const c11 = decodePlusCode("6P5F3MC5+X79");
+      expect(c11).not.toBeNull();
+      expect(Math.abs((c11?.latitude ?? 0) - -6.927563)).toBeLessThan(0.0001);
+      expect(Math.abs((c11?.longitude ?? 0) - 109.658188)).toBeLessThan(0.0001);
+    });
+
+    it("parses and recovers short Plus Code + locality (`3MC5+X7 Kertijayan, Pekalongan Regency, Central Java`)", async () => {
+      const parsed = parsePlusCodeQuery("3MC5+X7 Kertijayan, Pekalongan Regency, Central Java");
+      expect(parsed).toEqual({
+        code: "3MC5+X7",
+        isFull: false,
+        locality: "Kertijayan, Pekalongan Regency, Central Java",
+      });
+
+      const candidates = buildLocalitySearchCandidates(parsed!.locality);
+      expect(candidates[0]).toBe("Kertijayan, Pekalongan, Jawa Tengah");
+      expect(candidates).toContain("Pekalongan, Jawa Tengah");
+
+      // Simulate Nominatim failing on specific English-style village query but succeeding on Pekalongan
+      const searchMock = vi.fn(async (q: string) => {
+        if (q.toLowerCase().includes("pekalongan") && !q.toLowerCase().includes("kertijayan")) {
+          return [
+            {
+              displayName: "Pekalongan, Jawa Tengah, Indonesia",
+              name: "Pekalongan",
+              latitude: -6.8898,
+              longitude: 109.6746,
+            },
+          ];
+        }
+        return [];
+      });
+
+      const resolved = await resolveSearchLocation({
+        query: "3MC5+X7 Kertijayan, Pekalongan Regency, Central Java",
+        currentPin: { latitude: -6.2, longitude: 106.8 }, // Even if current pin is in Jakarta!
+        searchPlaces: searchMock,
+      });
+
+      expect(resolved).not.toBeNull();
+      expect(resolved?.coords).toEqual({ latitude: -6.927563, longitude: 109.658187 });
+      expect(resolved?.zoom).toBe(18);
+      expect(resolved?.noticeText).toContain("3MC5+X7");
+    });
+
+    it("recovers short Plus Code across degree boundary (e.g. near -7.00°)", () => {
+      const recovered = recoverShortPlusCode("3MC5+X7", -6.99, 109.65);
+      expect(recovered).toEqual({ latitude: -6.927563, longitude: 109.658187 });
     });
   });
 

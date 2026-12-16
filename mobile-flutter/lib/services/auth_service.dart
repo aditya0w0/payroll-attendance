@@ -104,24 +104,26 @@ class AuthService {
     return res;
   }
 
-  /// Enrolls a native FIDO2 Passkey in Android Credential Manager / iOS Keychain
-  /// so the employee can recover their account in 1 tap if they accidentally delete the app.
-  Future<Map<String, dynamic>> enrollPasskey() async {
-    await _ensureCredentialManagerReady();
-    if (!_credentialManager.isSupportedPlatform) {
-      throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
-    }
-
-    final rawOptions = await api.request('GET', '/api/auth/webauthn/register-options');
+  static Map<String, dynamic> buildPasskeyCreationPayload(
+    Map<String, dynamic> rawOptions, {
+    bool includePlatformAttachment = true,
+  }) {
     final authSel = Map<String, dynamic>.from(
       (rawOptions['authenticatorSelection'] as Map<String, dynamic>?) ?? {},
     );
-    authSel['authenticatorAttachment'] = authSel['authenticatorAttachment'] ?? 'platform';
+    if (includePlatformAttachment) {
+      authSel['authenticatorAttachment'] = authSel['authenticatorAttachment'] ?? 'platform';
+    } else {
+      authSel.remove('authenticatorAttachment');
+    }
     authSel['requireResidentKey'] = true;
     authSel['residentKey'] = 'required';
-    authSel['userVerification'] = 'required';
+    // Google Android Credential Manager recommends `preferred` so devices with PIN/Pattern or
+    // Class-2 biometrics don't reject creation with CreateCredentialNoCreateOptionException;
+    // Android still enforces screen-lock verification and sets UV=true during creation.
+    authSel['userVerification'] = 'preferred';
 
-    final normalizedOptions = <String, dynamic>{
+    return <String, dynamic>{
       ...rawOptions,
       'timeout': rawOptions['timeout'] ?? 60000,
       'attestation': rawOptions['attestation'] ?? 'none',
@@ -132,23 +134,71 @@ class AuthService {
       'excludeCredentials': rawOptions['excludeCredentials'] ?? const [],
       'authenticatorSelection': authSel,
     };
+  }
 
-    final creationOptions = CredentialCreationOptions.fromJson(normalizedOptions);
+  static bool isNoCreateOptionError(CredentialException e) {
+    final combined = '${e.message} ${e.details ?? ''}'.toLowerCase();
+    return combined.contains('no create option') || combined.contains('nocreateoption');
+  }
+
+  /// Enrolls a native FIDO2 Passkey in Android Credential Manager / iOS Keychain
+  /// so the employee can recover their account in 1 tap if they accidentally delete the app.
+  Future<Map<String, dynamic>> enrollPasskey() async {
+    await _ensureCredentialManagerReady();
+    if (!_credentialManager.isSupportedPlatform) {
+      throw ApiException(statusCode: 400, message: 'Perangkat ini tidak mendukung Passkey native.');
+    }
+
+    final rawOptions = await api.request('GET', '/api/auth/webauthn/register-options');
+    final primaryOptions = CredentialCreationOptions.fromJson(
+      buildPasskeyCreationPayload(rawOptions, includePlatformAttachment: true),
+    );
 
     late final PublicKeyCredential publicKeyCredential;
     try {
       publicKeyCredential = await _credentialManager.savePasskeyCredentials(
-        request: creationOptions,
+        request: primaryOptions,
       );
     } on CredentialException catch (e) {
       if (e.code == 601 || e.code == 301) {
         throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
       }
-      final detail = e.details?.toString();
-      throw ApiException(
-        statusCode: 400,
-        message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
-      );
+
+      // Some Android 14+ third-party password managers (Bitwarden, 1Password, Samsung Pass)
+      // reject `authenticatorAttachment: "platform"`. Retry once without attachment restriction.
+      if (isNoCreateOptionError(e)) {
+        try {
+          final relaxedOptions = CredentialCreationOptions.fromJson(
+            buildPasskeyCreationPayload(rawOptions, includePlatformAttachment: false),
+          );
+          publicKeyCredential = await _credentialManager.savePasskeyCredentials(
+            request: relaxedOptions,
+          );
+        } on CredentialException catch (retryErr) {
+          if (retryErr.code == 601 || retryErr.code == 301) {
+            throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
+          }
+          if (isNoCreateOptionError(retryErr)) {
+            throw ApiException(
+              statusCode: 400,
+              message:
+                  'Penyedia Passkey tidak tersedia di HP ini. Pastikan: (1) Kunci layar (PIN/Sidik Jari) aktif, (2) Akun Google sudah login & Google Password Manager aktif di Pengaturan → Sandi, kunci sandi & akun, (3) Google Play Services sudah diperbarui.',
+            );
+          }
+          final detail = retryErr.details?.toString();
+          throw ApiException(
+            statusCode: 400,
+            message:
+                'Passkey error (${retryErr.code}): ${detail != null && detail.isNotEmpty ? detail : retryErr.message}',
+          );
+        }
+      } else {
+        final detail = e.details?.toString();
+        throw ApiException(
+          statusCode: 400,
+          message: 'Passkey error (${e.code}): ${detail != null && detail.isNotEmpty ? detail : e.message}',
+        );
+      }
     }
 
     final fp = await api.getOrCreateDeviceFingerprint();

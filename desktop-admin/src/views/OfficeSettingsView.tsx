@@ -291,8 +291,8 @@ export function OfficeSettingsView({
           officeName={storeLabel}
           searchPlaceholder={
             isId
-              ? "Cari alamat toko atau nama gedung..."
-              : "Search store address or landmark..."
+              ? "Cari alamat, Plus Code (3MC5+X7), atau koordinat Google Maps..."
+              : "Search address, Google Plus Code (3MC5+X7), or coordinates..."
           }
           searchButtonLabel={isId ? "Cari & Kunci" : "Search & Lock"}
           radiusBadgePrefix={isId ? "Radius Aktif:" : "Active Radius:"}

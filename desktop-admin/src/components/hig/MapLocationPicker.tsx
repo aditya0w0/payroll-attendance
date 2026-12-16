@@ -4,7 +4,9 @@ import { AlertTriangle, CheckCircle2, Layers, Loader2, LocateFixed, MapPin, Sear
 import { officeConfigService, type PlaceSearchResult } from "@/services/officeConfigService";
 import {
   parseDirectCoordinates,
+  parsePlusCodeQuery,
   resolveDesktopLocationFix,
+  resolveSearchLocation,
   type BrowserCoords,
 } from "@/lib/locationResolver";
 import { Button } from "@/components/hig/Button";
@@ -139,34 +141,44 @@ export function MapLocationPicker({
     const q = query.trim();
     if (q.length < 2) return;
 
-    const directCoords = parseDirectCoordinates(q);
-    if (directCoords) {
-      onChange(directCoords);
-      mapRef.current?.setView([directCoords.latitude, directCoords.longitude], 18, { animate: true });
-      setResults([]);
-      setLocationNotice({
-        tone: "accurate",
-        text: `Koordinat dikunci tepat: ${directCoords.latitude}, ${directCoords.longitude}`,
-      });
-      return;
-    }
-
     setSearching(true);
     try {
-      const hits = results.length > 0 ? results : await officeConfigService.searchPlaces(q);
-      if (hits.length > 0) {
-        const best = hits[0];
-        onChange({
-          latitude: Number(best.latitude.toFixed(6)),
-          longitude: Number(best.longitude.toFixed(6)),
-        });
-        mapRef.current?.setView([best.latitude, best.longitude], 17, { animate: true });
-        setQuery(best.name || best.displayName);
+      const resolved = await resolveSearchLocation({
+        query: q,
+        currentPin: {
+          latitude: Number.isFinite(latitude) ? latitude : -6.9338,
+          longitude: Number.isFinite(longitude) ? longitude : 109.6541,
+        },
+        cachedResults: results,
+        searchPlaces: (text) => officeConfigService.searchPlaces(text),
+      });
+
+      if (resolved) {
+        onChange(resolved.coords);
+        mapRef.current?.setView(
+          [resolved.coords.latitude, resolved.coords.longitude],
+          resolved.zoom,
+          { animate: true }
+        );
+        if (resolved.label) setQuery(resolved.label);
         setResults([]);
-        setLocationNotice(null);
+        setLocationNotice({
+          tone: "accurate",
+          text: resolved.noticeText,
+        });
+      } else {
+        setResults([]);
+        setLocationNotice({
+          tone: "warning",
+          text: `Lokasi tidak ditemukan untuk "${q}". Coba tempel koordinat (-6.9275, 109.6581), Plus Code Google Maps (3MC5+X7 Pekalongan), atau link Google Maps.`,
+        });
       }
     } catch {
       setResults([]);
+      setLocationNotice({
+        tone: "warning",
+        text: "Gagal mencari lokasi. Periksa koneksi internet atau tempel koordinat Google Maps langsung.",
+      });
     } finally {
       setSearching(false);
     }
@@ -281,7 +293,7 @@ export function MapLocationPicker({
 
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 3) {
+    if (q.length < 3 || parseDirectCoordinates(q) || parsePlusCodeQuery(q)) {
       setResults([]);
       return;
     }
