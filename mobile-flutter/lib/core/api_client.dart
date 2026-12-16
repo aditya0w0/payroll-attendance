@@ -29,6 +29,7 @@ class ApiException implements Exception {
 class ApiClient {
   static const _tokenKey = 'airapay_session_token';
   static const _fpKey = 'airapay_device_fingerprint';
+  static const _updateChannelKey = 'airapay_update_channel';
 
   final FlutterSecureStorage _storage;
   final http.Client _http;
@@ -63,6 +64,22 @@ class ApiClient {
       _storage.write(key: _tokenKey, value: token);
 
   Future<void> clearToken() => _storage.delete(key: _tokenKey);
+
+  Future<String> getUpdateChannel() async {
+    try {
+      final raw = await _storage.read(key: _updateChannelKey);
+      return raw == 'beta' ? 'beta' : 'stable';
+    } catch (_) {
+      return 'stable';
+    }
+  }
+
+  Future<void> setUpdateChannel(String channel) async {
+    final clean = channel == 'beta' ? 'beta' : 'stable';
+    try {
+      await _storage.write(key: _updateChannelKey, value: clean);
+    } catch (_) {}
+  }
 
   /// Generates and persists a stable hardware-scoped device fingerprint in
   /// Android Keystore / iOS Keychain so single-device binding remains intact.

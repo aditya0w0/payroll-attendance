@@ -1,13 +1,18 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'core/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/attendance_service.dart';
 import 'services/update_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_shell.dart';
+import 'theme/apple_hig.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(statusBarColor: Colors.transparent),
+  );
   runApp(const AiraPayEmployeeApp());
 }
 
@@ -51,23 +56,15 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AiraPay Employee',
+      title: 'AiraPay',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF0071E3),
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: const Color(0xFFF5F5F7),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF0A84FF),
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0B0F19),
-      ),
+      theme: buildAppleHigTheme(Brightness.light),
+      darkTheme: buildAppleHigTheme(Brightness.dark),
       home: _booting
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          ? const Scaffold(
+              body: Center(child: CircularProgressIndicator.adaptive()),
+            )
           : _authenticated
               ? HomeShell(
                   auth: _auth,

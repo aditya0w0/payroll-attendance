@@ -8,6 +8,7 @@ import '../core/api_client.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../services/wifi_hardware_service.dart';
+import '../theme/apple_hig.dart';
 
 class ScanScreen extends StatefulWidget {
   final AuthService auth;
@@ -570,101 +571,115 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       gpsColor = const Color(0xFF16A34A);
     }
 
+    final p = HigPalette.of(context);
+
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    gpsReady ? Icons.gps_fixed : Icons.location_off,
-                    size: 16,
-                    color: gpsColor,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      gpsLabel,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                      overflow: TextOverflow.ellipsis,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: HigCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(color: gpsColor, shape: BoxShape.circle),
                     ),
-                  ),
-                  if (!gpsReady)
-                    TextButton(
-                      onPressed: (_locationPermanentlyDenied || _isApproximateLocation)
-                          ? openAppSettings
-                          : (!_locationServiceEnabled
-                              ? Geolocator.openLocationSettings
-                              : () => _requestLocationPermission(promptUser: true)),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
+                    const SizedBox(width: 9),
+                    Expanded(
                       child: Text(
-                        (_locationPermanentlyDenied || _isApproximateLocation)
-                            ? 'Pengaturan'
-                            : (!_locationServiceEnabled ? 'Aktifkan GPS' : 'Izinkan Lokasi'),
-                        style: const TextStyle(fontSize: 12),
+                        gpsLabel,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.ink),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                ],
-              ),
-              Row(
-                children: [
-                  Icon(
-                    wifi?.hasWifiBssid == true ? Icons.wifi : Icons.wifi_find,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      wifiLabel,
-                      style: const TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
+                    if (!gpsReady)
+                      TextButton(
+                        onPressed: (_locationPermanentlyDenied || _isApproximateLocation)
+                            ? openAppSettings
+                            : (!_locationServiceEnabled
+                                ? Geolocator.openLocationSettings
+                                : () => _requestLocationPermission(promptUser: true)),
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        child: Text(
+                          (_locationPermanentlyDenied || _isApproximateLocation)
+                              ? 'Pengaturan'
+                              : (!_locationServiceEnabled ? 'Aktifkan GPS' : 'Izinkan'),
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Divider(height: 0.75, thickness: 0.75, color: p.separator),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Icon(
+                      wifi?.hasWifiBssid == true ? Icons.wifi_rounded : Icons.wifi_find_rounded,
+                      size: 15,
+                      color: wifi?.hasWifiBssid == true ? p.accent : p.muted,
                     ),
-                  ),
-                  if (wifi?.hasWifiBssid == true)
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        wifiLabel,
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (wifi?.hasWifiBssid == true)
+                      IconButton(
+                        tooltip: 'Salin BSSID',
+                        icon: Icon(Icons.copy_rounded, size: 15, color: p.muted),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: wifi!.wifiBssid!));
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('BSSID disalin: ${wifi.wifiBssid}')),
+                          );
+                        },
+                      ),
                     IconButton(
-                      tooltip: 'Salin BSSID',
-                      icon: const Icon(Icons.copy, size: 16),
+                      tooltip: 'Segarkan Wi-Fi & GPS',
+                      icon: Icon(Icons.refresh_rounded, size: 16, color: p.muted),
                       visualDensity: VisualDensity.compact,
-                      onPressed: () async {
-                        await Clipboard.setData(ClipboardData(text: wifi!.wifiBssid!));
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('BSSID disalin: ${wifi.wifiBssid}')),
-                        );
+                      onPressed: () {
+                        unawaited(_loadOfficeGeofenceMeta());
+                        unawaited(_requestLocationPermission(promptUser: false, resetFix: true));
                       },
                     ),
-                  IconButton(
-                    tooltip: 'Segarkan Wi-Fi & GPS',
-                    icon: const Icon(Icons.refresh, size: 16),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () {
-                      unawaited(_loadOfficeGeofenceMeta());
-                      unawaited(_requestLocationPermission(promptUser: false, resetFix: true));
-                    },
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        Expanded(child: _buildCameraBody(context)),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(22),
+              child: _buildCameraBody(context),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                _statusMessage ?? 'Arahkan kamera ke QR dinamis di layar Kiosk AiraPay Admin.',
+                _statusMessage ?? 'Arahkan kamera ke QR dinamis pada layar Kiosk AiraPay Admin.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13),
+                style: TextStyle(fontSize: 12.5, color: p.muted, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 10),
               Row(
@@ -672,14 +687,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                 children: [
                   OutlinedButton.icon(
                     onPressed: _cameraGranted ? _toggleTorch : null,
-                    icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off, size: 18),
+                    icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded, size: 17),
                     label: Text(_torchOn ? 'Senter ON' : 'Senter'),
                   ),
                   const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: _restartCamera,
-                    icon: const Icon(Icons.cameraswitch_outlined, size: 18),
-                    label: const Text('Muat Ulang Kamera'),
+                    icon: const Icon(Icons.cameraswitch_rounded, size: 17),
+                    label: const Text('Segarkan Kamera'),
                   ),
                 ],
               ),

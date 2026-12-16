@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../services/auth_service.dart';
+import '../theme/apple_hig.dart';
 
 class LoginScreen extends StatefulWidget {
   final AuthService auth;
@@ -334,134 +335,155 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
+    final p = HigPalette.of(context);
     final anyBusy = _busy || _passkeyBusy;
 
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+            padding: const EdgeInsets.all(22),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 400),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Row(
-                    children: [
-                      Container(
-                        width: 48,
-                        height: 48,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          borderRadius: BorderRadius.circular(14),
-                        ),
-                        child: const Icon(Icons.verified_user_rounded, color: Colors.white, size: 26),
+                  Center(
+                    child: Container(
+                      width: 60,
+                      height: 60,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: [
+                          BoxShadow(
+                            color: p.accent.withValues(alpha: 0.28),
+                            blurRadius: 18,
+                            offset: const Offset(0, 8),
+                          ),
+                        ],
                       ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              'AiraPay Presensi',
-                              style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
-                            ),
-                            Text(
-                              'Masuk Tanpa Password (QR • Kode • Passkey)',
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                      child: const Icon(Icons.shield_rounded, color: Colors.white, size: 30),
+                    ),
                   ),
-                  const SizedBox(height: 22),
+                  const SizedBox(height: 16),
+                  Text(
+                    'AiraPay Presensi',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 25,
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.5,
+                      color: p.ink,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Masuk cepat tanpa password · QR, Kode, atau Passkey',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 13, color: p.muted),
+                  ),
+                  const SizedBox(height: 24),
 
                   if (_error != null)
                     Container(
                       margin: const EdgeInsets.only(bottom: 16),
-                      padding: const EdgeInsets.all(12),
+                      padding: const EdgeInsets.all(13),
                       decoration: BoxDecoration(
-                        color: cs.errorContainer,
-                        borderRadius: BorderRadius.circular(12),
+                        color: p.redTint,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: p.red.withValues(alpha: 0.25)),
                       ),
-                      child: Text(_error!, style: TextStyle(color: cs.onErrorContainer, fontSize: 13)),
-                    ),
-
-                  // 1. Primary Action: Scan Pairing QR from Admin
-                  SizedBox(
-                    height: 52,
-                    child: FilledButton.icon(
-                      onPressed: anyBusy ? null : _scanPairingQr,
-                      icon: const Icon(Icons.qr_code_scanner_rounded),
-                      label: const Text('Pindai QR Login dari Admin', style: TextStyle(fontWeight: FontWeight.w600)),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-
-                  Row(
-                    children: [
-                      const Expanded(child: Divider()),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text('atau ketik kode', style: Theme.of(context).textTheme.bodySmall),
+                      child: Text(
+                        _error!,
+                        style: TextStyle(color: p.red, fontSize: 13, fontWeight: FontWeight.w500),
                       ),
-                      const Expanded(child: Divider()),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-
-                  // 2. Manual 8-Character Pairing Code Input (Onboarding & Phone Switch)
-                  TextField(
-                    controller: _codeCtrl,
-                    enabled: !anyBusy,
-                    textCapitalization: TextCapitalization.characters,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: 2.0,
                     ),
-                    decoration: const InputDecoration(
-                      labelText: 'Kode Toko / Kode Login Admin',
-                      hintText: 'AIRA-1234 atau K7M4-9P2X',
-                      border: OutlineInputBorder(),
-                    ),
-                    onSubmitted: (_) => _submitCode(),
-                  ),
-                  const SizedBox(height: 12),
-                  SizedBox(
-                    height: 48,
-                    child: FilledButton.tonal(
-                      onPressed: anyBusy ? null : () => _submitCode(),
-                      child: _busy
-                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Text('Masuk dengan Kode'),
+
+                  HigCard(
+                    padding: const EdgeInsets.all(18),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          height: 50,
+                          child: FilledButton.icon(
+                            onPressed: anyBusy ? null : _scanPairingQr,
+                            icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                            label: const Text('Pindai QR Login dari Admin'),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            Expanded(child: Divider(color: p.separator)),
+                            Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 12),
+                              child: Text(
+                                'atau masukkan kode',
+                                style: TextStyle(fontSize: 12, color: p.muted),
+                              ),
+                            ),
+                            Expanded(child: Divider(color: p.separator)),
+                          ],
+                        ),
+                        const SizedBox(height: 14),
+                        TextField(
+                          controller: _codeCtrl,
+                          enabled: !anyBusy,
+                          textCapitalization: TextCapitalization.characters,
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 2.2,
+                            color: p.ink,
+                          ),
+                          decoration: const InputDecoration(
+                            labelText: 'Kode Toko / Kode Login Admin',
+                            hintText: 'AIRA-1234 atau K7M4-9P2X',
+                          ),
+                          onSubmitted: (_) => _submitCode(),
+                        ),
+                        const SizedBox(height: 12),
+                        SizedBox(
+                          height: 46,
+                          child: OutlinedButton(
+                            onPressed: anyBusy ? null : () => _submitCode(),
+                            child: _busy
+                                ? const SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                                  )
+                                : const Text('Masuk dengan Kode'),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
 
-                  const SizedBox(height: 22),
-                  const Divider(),
-                  const SizedBox(height: 16),
-
-                  // 3. Passkey Recovery (for accidental app uninstall/reinstall on same phone)
+                  const SizedBox(height: 14),
                   SizedBox(
                     height: 48,
                     child: OutlinedButton.icon(
                       onPressed: anyBusy ? null : _loginPasskey,
                       icon: _passkeyBusy
-                          ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                          : const Icon(Icons.fingerprint_rounded),
-                      label: const Text('Masuk dengan Passkey'),
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator.adaptive(strokeWidth: 2),
+                            )
+                          : Icon(Icons.fingerprint_rounded, color: p.accent),
+                      label: const Text('Pulihkan dengan Passkey'),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
                   Text(
-                    'Hapus aplikasi secara tidak sengaja? Gunakan Passkey untuk masuk kembali.\nGanti HP baru? Minta Kode Ganti HP ke Admin.',
+                    'Aplikasi terhapus tidak sengaja? Gunakan Passkey.\nGanti HP baru? Minta Kode Ganti HP ke Admin.',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.bodySmall,
+                    style: TextStyle(fontSize: 12, color: p.muted, height: 1.45),
                   ),
                 ],
               ),

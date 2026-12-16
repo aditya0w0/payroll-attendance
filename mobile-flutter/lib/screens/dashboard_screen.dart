@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../services/update_service.dart';
+import '../theme/apple_hig.dart';
 
 class DashboardScreen extends StatefulWidget {
   final AuthService auth;
@@ -28,6 +29,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Map<String, dynamic>? _data;
   bool _loading = true;
   bool _enrollingPasskey = false;
+  bool _isOfflineCache = false;
   String? _error;
 
   final _idr = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
@@ -38,10 +40,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
     _load();
   }
 
-  bool _isOfflineCache = false;
-
   Future<void> _load() async {
-    // Instant stale-while-revalidate: paint cached dashboard in <10ms on slow/bad connections
     if (_data == null) {
       final cached = await widget.attendance.getCachedDashboard();
       if (cached != null && mounted) {
@@ -88,7 +87,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Passkey pemulihan aktif! Jika aplikasi terhapus, Anda bisa masuk kembali dengan 1 ketukan.'),
+          content: Text(
+            'Passkey pemulihan aktif! Jika aplikasi terhapus, Anda bisa masuk kembali dengan 1 ketukan.',
+          ),
         ),
       );
       await _load();
@@ -102,20 +103,42 @@ class _DashboardScreenState extends State<DashboardScreen> {
     }
   }
 
+  String _initialsOf(String name) {
+    final parts = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
+    if (parts.length >= 2) return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
+    if (parts.isEmpty) return 'K';
+    return parts[0].substring(0, parts[0].length >= 2 ? 2 : 1).toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    final p = HigPalette.of(context);
+
+    if (_loading) {
+      return const Center(child: CircularProgressIndicator.adaptive());
+    }
     if (_error != null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: _load, child: const Text('Coba Lagi')),
-            ],
+          child: HigCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 36, color: p.muted),
+                const SizedBox(height: 12),
+                Text(
+                  _error!,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: p.muted, fontSize: 13.5),
+                ),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: _load, child: const Text('Coba Lagi')),
+                ),
+              ],
+            ),
           ),
         ),
       );
@@ -128,153 +151,366 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final hasPasskey = security['hasPasskey'] == true;
     final state = today['state']?.toString() ?? 'NOT_CHECKED_IN';
     final active = today['activeRecord'] as Map<String, dynamic>?;
+    final fullName = emp['fullName']?.toString() ?? 'Karyawan';
+    final empCode = emp['employeeId']?.toString() ?? '';
+    final shiftName = shift['name']?.toString() ?? 'Shift';
+    final shiftTime = '${shift['startTime'] ?? '--:--'} – ${shift['endTime'] ?? '--:--'}';
+    final dailySalary = (emp['dailySalary'] as num?)?.toInt() ?? 0;
 
-    final statusLabel = state == 'COMPLETED'
-        ? 'Shift Hari Ini Selesai'
+    final Color statusColor = state == 'COMPLETED'
+        ? p.green
         : state == 'CHECKED_IN'
-            ? 'Sedang Bekerja (Checked-In)'
+            ? p.accent
+            : p.orange;
+    final Color statusTint = state == 'COMPLETED'
+        ? p.greenTint
+        : state == 'CHECKED_IN'
+            ? p.accentTint
+            : p.orangeTint;
+    final String statusLabel = state == 'COMPLETED'
+        ? 'Shift Selesai'
+        : state == 'CHECKED_IN'
+            ? 'Sedang Bekerja'
             : 'Belum Check-In';
 
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _load,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
           if (_isOfflineCache) ...[
-            Card(
-              color: Colors.orange.withValues(alpha: 0.14),
-              child: const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                child: Row(
-                  children: [
-                    Icon(Icons.wifi_off_rounded, size: 16, color: Colors.orange),
-                    SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Koneksi lambat / offline — menampilkan data terakhir. Tarik ke bawah untuk menyegarkan.',
-                        style: TextStyle(fontSize: 12),
-                      ),
+            HigCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              color: p.orangeTint,
+              borderColor: p.orange.withValues(alpha: 0.25),
+              child: Row(
+                children: [
+                  Icon(Icons.wifi_off_rounded, size: 17, color: p.orange),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Mode offline — menampilkan data terakhir. Tarik ke bawah untuk sinkron.',
+                      style: TextStyle(fontSize: 12, color: p.ink, fontWeight: FontWeight.w500),
                     ),
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: 10),
-          ],
-          if (widget.updateInfo?.hasUpdate == true && widget.onOpenSettings != null) ...[
-            Card(
-              color: Theme.of(context).colorScheme.primaryContainer,
-              child: ListTile(
-                leading: const Icon(Icons.system_update_rounded),
-                title: Text(
-                  'Pembaruan AiraPay v${widget.updateInfo!.latestVersion} Tersedia',
-                  style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                ),
-                subtitle: const Text('Ketuk untuk mengunduh & memasang update otomatis.'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: widget.onOpenSettings,
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
           ],
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(emp['fullName']?.toString() ?? 'Karyawan',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 4),
-                  Text('${emp['employeeId'] ?? ''} • ${shift['name'] ?? ''} (${shift['startTime'] ?? ''} - ${shift['endTime'] ?? ''})',
-                      style: Theme.of(context).textTheme.bodySmall),
-                  const Divider(height: 24),
-                  Text(statusLabel, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15)),
-                  if (active != null) ...[
-                    const SizedBox(height: 8),
-                    Text('Check-In: ${active['checkInTime'] ?? '--'}'),
-                    if (active['checkOutTime'] != null && active['checkOutTime'] != '--')
-                      Text('Check-Out: ${active['checkOutTime']}'),
-                    const SizedBox(height: 6),
-                    Text('Estimasi Upah: ${_idr.format(active['netDailyEarnings'] ?? 0)}',
-                        style: const TextStyle(fontWeight: FontWeight.w700, color: Color(0xFF16A34A))),
-                  ],
-                  const SizedBox(height: 16),
-                  if (state != 'COMPLETED')
-                    SizedBox(
-                      width: double.infinity,
-                      height: 48,
-                      child: FilledButton.icon(
-                        onPressed: widget.onOpenScan,
-                        icon: const Icon(Icons.qr_code_scanner),
-                        label: Text(state == 'CHECKED_IN' ? 'Pindai QR Check-Out' : 'Pindai QR Check-In'),
+
+          if (widget.updateInfo?.hasUpdate == true && widget.onOpenSettings != null) ...[
+            GestureDetector(
+              onTap: widget.onOpenSettings,
+              child: HigCard(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                color: p.accentTint,
+                borderColor: p.accent.withValues(alpha: 0.28),
+                child: Row(
+                  children: [
+                    HigIconBadge(icon: Icons.system_update_rounded, color: p.accent, size: 32),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Pembaruan v${widget.updateInfo!.latestVersion} Tersedia',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: p.ink,
+                            ),
+                          ),
+                          const SizedBox(height: 1),
+                          Text(
+                            'Ketuk untuk mengunduh & memasang pembaruan.',
+                            style: TextStyle(fontSize: 12, color: p.muted),
+                          ),
+                        ],
                       ),
                     ),
-                ],
+                    Icon(Icons.chevron_right_rounded, color: p.accent, size: 20),
+                  ],
+                ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: hasPasskey
-                  ? const Row(
-                      children: [
-                        Icon(Icons.verified_user_rounded, color: Color(0xFF16A34A), size: 22),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text('Passkey Pemulihan Aktif',
-                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-                              SizedBox(height: 2),
-                              Text(
-                                'Jika aplikasi terhapus tidak sengaja, Anda bisa masuk kembali langsung dengan Passkey.',
-                                style: TextStyle(fontSize: 12),
-                              ),
-                            ],
-                          ),
+            const SizedBox(height: 12),
+          ],
+
+          // Identity Strip
+          HigCard(
+            padding: const EdgeInsets.all(16),
+            child: Row(
+              children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: p.accentTint,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  alignment: Alignment.center,
+                  child: Text(
+                    _initialsOf(fullName),
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: FontWeight.w700,
+                      color: p.accent,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 13),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        fullName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.3,
+                          color: p.ink,
                         ),
-                      ],
-                    )
-                  : Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Row(
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '$empCode · $shiftName',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(fontSize: 12.5, color: p.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                HigPillBadge(
+                  label: shiftTime,
+                  color: p.muted,
+                  background: p.pill,
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // Primary Attendance Hero Card
+          HigCard(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Presensi Hari Ini',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: p.muted,
+                      ),
+                    ),
+                    HigPillBadge(
+                      label: statusLabel,
+                      color: statusColor,
+                      background: statusTint,
+                      showDot: true,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                Text(
+                  active != null
+                      ? _idr.format(active['netDailyEarnings'] ?? 0)
+                      : _idr.format(dailySalary),
+                  style: TextStyle(
+                    fontSize: 30,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.9,
+                    color: active != null ? p.green : p.ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  active != null ? 'Estimasi upah bersih hari ini' : 'Tarif upah harian shift Anda',
+                  style: TextStyle(fontSize: 12.5, color: p.muted),
+                ),
+                const SizedBox(height: 18),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _TimeTile(
+                        label: 'Masuk',
+                        value: active?['checkInTime']?.toString() ?? '—',
+                        icon: Icons.login_rounded,
+                        color: p.green,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _TimeTile(
+                        label: 'Pulang',
+                        value: (active?['checkOutTime'] != null &&
+                                active?['checkOutTime'] != '--')
+                            ? active!['checkOutTime'].toString()
+                            : '—',
+                        icon: Icons.logout_rounded,
+                        color: p.accent,
+                      ),
+                    ),
+                  ],
+                ),
+                if (state != 'COMPLETED') ...[
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 50,
+                    child: FilledButton.icon(
+                      onPressed: widget.onOpenScan,
+                      icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+                      label: Text(
+                        state == 'CHECKED_IN' ? 'Pindai QR Pulang' : 'Pindai QR Masuk',
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          const HigSectionHeader('Keamanan Perangkat'),
+
+          // Compact Apple-style Passkey Row
+          HigCard(
+            padding: const EdgeInsets.all(16),
+            child: hasPasskey
+                ? Row(
+                    children: [
+                      HigIconBadge(icon: Icons.verified_user_rounded, color: p.green, size: 36),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Icon(Icons.fingerprint_rounded, size: 22),
-                            SizedBox(width: 8),
-                            Expanded(
-                              child: Text('Aktifkan Passkey Pemulihan',
-                                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
+                            Text(
+                              'Passkey Pemulihan Aktif',
+                              style: TextStyle(
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                color: p.ink,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Akun terlindungi — dapat masuk ulang dengan biometrik jika aplikasi terhapus.',
+                              style: TextStyle(fontSize: 12, color: p.muted, height: 1.35),
                             ),
                           ],
                         ),
-                        const SizedBox(height: 6),
-                        const Text(
-                          'Simpan Passkey perangkat ini agar Anda tetap bisa masuk kembali tanpa minta kode ke Admin jika aplikasi tidak sengaja terhapus.',
-                          style: TextStyle(fontSize: 12.5),
-                        ),
-                        const SizedBox(height: 12),
-                        SizedBox(
-                          width: double.infinity,
-                          height: 44,
-                          child: OutlinedButton.icon(
-                            onPressed: _enrollingPasskey ? null : _enrollPasskey,
-                            icon: _enrollingPasskey
-                                ? const SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.key_rounded, size: 18),
-                            label: Text(_enrollingPasskey ? 'Menyimpan Passkey...' : 'Aktifkan Passkey Sekarang'),
+                      ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          HigIconBadge(icon: Icons.fingerprint_rounded, color: p.accent, size: 36),
+                          const SizedBox(width: 13),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Aktifkan Passkey Pemulihan',
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.ink,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Masuk ulang tanpa minta kode Admin jika aplikasi terhapus.',
+                                  style: TextStyle(fontSize: 12, color: p.muted),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 44,
+                        child: OutlinedButton(
+                          onPressed: _enrollingPasskey ? null : _enrollPasskey,
+                          child: Text(
+                            _enrollingPasskey ? 'Mengaktifkan...' : 'Aktifkan Passkey Sekarang',
                           ),
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TimeTile extends StatelessWidget {
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color color;
+
+  const _TimeTile({
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.color,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = HigPalette.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+      decoration: BoxDecoration(
+        color: p.surfaceAlt,
+        borderRadius: BorderRadius.circular(13),
+        border: Border.all(color: p.separator, width: 0.75),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600, color: p.muted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 5),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: p.ink,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ],

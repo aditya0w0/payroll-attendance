@@ -38,10 +38,13 @@ export function SettingsSheet({
     status: updateStatus,
     info: updateInfo,
     error: updateError,
+    channel: updateChannel,
+    setChannel: setUpdateChannel,
     autoInstallUpdates,
     setAutoInstallUpdates,
     checkNow,
     installNow,
+    openManualDownload,
     relaunchNow,
   } = useUpdate();
 
@@ -266,8 +269,33 @@ export function SettingsSheet({
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.currentVersion}</span>
               <span className="text-[12px] text-muted tabular-nums">
-                v{updateInfo?.currentVersion ?? "1.0.0"}
+                v{updateInfo?.currentVersion ?? "1.0.22-beta.3"}
               </span>
+            </div>
+            <div className="px-4 py-3 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium">
+                  {isId ? "Saluran Pembaruan" : "Release Channel"}
+                </div>
+                <div className="text-[11px] text-muted">
+                  {updateChannel === "beta"
+                    ? isId
+                      ? "Mendapat versi uji coba (Pre-release) lebih awal"
+                      : "Receive early Beta pre-release builds"
+                    : isId
+                    ? "Hanya versi rilis stabil untuk operasional harian"
+                    : "Stable production releases only"}
+                </div>
+              </div>
+              <SegmentedControl
+                size="sm"
+                value={updateChannel}
+                onChange={setUpdateChannel}
+                options={[
+                  { value: "stable", label: "Stable" },
+                  { value: "beta", label: "Beta" },
+                ]}
+              />
             </div>
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.autoInstall}</span>
@@ -285,6 +313,10 @@ export function SettingsSheet({
                   ? t.updates.downloading
                   : updateStatus === "ready"
                   ? t.updates.readyDesc
+                  : updateStatus === "available" && updateInfo?.version
+                  ? isId
+                    ? `Tersedia v${updateInfo.version} (${updateChannel === "beta" ? "Beta" : "Stable"})`
+                    : `v${updateInfo.version} available (${updateChannel === "beta" ? "Beta" : "Stable"})`
                   : updateStatus === "up_to_date"
                   ? t.updates.upToDate
                   : updateStatus === "error" && updateError
@@ -294,7 +326,16 @@ export function SettingsSheet({
               <div className="flex items-center gap-2 shrink-0">
                 {updateStatus === "available" && (
                   <Button size="sm" variant="primary" onClick={() => void installNow(true)}>
-                    {t.updates.installNow}
+                    {updateInfo?.canAutoInstall === false
+                      ? isId
+                        ? "Unduh Installer"
+                        : "Download"
+                      : t.updates.installNow}
+                  </Button>
+                )}
+                {updateStatus === "error" && updateInfo?.releaseUrl && (
+                  <Button size="sm" variant="primary" onClick={() => void openManualDownload()}>
+                    {isId ? "Unduh Installer" : "Download"}
                   </Button>
                 )}
                 {updateStatus === "ready" ? (

@@ -4,6 +4,7 @@ import type {
   AppConfig,
   AuthSession,
   LocalNetworkInfo,
+  UpdateChannel,
   UpdateInfo,
   UpdateProgress,
 } from "@/domain/models";
@@ -51,8 +52,8 @@ export interface ITransport {
     positionSource?: string | null;
     denied?: boolean | null;
   }>;
-  checkForUpdate(): Promise<UpdateInfo>;
-  downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean>;
+  checkForUpdate(channel?: UpdateChannel): Promise<UpdateInfo>;
+  downloadAndInstallUpdate(autoRelaunch: boolean, channel?: UpdateChannel): Promise<boolean>;
   relaunchApp(): Promise<void>;
   onUpdateProgress(cb: (progress: UpdateProgress) => void): Promise<() => void>;
 }
@@ -224,17 +225,20 @@ export class TauriTransport implements ITransport {
     }
   }
 
-  async checkForUpdate(): Promise<UpdateInfo> {
+  async checkForUpdate(channel: UpdateChannel = "stable"): Promise<UpdateInfo> {
     try {
-      return await invoke<UpdateInfo>("update_check");
+      return await invoke<UpdateInfo>("update_check", { channel });
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
   }
 
-  async downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean> {
+  async downloadAndInstallUpdate(
+    autoRelaunch: boolean,
+    channel: UpdateChannel = "stable"
+  ): Promise<boolean> {
     try {
-      return await invoke<boolean>("update_download_and_install", { autoRelaunch });
+      return await invoke<boolean>("update_download_and_install", { autoRelaunch, channel });
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
@@ -490,11 +494,11 @@ export class BrowserPreviewTransport implements ITransport {
     };
   }
 
-  async checkForUpdate(): Promise<UpdateInfo> {
-    return { available: false, currentVersion: "1.0.0" };
+  async checkForUpdate(channel: UpdateChannel = "stable"): Promise<UpdateInfo> {
+    return { available: false, currentVersion: "1.0.0", channel, canAutoInstall: false };
   }
 
-  async downloadAndInstallUpdate(_autoRelaunch: boolean): Promise<boolean> {
+  async downloadAndInstallUpdate(_autoRelaunch: boolean, _channel?: UpdateChannel): Promise<boolean> {
     return false;
   }
 

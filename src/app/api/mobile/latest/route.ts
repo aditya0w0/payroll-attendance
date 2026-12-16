@@ -1,4 +1,5 @@
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
+import { compareSemver } from "@/lib/semver";
 
 export const dynamic = "force-dynamic";
 
@@ -21,25 +22,19 @@ interface GitHubRelease {
   assets?: GitHubReleaseAsset[];
 }
 
-function compareSemver(a: string, b: string): number {
-  const pa = a.split(".").map((n) => parseInt(n, 10) || 0);
-  const pb = b.split(".").map((n) => parseInt(n, 10) || 0);
-  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
-    const diff = (pa[i] || 0) - (pb[i] || 0);
-    if (diff !== 0) return diff;
-  }
-  return 0;
-}
-
 /**
- * GET /api/mobile/latest
- * Returns the latest published Android Employee APK metadata from aditya0w0/airapay-releases
- * so the Flutter native app can check, download, and install in-place OTA updates cleanly.
+ * GET /api/mobile/latest?channel=stable|beta
+ * Returns the latest published Android Employee APK metadata from aditya0w0/airapay-releases.
+ * - channel=stable (default): strictly excludes prereleases / -beta / -rc tags.
+ * - channel=beta: includes prereleases and returns the highest SemVer 2.0 release.
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
+    const channelParam = req.nextUrl?.searchParams?.get("channel")?.toLowerCase();
+    const channel: "stable" | "beta" = channelParam === "beta" ? "beta" : "stable";
+
     const res = await fetch(
-      `https://api.github.com/repos/${RELEASES_REPO}/releases?per_page=20`,
+      `https://api.github.com/repos/${RELEASES_REPO}/releases?per_page=25`,
       {
         headers: {
           Accept: "application/vnd.github+json",
@@ -58,7 +53,14 @@ export async function GET() {
 
     const releases = (await res.json()) as GitHubRelease[];
     const androidReleases = (Array.isArray(releases) ? releases : [])
-      .filter((r) => !r.draft && !r.prerelease && /^android-v\d+\.\d+\.\d+/.test(r.tag_name))
+      .filter((r) => {
+        if (r.draft) return false;
+        if (!/^android-v\d+\.\d+\.\d+/.test(r.tag_name)) return false;
+        const version = r.tag_name.replace(/^android-v/, "");
+        const isBeta = Boolean(r.prerelease) || version.includes("-");
+        if (channel === "stable" && isBeta) return false;
+        return true;
+      })
       .map((r) => {
         const version = r.tag_name.replace(/^android-v/, "");
         const apk = (r.assets || []).find((a) => a.name.endsWith(".apk"));
@@ -70,12 +72,14 @@ export async function GET() {
 
     const latest = androidReleases[0];
     if (!latest || !latest.apk) {
-      return NextResponse.json({ available: false }, { status: 404 });
+      return NextResponse.json({ available: false, channel }, { status: 404 });
     }
 
     return NextResponse.json(
       {
         available: true,
+        channel,
+        prerelease: Boolean(latest.release.prerelease) || latest.version.includes("-"),
         version: latest.version,
         tag: latest.release.tag_name,
         name: latest.release.name || `AiraPay Employee Android v${latest.version}`,

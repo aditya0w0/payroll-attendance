@@ -236,5 +236,13 @@ void main() {
       expect(UpdateService.verifyBytesSha256(bytes, expectedHash), true);
       expect(UpdateService.verifyBytesSha256(utf8.encode('corrupted'), expectedHash), false);
     });
+
+    test('compares SemVer 2.0 beta prereleases strictly (1.0.7 > 1.0.7-beta.2 > 1.0.7-beta.1 > 1.0.6)', () {
+      expect(UpdateService.compareSemver('1.0.7-beta.1', '1.0.6') > 0, true);
+      expect(UpdateService.compareSemver('1.0.7-beta.2', '1.0.7-beta.1') > 0, true);
+      expect(UpdateService.compareSemver('1.0.7', '1.0.7-beta.2') > 0, true);
+      expect(UpdateService.compareSemver('1.0.6', '1.0.7-beta.1') < 0, true);
+      expect(UpdateService.compareSemver('1.0.7-beta.1+8', '1.0.7-beta.1') == 0, true);
+    });
   });
 }

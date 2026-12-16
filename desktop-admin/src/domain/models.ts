@@ -314,12 +314,17 @@ export interface QrChallengeResponse {
   serverTime: string;
 }
 
+export type UpdateChannel = "stable" | "beta";
+
 export interface UpdateInfo {
   available: boolean;
   currentVersion: string;
+  channel?: UpdateChannel;
   version?: string | null;
   notes?: string | null;
   pubDate?: string | null;
+  releaseUrl?: string | null;
+  canAutoInstall?: boolean;
 }
 
 export interface UpdateProgress {

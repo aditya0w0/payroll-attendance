@@ -85,9 +85,12 @@ pub struct ProxyResponse {
 pub struct UpdateInfo {
     pub available: bool,
     pub current_version: String,
+    pub channel: String,
     pub version: Option<String>,
     pub notes: Option<String>,
     pub pub_date: Option<String>,
+    pub release_url: Option<String>,
+    pub can_auto_install: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
