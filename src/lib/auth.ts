@@ -109,6 +109,7 @@ export async function getCurrentUser(
 
     if (options?.lean) {
       const leanSession = await prisma.session.findUnique({
+        relationLoadStrategy: "join",
         where: { sessionToken: token },
         select: {
           sessionToken: true,
@@ -143,6 +144,7 @@ export async function getCurrentUser(
     }
 
     const session = await prisma.session.findUnique({
+      relationLoadStrategy: "join",
       where: { sessionToken: token },
       select: {
         sessionToken: true,

@@ -129,34 +129,62 @@ export async function handleAttendanceScan(req: Request) {
     const employeeOrgId = employee.organizationId ?? user.organizationId ?? null;
 
     const cleanFp = deviceFingerprint?.trim() || "";
+    const shift = employee.shift;
+    const now = new Date();
+    const defaultShiftDate = determineActiveShiftDate(
+      now,
+      shift.startTime,
+      shift.endTime,
+      shift.isOvernight,
+      BUSINESS_TIMEZONE
+    );
+    const defaultYesterdayShiftDate = subtractCalendarDay(defaultShiftDate);
 
-    // 2. Parallel Prefetch Wave 1: Fetch office config, org timezone & buddy-punch check in 1 RTT
-    const [officeConfig, orgRecord, otherDeviceOwner] = await Promise.all([
-      employeeOrgId
-        ? prisma.officeConfig.findFirst({
-            where: { organizationId: employeeOrgId },
-            orderBy: { updatedAt: "desc" },
-          })
-        : Promise.resolve(null),
-      employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
-        ? prisma.organization.findUnique({
-            where: { id: employeeOrgId },
-            select: { timezone: true },
-          })
-        : Promise.resolve(null),
-      user.role === "EMPLOYEE" &&
-      cleanFp &&
-      typeof prisma.deviceRegistration?.findFirst === "function"
-        ? prisma.deviceRegistration.findFirst({
-            where: {
-              deviceFingerprint: cleanFp,
-              isActive: true,
-              userId: { not: user.id },
+    // 2. Single-Wave Parallel Prefetch (1 RTT): office config, org timezone, buddy-punch check,
+    //    and today + yesterday attendance records in WIB (re-queried only for non-WIB midnight edge)
+    const [officeConfig, orgRecord, otherDeviceOwner, prefetchedToday, prefetchedYesterday] =
+      await Promise.all([
+        employeeOrgId
+          ? prisma.officeConfig.findFirst({
+              where: { organizationId: employeeOrgId },
+              orderBy: { updatedAt: "desc" },
+            })
+          : Promise.resolve(null),
+        employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
+          ? prisma.organization.findUnique({
+              where: { id: employeeOrgId },
+              select: { timezone: true },
+            })
+          : Promise.resolve(null),
+        user.role === "EMPLOYEE" &&
+        cleanFp &&
+        typeof prisma.deviceRegistration?.findFirst === "function"
+          ? prisma.deviceRegistration.findFirst({
+              where: {
+                deviceFingerprint: cleanFp,
+                isActive: true,
+                userId: { not: user.id },
+              },
+              select: { userId: true, deviceName: true },
+            })
+          : Promise.resolve(null),
+        prisma.attendanceRecord.findUnique({
+          where: {
+            employeeId_shiftDate: {
+              employeeId: employee.id,
+              shiftDate: defaultShiftDate,
             },
-            select: { userId: true, deviceName: true },
-          })
-        : Promise.resolve(null),
-    ]);
+          },
+        }),
+        prisma.attendanceRecord.findUnique({
+          where: {
+            employeeId_shiftDate: {
+              employeeId: employee.id,
+              shiftDate: defaultYesterdayShiftDate,
+            },
+          },
+        }),
+      ]);
 
     const activeConfig = officeConfig || {
       officeName: "Kantor Utama",
@@ -474,8 +502,6 @@ export async function handleAttendanceScan(req: Request) {
       }
     }
 
-    const shift = employee.shift;
-    const now = new Date();
     const orgTimeZone = orgRecord?.timezone || BUSINESS_TIMEZONE;
 
     // 6. Determine Active Shift Date in the organization's timezone (with past-midnight overtime checkout support)
@@ -488,25 +514,29 @@ export async function handleAttendanceScan(req: Request) {
     );
     const yesterdayShiftDate = subtractCalendarDay(shiftDate);
 
-    // 7. Parallel Prefetch Wave 2: Fetch today's and yesterday's attendance records in 1 RTT
-    const [todayRecord, openYesterday] = await Promise.all([
-      prisma.attendanceRecord.findUnique({
-        where: {
-          employeeId_shiftDate: {
-            employeeId: employee.id,
-            shiftDate,
-          },
-        },
-      }),
-      prisma.attendanceRecord.findUnique({
-        where: {
-          employeeId_shiftDate: {
-            employeeId: employee.id,
-            shiftDate: yesterdayShiftDate,
-          },
-        },
-      }),
-    ]);
+    // 7. Reuse Wave 1 prefetched records when shiftDate matches WIB (99% case = 0 extra RTT);
+    //    only re-query if a non-WIB workspace (WITA/WIT) crosses midnight into a different date.
+    const [todayRecord, openYesterday] =
+      shiftDate === defaultShiftDate
+        ? [prefetchedToday, prefetchedYesterday]
+        : await Promise.all([
+            prisma.attendanceRecord.findUnique({
+              where: {
+                employeeId_shiftDate: {
+                  employeeId: employee.id,
+                  shiftDate,
+                },
+              },
+            }),
+            prisma.attendanceRecord.findUnique({
+              where: {
+                employeeId_shiftDate: {
+                  employeeId: employee.id,
+                  shiftDate: yesterdayShiftDate,
+                },
+              },
+            }),
+          ]);
 
     let existingRecord = todayRecord;
     // Past-midnight overtime guard: if no record today, check if yesterday still has an open CHECKED_IN shift within 18h
