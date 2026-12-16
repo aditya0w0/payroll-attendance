@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import QRCode from "qrcode";
+import { createPortal } from "react-dom";
 import {
   CheckCircle2,
   Maximize2,
@@ -26,11 +26,10 @@ import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Badge } from "@/components/hig/Badge";
 import { ErrorBanner } from "@/components/hig/EmptyState";
+import { QrCodeImage } from "@/components/hig/QrCodeImage";
 
 export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const { locale } = usePreferences();
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const kioskCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const clockOffsetMsRef = useRef<number>(0);
   const fetchInFlightRef = useRef<boolean>(false);
 
@@ -133,22 +132,14 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     void fetchMeta();
   }, [fetchToken, fetchMeta, refreshSignal]);
 
-  // Draw crisp hi-DPI QR code on whichever canvas is currently active
-  useEffect(() => {
-    if (!challenge?.token) return;
-    const targetCanvas = kioskMode ? kioskCanvasRef.current : canvasRef.current;
-    if (!targetCanvas) return;
-
-    QRCode.toCanvas(targetCanvas, challenge.token, {
-      width: kioskMode ? 640 : 512,
-      margin: 2,
-      errorCorrectionLevel: "H",
-      color: {
-        dark: "#1D1D1F",
-        light: "#FFFFFF",
-      },
-    }).catch(() => {});
-  }, [challenge, kioskMode]);
+  const tzLabel =
+    orgTimezone === "Asia/Jakarta"
+      ? "WIB"
+      : orgTimezone === "Asia/Makassar"
+      ? "WITA"
+      : orgTimezone === "Asia/Jayapura"
+      ? "WIT"
+      : orgTimezone;
 
   useEffect(() => {
     const updateClock = () => {
@@ -264,16 +255,17 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const ringOffset = ringCircumference * (1 - ringRatio);
 
   // =========================================================================
-  // PURE QR-ONLY FULLSCREEN KIOSK OVERLAY (Hides sidebar, toolbar & logs)
+  // PURE QR-ONLY FULLSCREEN KIOSK OVERLAY (Portaled to document.body so parent
+  // space-y-6 / overflow-y-auto never offset or clip the fullscreen layer)
   // =========================================================================
-  if (kioskMode) {
-    return (
-      <div className="fixed inset-0 z-[200] bg-canvas text-ink flex flex-col items-center justify-center p-6 sm:p-10 select-none">
+  if (kioskMode && typeof document !== "undefined") {
+    return createPortal(
+      <div className="fixed inset-0 m-0 z-[9999] bg-canvas text-ink flex flex-col items-center justify-center p-6 sm:p-10 select-none">
         {/* Discreet top-right exit button */}
         <button
           type="button"
           onClick={() => void exitKioskMode()}
-          className="fixed top-6 right-6 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-surface border border-line text-[12px] font-medium text-muted hover:text-ink opacity-60 hover:opacity-100 transition-opacity shadow-sm"
+          className="fixed top-6 right-6 z-10 inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-surface border border-line text-[12px] font-medium text-muted hover:text-ink opacity-80 hover:opacity-100 transition-opacity shadow-sm"
         >
           <Minimize2 className="w-3.5 h-3.5" />
           <span>{isId ? "Keluar Kiosk (Esc)" : "Exit Kiosk (Esc)"}</span>
@@ -288,10 +280,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
               height: "min(66vh, 66vw, 580px)",
             }}
           >
-            <canvas
-              ref={kioskCanvasRef}
+            <QrCodeImage
+              value={challenge?.token ?? ""}
+              fallbackSrc={challenge?.qrDataUrl}
+              alt="Live Kiosk QR"
+              errorCorrectionLevel="H"
               className="w-full h-full rounded-xl"
-              style={{ imageRendering: "pixelated" }}
             />
             <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
               <div className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl bg-accent text-white flex items-center justify-center shadow-lg ring-[6px] ring-white">
@@ -352,11 +346,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
             <div className="h-5 w-px bg-[var(--hig-separator)]" />
 
             <div className="text-[15px] font-semibold tabular-nums text-ink">
-              {clockText} WIB
+              {clockText} {tzLabel}
             </div>
           </div>
         </div>
-      </div>
+      </div>,
+      document.body
     );
   }
 
@@ -397,10 +392,12 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
           {/* Crisp Scaled QR Container with Centered Shield */}
           <div className="flex justify-center">
             <div className="relative inline-flex p-5 rounded-3xl bg-white border border-line shadow-md">
-              <canvas
-                ref={canvasRef}
+              <QrCodeImage
+                value={challenge?.token ?? ""}
+                fallbackSrc={challenge?.qrDataUrl}
+                alt="Live Attendance QR"
+                errorCorrectionLevel="H"
                 className="w-[240px] h-[240px] sm:w-[290px] sm:h-[290px] 2xl:w-[340px] 2xl:h-[340px] rounded-xl"
-                style={{ imageRendering: "pixelated" }}
               />
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="w-12 h-12 rounded-xl bg-accent text-white flex items-center justify-center shadow-md ring-4 ring-white">
@@ -450,7 +447,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
               <div className="text-[11.5px] text-muted">
                 {isId ? "Waktu Server Toko" : "Store Server Time"}
               </div>
-              <div className="text-[15px] font-bold tabular-nums">{clockText} WIB</div>
+              <div className="text-[15px] font-bold tabular-nums">{clockText} {tzLabel}</div>
             </div>
           </div>
 

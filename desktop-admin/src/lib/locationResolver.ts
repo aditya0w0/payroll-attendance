@@ -6,6 +6,7 @@ export interface DetectedLocationPayload {
   label?: string | null;
   accuracyMeters?: number | null;
   source?: "corelocation" | "winrt" | "ip" | string;
+  positionSource?: "satellite" | "wifi" | "cellular" | "ip" | "default" | "obfuscated" | string | null;
   denied?: boolean | null;
 }
 
@@ -16,7 +17,7 @@ export interface BrowserCoords {
 }
 
 export interface LocationResolutionResult {
-  action: "apply" | "pan_only" | "error";
+  action: "apply" | "pan_only" | "keep_pin" | "error";
   coords?: { latitude: number; longitude: number };
   zoom?: number;
   notice: {
@@ -86,6 +87,16 @@ export async function resolveDesktopLocationFix(params: {
         notice: {
           tone: "accurate",
           text: `Lokasi presisi dari ${providerName}${accLabel}. Periksa pin di peta (atau mode Satelit) untuk memastikan tepat di pintu/atap kantor.`,
+        },
+      };
+    }
+
+    if (detected.positionSource === "ip" || (accNum !== null && accNum >= 5000)) {
+      return {
+        action: "keep_pin",
+        notice: {
+          tone: "warning",
+          text: `Izin Lokasi ${providerName} aktif, namun PC ini tidak memiliki Wi-Fi/GPS sehingga OS hanya membaca lokasi IP (±${accNum ?? 50000}m). Pin & peta tetap dipertahankan — klik atap kantor di mode Satelit atau tempel koordinat Google Maps.`,
         },
       };
     }

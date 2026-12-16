@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import QRCode from "qrcode";
+import { useEffect, useState } from "react";
 import { ArrowLeft, ArrowRight, Check, Shield } from "lucide-react";
 import type { DeductionPolicyItem, OrganizationInfo, ShiftItem } from "@/domain/models";
 import { officeConfigService, organizationService, shiftPolicyService } from "@/services";
@@ -14,6 +13,7 @@ import { Card } from "@/components/hig/Card";
 import { ToggleSwitch } from "@/components/hig/ToggleSwitch";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { MapLocationPicker } from "@/components/hig/MapLocationPicker";
+import { QrCodeImage } from "@/components/hig/QrCodeImage";
 
 interface OnboardingWizardViewProps {
   onComplete: (tenantDisplayName?: string) => void;
@@ -49,7 +49,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
   // Step 3: Kiosk <-> Mobile interactive preview state
   const [previewMode, setPreviewMode] = useState<"ontime" | "late">("ontime");
   const [qrCountdown, setQrCountdown] = useState(5);
-  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [demoQrSeed, setDemoQrSeed] = useState(() => Date.now());
 
   // Hydrate initial defaults from the Owner's workspace
   useEffect(() => {
@@ -98,23 +98,14 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
     };
   }, []);
 
-  // Render live demo rotating QR on Step 3
+  // Rotate live demo QR on Step 3
   useEffect(() => {
     if (step !== 3) return;
-    const renderQr = (seed: number) => {
-      if (!qrCanvasRef.current) return;
-      QRCode.toCanvas(qrCanvasRef.current, `AIRAPAY-DEMO-${seed}`, {
-        width: 156,
-        margin: 1,
-        color: { dark: "#1D1D1F", light: "#FFFFFF" },
-      }).catch(() => {});
-    };
-
-    renderQr(Date.now());
+    setDemoQrSeed(Date.now());
     const timer = setInterval(() => {
       setQrCountdown((prev) => {
         if (prev <= 1) {
-          renderQr(Date.now());
+          setDemoQrSeed(Date.now());
           return 5;
         }
         return prev - 1;
@@ -539,7 +530,13 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                     {t.onboarding.step3KioskLabel}
                   </div>
                   <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
-                    <canvas ref={qrCanvasRef} className="rounded-md" />
+                    <QrCodeImage
+                      value={`AIRAPAY-DEMO-${demoQrSeed}`}
+                      alt="Demo Dynamic QR"
+                      className="w-[156px] h-[156px] rounded-md"
+                      margin={1}
+                      errorCorrectionLevel="H"
+                    />
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                       <div className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center shadow-sm">
                         <Shield className="w-4 h-4 stroke-[2.2]" />

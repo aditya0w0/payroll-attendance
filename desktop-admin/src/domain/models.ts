@@ -309,6 +309,7 @@ export interface QrChallengeResponse {
   token: string;
   issuedAt: string;
   expiresAt: string;
+  qrDataUrl?: string;
   consumed: boolean;
   serverTime: string;
 }

@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import QRCode from "qrcode";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Copy, KeyRound, Pencil, Plus, RefreshCw, Search, Shield } from "lucide-react";
 import type {
   AccountStatus,
@@ -22,6 +21,7 @@ import { Badge } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
+import { QrCodeImage } from "@/components/hig/QrCodeImage";
 
 const AVATAR_BG = [
   "bg-[#0071E3]",
@@ -87,8 +87,6 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
     employeeCode: string;
     pairingCode: EmployeePairingCode;
   } | null>(null);
-  const inviteCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const pairingCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Create form state (6 primary mockup fields + optional login credentials)
   const [fullName, setFullName] = useState("");
@@ -193,24 +191,6 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
       window.removeEventListener("focus", onFocus);
     };
   }, [load, createOpen, createTab, pairingModal]);
-
-  useEffect(() => {
-    if (!createOpen || createTab !== "invite" || !inviteCanvasRef.current) return;
-    QRCode.toCanvas(inviteCanvasRef.current, portalUrl, {
-      width: 176,
-      margin: 2,
-      color: { dark: "#1D1D1F", light: "#FFFFFF" },
-    }).catch(() => {});
-  }, [createOpen, createTab, portalUrl]);
-
-  useEffect(() => {
-    if (!pairingModal || !pairingCanvasRef.current) return;
-    QRCode.toCanvas(pairingCanvasRef.current, pairingModal.pairingCode.qrPayload, {
-      width: 196,
-      margin: 2,
-      color: { dark: "#1D1D1F", light: "#FFFFFF" },
-    }).catch(() => {});
-  }, [pairingModal]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -583,7 +563,12 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
               </p>
 
               <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-xs">
-                <canvas ref={inviteCanvasRef} className="rounded-md" />
+                <QrCodeImage
+                  value={portalUrl}
+                  alt={isId ? "QR Gabung Toko" : "Store Join QR"}
+                  className="w-[176px] h-[176px] rounded-md"
+                  errorCorrectionLevel="H"
+                />
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                   <div className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center shadow-sm ring-2 ring-white">
                     <Shield className="w-4 h-4 stroke-[2.2]" />
@@ -992,7 +977,12 @@ export function EmployeesView({ refreshSignal }: { refreshSignal: number }) {
             </p>
 
             <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-line shadow-xs">
-              <canvas ref={pairingCanvasRef} className="rounded-md" />
+              <QrCodeImage
+                value={pairingModal.pairingCode.qrPayload}
+                alt={isId ? "QR Login Karyawan" : "Employee Pairing QR"}
+                className="w-[196px] h-[196px] rounded-md"
+                errorCorrectionLevel="H"
+              />
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
                 <div className="w-8 h-8 rounded-lg bg-accent text-white flex items-center justify-center shadow-sm ring-2 ring-white">
                   <KeyRound className="w-4 h-4 stroke-[2.2]" />

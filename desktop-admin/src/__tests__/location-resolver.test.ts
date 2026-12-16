@@ -103,6 +103,26 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
       expect(res.notice.text).toContain("±420m");
     });
 
+    it("keeps current map viewport & saved pin untouched when WinRT falls back to PositionSource::IPAddress (±50000m)", async () => {
+      const res = await resolveDesktopLocationFix({
+        detected: {
+          latitude: -6.8536,
+          longitude: 109.1262,
+          accuracyMeters: 50000,
+          source: "winrt",
+          positionSource: "ip",
+          denied: false,
+        },
+        tryBrowserGeolocation: vi.fn(),
+        isWindows: true,
+      });
+
+      expect(res.action).toBe("keep_pin");
+      expect(res.coords).toBeUndefined();
+      expect(res.notice.tone).toBe("warning");
+      expect(res.notice.text).toContain("±50000m");
+    });
+
     it("upgrades IP fallback using precise browser geolocation (<= 150m) when available", async () => {
       const res = await resolveDesktopLocationFix({
         detected: {

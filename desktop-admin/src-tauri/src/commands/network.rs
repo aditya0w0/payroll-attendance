@@ -34,6 +34,7 @@ pub struct GeoLocation {
     pub label: Option<String>,
     pub accuracy_meters: Option<f64>,
     pub source: String, // "corelocation" | "winrt" | "ip"
+    pub position_source: Option<String>, // "satellite" | "wifi" | "cellular" | "ip" | "default"
     pub denied: Option<bool>,
 }
 
@@ -72,6 +73,7 @@ async fn detect_macos_corelocation() -> Result<Option<GeoLocation>, bool> {
                 None
             },
             source: "corelocation".into(),
+            position_source: Some("wifi".into()),
             denied: Some(false),
         }))
     } else {
@@ -81,7 +83,9 @@ async fn detect_macos_corelocation() -> Result<Option<GeoLocation>, bool> {
 
 #[cfg(target_os = "windows")]
 async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
-    use windows::Devices::Geolocation::{GeolocationAccessStatus, Geolocator, PositionAccuracy};
+    use windows::Devices::Geolocation::{
+        GeolocationAccessStatus, Geolocator, PositionAccuracy, PositionSource,
+    };
     use windows::Foundation::TimeSpan;
 
     let res = tokio::task::spawn_blocking(|| -> Result<Option<GeoLocation>, bool> {
@@ -98,7 +102,7 @@ async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
         };
         let _ = locator.SetDesiredAccuracy(PositionAccuracy::High);
 
-        let fetch_once = |max_age_secs: i64, timeout_secs: i64| -> Option<(f64, f64, f64)> {
+        let fetch_once = |max_age_secs: i64, timeout_secs: i64| -> Option<(f64, f64, f64, String)> {
             let max_age = TimeSpan {
                 Duration: max_age_secs * 10_000_000,
             };
@@ -113,8 +117,18 @@ async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
             let coord = pos.Coordinate().ok()?;
             let point = coord.Point().ok()?.Position().ok()?;
             let acc = coord.Accuracy().unwrap_or(500.0);
+            let pos_source = match coord.PositionSource() {
+                Ok(PositionSource::Satellite) => "satellite",
+                Ok(PositionSource::WiFi) => "wifi",
+                Ok(PositionSource::Cellular) => "cellular",
+                Ok(PositionSource::IPAddress) => "ip",
+                Ok(PositionSource::Default) => "default",
+                Ok(PositionSource::Obfuscated) => "obfuscated",
+                _ => "unknown",
+            }
+            .to_string();
             if point.Latitude.is_finite() && point.Longitude.is_finite() {
-                Some((point.Latitude, point.Longitude, acc))
+                Some((point.Latitude, point.Longitude, acc, pos_source))
             } else {
                 None
             }
@@ -122,9 +136,9 @@ async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
 
         let mut best = fetch_once(5, 8);
 
-        // If the first Windows Wi-Fi/GNSS fix is coarse (> 40m), give the OS 1.5s to refine
-        if let Some((_, _, first_acc)) = best {
-            if first_acc > 40.0 {
+        // If the first Windows Wi-Fi/GNSS fix is coarse (> 40m) and not an IP-only desktop, give OS 1.5s to refine
+        if let Some((_, _, first_acc, ref first_src)) = best {
+            if first_acc > 40.0 && first_src != "ip" {
                 std::thread::sleep(Duration::from_millis(1500));
                 if let Some(second) = fetch_once(0, 6) {
                     if second.2 < first_acc {
@@ -134,7 +148,7 @@ async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
             }
         }
 
-        Ok(best.map(|(lat, lng, acc)| GeoLocation {
+        Ok(best.map(|(lat, lng, acc, pos_src)| GeoLocation {
             latitude: (lat * 1_000_000.0).round() / 1_000_000.0,
             longitude: (lng * 1_000_000.0).round() / 1_000_000.0,
             label: Some("Windows Location Service".into()),
@@ -144,6 +158,7 @@ async fn detect_windows_location() -> Result<Option<GeoLocation>, bool> {
                 None
             },
             source: "winrt".into(),
+            position_source: Some(pos_src),
             denied: Some(false),
         }))
     })
@@ -267,6 +282,7 @@ pub async fn network_detect_location() -> AppResult<GeoLocation> {
                             label,
                             accuracy_meters: Some(15000.0),
                             source: "ip".into(),
+                            position_source: Some("ip".into()),
                             denied: Some(os_denied),
                         });
                     }
@@ -614,11 +630,13 @@ mod tests {
             label: Some("Windows Location Service".into()),
             accuracy_meters: Some(22.0),
             source: "winrt".into(),
+            position_source: Some("wifi".into()),
             denied: Some(false),
         };
         let json = serde_json::to_value(&loc).expect("GeoLocation should serialize");
         assert_eq!(json["accuracyMeters"], 22.0);
         assert_eq!(json["source"], "winrt");
+        assert_eq!(json["positionSource"], "wifi");
         assert_eq!(json["denied"], false);
     }
 }

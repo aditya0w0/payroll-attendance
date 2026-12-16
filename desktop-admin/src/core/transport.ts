@@ -48,6 +48,7 @@ export interface ITransport {
     label?: string | null;
     accuracyMeters?: number | null;
     source?: "corelocation" | "winrt" | "ip" | string;
+    positionSource?: string | null;
     denied?: boolean | null;
   }>;
   checkForUpdate(): Promise<UpdateInfo>;
@@ -205,6 +206,7 @@ export class TauriTransport implements ITransport {
     label?: string | null;
     accuracyMeters?: number | null;
     source?: "corelocation" | "winrt" | "ip" | string;
+    positionSource?: string | null;
     denied?: boolean | null;
   }> {
     try {
@@ -214,6 +216,7 @@ export class TauriTransport implements ITransport {
         label?: string | null;
         accuracyMeters?: number | null;
         source?: string;
+        positionSource?: string | null;
         denied?: boolean | null;
       }>("network_detect_location");
     } catch (err) {
