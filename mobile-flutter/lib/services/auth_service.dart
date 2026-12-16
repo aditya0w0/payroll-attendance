@@ -169,11 +169,13 @@ class AuthService {
     final details = e.details;
     if (details is Map) {
       final cls = details['exceptionClass']?.toString();
+      final fidoErr = details['fidoError']?.toString();
       final dom = details['domError']?.toString();
       final sdk = details['sdkInt']?.toString();
       final dev = details['device']?.toString();
       final gms = details['gmsStatus']?.toString();
       if (cls != null && cls.isNotEmpty) parts.add(cls);
+      if (fidoErr != null && fidoErr.isNotEmpty) parts.add('FIDO=$fidoErr');
       if (dom != null && dom.isNotEmpty) parts.add('DOM=$dom');
       if (sdk != null && sdk.isNotEmpty) parts.add('API $sdk${dev != null && dev.isNotEmpty ? ' $dev' : ''}');
       if (gms != null && gms.isNotEmpty) parts.add('GMS=$gms');
@@ -195,52 +197,40 @@ class AuthService {
     final rpId = ((rawOptions['rp'] as Map?)?['id'])?.toString();
     // Always enforce platform authenticator so Android binds to this phone / Google Password Manager
     // and never falls back to cross-platform ("Other device" / USB security key).
-    final attempts = <({bool platform, String uv})>[
-      (platform: true, uv: 'preferred'),
-      (platform: true, uv: 'required'),
-    ];
-
-    PlatformException? lastError;
-    for (final attempt in attempts) {
-      final payload = buildPasskeyCreationPayload(
-        rawOptions,
-        includePlatformAttachment: attempt.platform,
-        userVerification: attempt.uv,
+    // Native MainActivity automatically falls back from Jetpack CredentialManager (Tier 1)
+    // to direct GMS Fido2ApiClient (Tier 2) on OEM ROMs with broken AOSP CredentialManagerService.
+    final payload = buildPasskeyCreationPayload(
+      rawOptions,
+      includePlatformAttachment: true,
+      userVerification: 'required',
+    );
+    try {
+      final responseJson = await _nativePasskeyChannel.invokeMethod<String>(
+        'createPasskey',
+        {'requestJson': jsonEncode(payload)},
       );
-      try {
-        final responseJson = await _nativePasskeyChannel.invokeMethod<String>(
-          'createPasskey',
-          {'requestJson': jsonEncode(payload)},
-        );
-        if (responseJson == null || responseJson.isEmpty) {
-          throw ApiException(statusCode: 500, message: 'Respons Passkey dari Android kosong.');
-        }
-        return Map<String, dynamic>.from(jsonDecode(responseJson) as Map);
-      } on PlatformException catch (e) {
-        if (e.code == 'CANCELLED') {
-          throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
-        }
-        lastError = e;
-        if (e.code != 'NO_CREATE_OPTION') {
-          break;
-        }
+      if (responseJson == null || responseJson.isEmpty) {
+        throw ApiException(statusCode: 500, message: 'Respons Passkey dari Android kosong.');
       }
-    }
-
-    final err = lastError!;
-    final diag = formatNativeDiagnostics(err, rpId: rpId);
-    if (err.code == 'NO_CREATE_OPTION' || err.code == 'PROVIDER_CONFIG') {
+      return Map<String, dynamic>.from(jsonDecode(responseJson) as Map);
+    } on PlatformException catch (e) {
+      if (e.code == 'CANCELLED') {
+        throw ApiException(statusCode: 400, message: 'Pembuatan Passkey dibatalkan.');
+      }
+      final diag = formatNativeDiagnostics(e, rpId: rpId);
+      if (e.code == 'NO_CREATE_OPTION' || e.code == 'PROVIDER_CONFIG') {
+        throw ApiException(
+          statusCode: 400,
+          code: 'PASSKEY_NO_CREATE_OPTION',
+          message:
+              'Google Password Manager belum aktif sebagai layanan Passkey di HP ini. Ketuk Pengaturan lalu aktifkan kunci layar & layanan Google. [$diag]',
+        );
+      }
       throw ApiException(
         statusCode: 400,
-        code: 'PASSKEY_NO_CREATE_OPTION',
-        message:
-            'Google Password Manager belum aktif sebagai layanan Passkey di HP ini. Ketuk Pengaturan lalu pilih Google di Sandi, kunci sandi & akun (pastikan kunci layar aktif). [$diag]',
+        message: 'Gagal membuat Passkey: ${e.message ?? e.code} [$diag]',
       );
     }
-    throw ApiException(
-      statusCode: 400,
-      message: 'Gagal membuat Passkey: ${err.message ?? err.code} [$diag]',
-    );
   }
 
   /// Enrolls a native FIDO2 Passkey in Android Credential Manager / iOS Keychain
