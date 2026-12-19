@@ -7,13 +7,18 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. 1.0.0)"
+        description: "Release tag version (e.g. 1.0.7-beta.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.7-beta.1"
       notes:
         description: "Release notes for the Android Employee APK"
         required: false
         default: "AiraPay Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)"
+      prerelease:
+        description: "Mark as GitHub Pre-release (Beta) so stable mobile OTA ignores it"
+        type: boolean
+        required: false
+        default: false
 
 jobs:
   build-android:
@@ -23,16 +28,16 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Setup Java 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
 
@@ -65,7 +70,7 @@ jobs:
           EOF
 
       - name: Cache Gradle packages
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.gradle/caches
@@ -102,6 +107,9 @@ jobs:
         working-directory: mobile-flutter
         run: |
           flutter build apk --release \
+            --target-platform android-arm64 \
+            --obfuscate \
+            --split-debug-info=build/app/outputs/symbols \
             --dart-define=API_BASE_URL=https://airapay-app.vercel.app
 
       - name: Rename and checksum APK
@@ -125,7 +133,7 @@ jobs:
           echo "apk_name=${APK_NAME}" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: airapay-employee-android-${{ steps.pkg.outputs.version }}
           path: release-apk/*
@@ -138,6 +146,7 @@ jobs:
           MIRROR_TOKEN: ${{ secrets.RELEASES_PAT }}
           RELEASE_TAG: ${{ steps.pkg.outputs.tag }}
           RELEASE_VERSION: ${{ steps.pkg.outputs.version }}
+          IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
           RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)' }}
         run: |
           node -e '
@@ -145,6 +154,7 @@ jobs:
           const path = require("path");
           const tag = process.env.RELEASE_TAG;
           const version = process.env.RELEASE_VERSION;
+          const isPrerelease = process.env.IS_PRERELEASE === "true" || version.includes("-");
           const notes = process.env.RELEASE_NOTES;
           const dir = path.resolve("release-apk");
           const files = fs.readdirSync(dir).map((name) => ({
@@ -182,7 +192,7 @@ jobs:
                   name: `AiraPay Employee Android v${version}`,
                   body: notes,
                   draft: false,
-                  prerelease: false,
+                  prerelease: isPrerelease,
                   make_latest: "false",
                 }),
               });

@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { requireTenantPermission } from "@/lib/rbac";
 
 const createAdjSchema = z.object({
   year: z.number().int().min(2000).max(2100),
@@ -20,10 +20,14 @@ const createAdjSchema = z.object({
 export const dynamic = "force-dynamic";
 
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "PAYROLL_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -117,10 +121,14 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "PAYROLL_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   const { searchParams } = new URL(req.url);
   const id = (searchParams.get("id") || "").trim();

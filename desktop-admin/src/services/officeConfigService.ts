@@ -55,7 +55,8 @@ export class OfficeConfigService {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    denied?: boolean | null;
   }> {
     return this.transport.detectLocation();
   }

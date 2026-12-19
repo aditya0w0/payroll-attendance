@@ -5,8 +5,12 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { requireOwnerOrgId } from "@/lib/tenant";
 import { issueEmployeePairingCode } from "@/lib/pairing-code";
+import {
+  checkEmployeeSeatQuota,
+  requireBranchAccess,
+  requireTenantPermission,
+} from "@/lib/rbac";
 
 const createEmployeeSchema = z.object({
   fullName: z.string().min(2, "Full name must be at least 2 characters"),
@@ -17,25 +21,41 @@ const createEmployeeSchema = z.object({
   dailySalary: z
     .number()
     .int()
-    .positive("Daily salary must be a positive integer in IDR")
-    .max(50_000_000, "Daily salary exceeds maximum allowed limit"),
+    .min(0, "Daily salary must be a non-negative integer in IDR")
+    .max(50_000_000, "Daily salary exceeds maximum allowed limit")
+    .default(100_000),
   shiftId: z.string().min(1, "Shift must be selected"),
   employmentStatus: z.enum(["PERMANENT", "CONTRACT", "PROBATION"]).default("PERMANENT"),
   position: z.string().trim().max(60).nullable().optional(),
   bankAccount: z.string().trim().max(80).nullable().optional(),
+  branchId: z.string().trim().min(1).nullable().optional(),
 });
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
+  const auth = await requireTenantPermission(req, "EMPLOYEES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const orgId = access.organizationId;
+
+  const { searchParams } = new URL(req.url);
+  const requestedBranchId = searchParams.get("branchId");
+  if (requestedBranchId) {
+    const bc = requireBranchAccess(access, requestedBranchId);
+    if (!bc.ok) return bc.response;
   }
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const branchFilter = requestedBranchId
+    ? { branchId: requestedBranchId }
+    : access.branchIds !== null
+      ? { branchId: { in: access.branchIds } }
+      : {};
+
   const employees = await prisma.employeeProfile.findMany({
-    where: { organizationId: orgId },
+    where: { organizationId: orgId, ...branchFilter },
     include: {
       user: {
         select: {
@@ -44,7 +64,17 @@ export async function GET(req: NextRequest) {
           username: true,
           status: true,
           createdAt: true,
-          deviceRegistration: true,
+          deviceRegistration: {
+            select: {
+              id: true,
+              deviceName: true,
+              platform: true,
+              isActive: true,
+              status: true,
+              assuranceTier: true,
+              lastSeenAt: true,
+            },
+          },
         },
       },
       shift: {
@@ -64,10 +94,12 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "EMPLOYEES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = { user: { id: access.userId, username: access.username, organizationId: access.organizationId } };
 
   try {
     const body = await req.json().catch(() => null);
@@ -90,11 +122,31 @@ export async function POST(req: NextRequest) {
       employmentStatus,
       position,
       bankAccount,
+      branchId: requestedBranchId,
     } = result.data;
 
-    const orgId = await requireOwnerOrgId(current.user);
-    if (!orgId) {
-      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    const orgId = access.organizationId;
+
+    // Enforce license status + maxEmployees seat quota
+    const seatCheck = await checkEmployeeSeatQuota(orgId);
+    if (!seatCheck.ok) return seatCheck.response;
+
+    const resolvedBranchId =
+      requestedBranchId ?? (access.branchIds && access.branchIds.length === 1 ? access.branchIds[0] : null);
+    if (resolvedBranchId) {
+      const bc = requireBranchAccess(access, resolvedBranchId);
+      if (!bc.ok) return bc.response;
+      if (typeof prisma.branch?.findFirst === "function") {
+        const validBranch = await prisma.branch.findFirst({
+          where: { id: resolvedBranchId, organizationId: orgId },
+          select: { id: true },
+        });
+        if (!validBranch) {
+          return NextResponse.json({ error: "Selected branch not found in workspace" }, { status: 404 });
+        }
+      }
+    } else if (access.branchIds !== null) {
+      return NextResponse.json({ error: "Branch selection is required for branch-scoped managers" }, { status: 400 });
     }
 
     const suffix = crypto.randomBytes(3).toString("hex");
@@ -108,20 +160,14 @@ export async function POST(req: NextRequest) {
     const employeeId = result.data.employeeId?.trim() || `EMP-${suffix.toUpperCase()}`;
     const username = result.data.username?.trim().toLowerCase() || `${slugBase}.${suffix}`;
     const email = result.data.email?.trim().toLowerCase() || `${username}@employee.airapay.internal`;
-    const initialPassword =
-      result.data.initialPassword || crypto.randomBytes(24).toString("base64url");
+    const explicitPassword = result.data.initialPassword;
 
-    // Verify shiftId belongs to caller's tenant (prevents cross-tenant FK binding)
-    const validShift = await prisma.shift.findFirst({
-      where: { id: shiftId, organizationId: orgId },
-      select: { id: true },
-    });
-    if (!validShift) {
-      return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
-    }
-
-    // Check existing email or username globally, and employeeId scoped to this organization
-    const [existingAccount, existingTenantCode] = await Promise.all([
+    // Parallelize shift ownership verification + uniqueness checks in 1 DB wave
+    const [validShift, existingAccount, existingTenantCode] = await Promise.all([
+      prisma.shift.findFirst({
+        where: { id: shiftId, organizationId: orgId },
+        select: { id: true },
+      }),
       prisma.user.findFirst({
         where: {
           OR: [
@@ -140,6 +186,10 @@ export async function POST(req: NextRequest) {
       }),
     ]);
 
+    if (!validShift) {
+      return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
+    }
+
     if (existingAccount || existingTenantCode) {
       return NextResponse.json(
         { error: "An employee with this email, username, or Employee ID already exists." },
@@ -147,7 +197,9 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const passwordHash = await bcrypt.hash(initialPassword, 10);
+    const passwordHash = explicitPassword
+      ? await bcrypt.hash(explicitPassword, 10)
+      : "$2a$10$passwordless.device.bound.placeholder.hash.disabled.x";
 
     const { newEmployee, pairingCode } = await prisma.$transaction(async (tx) => {
       const user = await tx.user.create({
@@ -161,6 +213,7 @@ export async function POST(req: NextRequest) {
           employeeProfile: {
             create: {
               organizationId: orgId,
+              branchId: resolvedBranchId,
               fullName,
               employeeId,
               position: position || null,

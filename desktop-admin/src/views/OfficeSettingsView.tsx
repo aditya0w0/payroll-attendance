@@ -8,9 +8,9 @@ import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
-import { Badge } from "@/components/hig/Badge";
 import { ToggleSwitch } from "@/components/hig/ToggleSwitch";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
+import { Field, Input, SettingRow } from "@/components/hig/Field";
 import { MapLocationPicker } from "@/components/hig/MapLocationPicker";
 
 interface OfficeFormDraft {
@@ -290,8 +290,8 @@ export function OfficeSettingsView({
           officeName={storeLabel}
           searchPlaceholder={
             isId
-              ? "Cari alamat toko atau nama gedung..."
-              : "Search store address or landmark..."
+              ? "Cari alamat, Plus Code (3MC5+X7), atau koordinat Google Maps..."
+              : "Search address, Google Plus Code (3MC5+X7), or coordinates..."
           }
           searchButtonLabel={isId ? "Cari & Kunci" : "Search & Lock"}
           radiusBadgePrefix={isId ? "Radius Aktif:" : "Active Radius:"}
@@ -307,10 +307,10 @@ export function OfficeSettingsView({
         {/* Interactive Geofence Radius Slider */}
         <div className="space-y-2.5 pt-1">
           <div className="flex items-center justify-between gap-2">
-            <label className="text-[13.5px] font-semibold text-[var(--hig-text)]">
+            <label className="text-[13.5px] font-semibold text-ink">
               {isId ? "Radius Geofence GPS" : "GPS Geofence Radius"}
             </label>
-            <span className="text-[14px] font-semibold text-[var(--hig-accent)] tabular-nums">
+            <span className="text-[14px] font-semibold text-accent tabular-nums">
               {parsedRadius} m
             </span>
           </div>
@@ -323,7 +323,7 @@ export function OfficeSettingsView({
             onChange={(e) => updateAndAutoSave({ radiusMeters: e.target.value }, false)}
             className="hig-slider"
           />
-          <div className="flex items-center justify-between text-[11.5px] text-[var(--hig-text-tertiary)] tabular-nums">
+          <div className="flex items-center justify-between text-[11.5px] text-subtle tabular-nums">
             <span>{isId ? "25m (Ketat)" : "25m (Strict)"}</span>
             <span>{isId ? "50m (Rekomendasi Toko)" : "50m (Recommended)"}</span>
             <span>120m</span>
@@ -332,41 +332,33 @@ export function OfficeSettingsView({
         </div>
 
         {/* Tenant Name, Location & Optional Fine-Tuning Coordinates */}
-        <div className="pt-3.5 border-t border-[var(--hig-separator)] space-y-3">
+        <div className="pt-3.5 border-t border-separator space-y-3">
           <div className="flex flex-wrap items-end justify-between gap-3">
             <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-[260px]">
-              <div>
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)] mb-1">
-                  {isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}
-                </label>
-                <input
-                  className="hig-input"
+              <Field label={isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}>
+                <Input
                   value={draft.tenantName}
                   onChange={(e) => updateAndAutoSave({ tenantName: e.target.value }, false)}
-                  placeholder="Kopi Senja"
+                  placeholder={isId ? "Nama bisnis Anda" : "Your business name"}
                 />
-              </div>
-              <div>
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)] mb-1">
-                  {isId ? "Lokasi / Cabang" : "Branch / Location"}
-                </label>
-                <input
-                  className="hig-input"
+              </Field>
+              <Field label={isId ? "Lokasi / Cabang" : "Branch / Location"}>
+                <Input
                   value={draft.locationLabel}
                   onChange={(e) => updateAndAutoSave({ locationLabel: e.target.value }, false)}
-                  placeholder={isId ? "Kemang" : "Downtown"}
+                  placeholder={isId ? "Nama cabang atau area" : "Branch or area"}
                 />
-              </div>
+              </Field>
             </div>
             <div className="flex items-center gap-3 shrink-0">
               {saveState === "saving" && (
-                <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--hig-text-secondary)]">
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-muted">
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
                   <span>{isId ? "Menyimpan..." : "Saving..."}</span>
                 </span>
               )}
               {saveState === "saved" && (
-                <span className="inline-flex items-center gap-1.5 text-[12px] text-[var(--hig-green)] font-medium">
+                <span className="inline-flex items-center gap-1.5 text-[12px] text-success font-medium">
                   <Check className="w-3.5 h-3.5" />
                   <span>{isId ? "Tersimpan" : "Saved"}</span>
                 </span>
@@ -394,162 +386,128 @@ export function OfficeSettingsView({
 
           {showAdvancedCoords && (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-1">
-              <div>
-                <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
-                  {t.office.latitude}
-                </label>
-                <input
-                  className="hig-input tabular-nums"
+              <Field label={t.office.latitude}>
+                <Input
+                  className="tabular-nums"
                   type="number"
                   step="any"
                   value={draft.latitude}
                   onChange={(e) => updateAndAutoSave({ latitude: e.target.value }, false)}
                 />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
-                  {t.office.longitude}
-                </label>
-                <input
-                  className="hig-input tabular-nums"
+              </Field>
+              <Field label={t.office.longitude}>
+                <Input
+                  className="tabular-nums"
                   type="number"
                   step="any"
                   value={draft.longitude}
                   onChange={(e) => updateAndAutoSave({ longitude: e.target.value }, false)}
                 />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
-                  {t.office.maxGpsAccuracy}
-                </label>
-                <input
-                  className="hig-input tabular-nums"
+              </Field>
+              <Field label={t.office.maxGpsAccuracy}>
+                <Input
+                  className="tabular-nums"
                   type="number"
                   value={draft.maxGpsAccuracy}
                   onChange={(e) => updateAndAutoSave({ maxGpsAccuracy: e.target.value }, false)}
                 />
-              </div>
-              <div>
-                <label className="block text-[11.5px] font-medium text-[var(--hig-text-secondary)] mb-1">
-                  {t.office.publicIp}
-                </label>
-                <input
-                  className="hig-input tabular-nums"
+              </Field>
+              <Field label={t.office.publicIp}>
+                <Input
+                  className="tabular-nums"
                   value={draft.officePublicIp}
                   onChange={(e) => updateAndAutoSave({ officePublicIp: e.target.value }, false)}
                   placeholder="203.0.113.10"
                 />
-              </div>
+              </Field>
             </div>
           )}
         </div>
       </Card>
 
       {/* Grouped Native macOS Settings Card (All Toggles Auto-Save Immediately) */}
-      <Card padding="none" className="divide-y divide-[var(--hig-separator)]">
-        {/* Row 1: Enforce GPS Geofence */}
-        <div className="px-5 py-4 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-semibold text-[var(--hig-text)]">
-              {isId ? "Wajib di Dalam Radius GPS" : t.office.enforceGeofence}
-            </div>
-            <p className="text-[12.5px] text-[var(--hig-text-secondary)] mt-0.5 leading-relaxed">
-              {isId
-                ? `Tolak absensi jika posisi HP di luar radius ${parsedRadius}m atau terdeteksi Fake GPS.`
-                : `Reject attendance if phone GPS is outside ${parsedRadius}m radius or Fake GPS is detected.`}
-            </p>
-          </div>
-          <div className="shrink-0">
+      <Card padding="none" className="divide-y divide-separator">
+        <SettingRow
+          title={isId ? "Wajib di Dalam Radius GPS" : t.office.enforceGeofence}
+          description={
+            isId
+              ? `Batas jarak maksimal ${parsedRadius}m dari titik kantor.`
+              : `Must be within ${parsedRadius}m of the office pin.`
+          }
+          action={
             <ToggleSwitch
+              label={isId ? "Wajib di Dalam Radius GPS" : t.office.enforceGeofence}
               checked={draft.enforceGeofence}
               onChange={(checked) => updateAndAutoSave({ enforceGeofence: checked }, true)}
             />
-          </div>
-        </div>
+          }
+        />
 
-        {/* Row 2: Enforce Office Wi-Fi */}
-        <div className="px-5 py-4 flex items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="text-[13.5px] font-semibold text-[var(--hig-text)]">
-              {isId ? "Wajib Wi-Fi Kantor" : t.office.enforceWifi}
-            </div>
-            <p className="text-[12.5px] text-[var(--hig-text-secondary)] mt-0.5 leading-relaxed">
-              {isId
-                ? `Karyawan harus terhubung ke jaringan Wi-Fi ${storeLabel} saat memindai QR.`
-                : `Employees must be connected to ${storeLabel}'s office Wi-Fi when scanning QR.`}
-            </p>
-          </div>
-          <div className="shrink-0">
+        <SettingRow
+          title={isId ? "Wajib Wi-Fi Kantor" : t.office.enforceWifi}
+          description={
+            isId
+              ? `Hanya izinkan presensi dari jaringan Wi-Fi ${storeLabel}.`
+              : `Require ${storeLabel} Wi-Fi when scanning.`
+          }
+          action={
             <ToggleSwitch
+              label={isId ? "Wajib Wi-Fi Kantor" : t.office.enforceWifi}
               checked={draft.enforceWifiIp}
               onChange={(checked) => updateAndAutoSave({ enforceWifiIp: checked }, true)}
             />
-          </div>
-        </div>
+          }
+        />
 
-        {/* Row 3: Auto-Sync Dynamic Public IP */}
-        <div className="px-5 py-4 flex flex-wrap sm:flex-nowrap items-center justify-between gap-4">
-          <div className="min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[13.5px] font-semibold text-[var(--hig-text)]">
-                {isId ? "Auto-Sync IP Publik Dinamis" : "Auto-Sync Dynamic Public IP"}
-              </span>
-              <Badge tone={draft.autoSyncIp ? "green" : "neutral"}>
-                {draft.autoSyncIp ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
-              </Badge>
-            </div>
-            <p className="text-[12.5px] text-[var(--hig-text-secondary)] mt-0.5 tabular-nums">
-              {isId ? "IP Tersinkron:" : "Synced IP:"}{" "}
-              <strong className="font-semibold text-[var(--hig-text)]">
-                {draft.officePublicIp || (isId ? "Belum terdeteksi" : "Not detected")}
-              </strong>
-              {lastSyncedAt && (
-                <span>
-                  {" "}
-                  · {isId ? "Diperbarui:" : "Updated:"} {lastSyncedAt} WIB
-                </span>
-              )}
-            </p>
-          </div>
+        <SettingRow
+          className="flex-wrap sm:flex-nowrap"
+          title={isId ? "Auto-Sync IP Publik" : "Auto-Sync Public IP"}
+          description={
+            <span className="tabular-nums">
+              {draft.officePublicIp || (isId ? "Belum terdeteksi" : "Not detected")}
+              {lastSyncedAt && <span> · {lastSyncedAt}</span>}
+            </span>
+          }
+          action={
+            <>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                className="whitespace-nowrap shrink-0"
+                loading={detectingIp}
+                onClick={() => void handleDetectIp()}
+              >
+                <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>{isId ? "Perbarui IP" : t.office.detectIp}</span>
+              </Button>
+              <ToggleSwitch
+                label={isId ? "Auto-Sync IP Publik" : "Auto-Sync Public IP"}
+                checked={draft.autoSyncIp}
+                onChange={handleToggleAutoSync}
+              />
+            </>
+          }
+        />
 
-          <div className="flex items-center gap-3 shrink-0">
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              className="whitespace-nowrap shrink-0"
-              loading={detectingIp}
-              onClick={() => void handleDetectIp()}
-            >
-              <RefreshCw className="w-3.5 h-3.5" />
-              <span>{isId ? "Perbarui IP" : t.office.detectIp}</span>
-            </Button>
-            <ToggleSwitch checked={draft.autoSyncIp} onChange={handleToggleAutoSync} />
-          </div>
-        </div>
-
-        {/* Row 4: Native Wi-Fi Hardware BSSID Fallback + LAN Detection */}
+        {/* Row 4: Router Wi-Fi BSSID Fallback */}
         <div className="px-5 py-4 space-y-3">
           <div className="flex flex-wrap sm:flex-nowrap items-start justify-between gap-4">
             <div className="min-w-0">
               <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[13.5px] font-semibold text-[var(--hig-text)]">
-                  {isId
-                    ? "Fallback BSSID Wi-Fi Hardware (Aplikasi Native)"
-                    : "Native Wi-Fi Hardware BSSID Fallback"}
+                <span className="text-[13.5px] font-semibold text-ink">
+                  {isId ? "Cadangan BSSID Router Wi-Fi" : "Wi-Fi Router BSSID Fallback"}
                 </span>
-                <Badge tone={draft.allowBssidFallback ? "green" : "neutral"}>
-                  {draft.allowBssidFallback ? (isId ? "Aktif" : "Active") : isId ? "Nonaktif" : "Off"}
-                </Badge>
               </div>
-              <p className="text-[12.5px] text-[var(--hig-text-secondary)] mt-0.5 leading-relaxed">
+              <p className="text-[12.5px] text-muted mt-0.5">
                 {isId
-                  ? "Jika IP publik ISP berubah saat router restart, aplikasi native Flutter tetap mengizinkan presensi apabila MAC BSSID router Wi-Fi cocok (pisahkan koma untuk 2.4G/5G/Mesh)."
-                  : "If your dynamic ISP IP rotates after a router reboot, the native Flutter app still verifies attendance when the Wi-Fi AP hardware BSSID matches (comma-separated for 2.4G/5G/Mesh)."}
+                  ? "Tetap verifikasi Wi-Fi kantor saat IP router berubah. Pisahkan beberapa BSSID dengan koma."
+                  : "Keep verifying office Wi-Fi when router IP changes. Separate multiple BSSIDs with commas."}
               </p>
             </div>
             <div className="shrink-0">
               <ToggleSwitch
+                label={isId ? "Cadangan BSSID Router Wi-Fi" : "Wi-Fi Router BSSID Fallback"}
                 checked={draft.allowBssidFallback}
                 onChange={(checked) => updateAndAutoSave({ allowBssidFallback: checked }, true)}
               />
@@ -557,13 +515,13 @@ export function OfficeSettingsView({
           </div>
 
           {localNet && (
-            <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-[var(--hig-text-secondary)] bg-[var(--hig-surface-subtle)] border border-[var(--hig-separator)] rounded-lg px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted bg-surface-alt border border-separator rounded-lg px-3 py-2">
               {localNet.connectionType === "wifi" ? (
-                <Wifi className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
+                <Wifi className="w-3.5 h-3.5 text-accent shrink-0" />
               ) : (
-                <Network className="w-3.5 h-3.5 text-[var(--hig-accent)] shrink-0" />
+                <Network className="w-3.5 h-3.5 text-accent shrink-0" />
               )}
-              <span className="font-medium text-[var(--hig-text)]">
+              <span className="font-medium text-ink">
                 {localNet.connectionType === "wifi"
                   ? isId
                     ? "Wi-Fi Terhubung"

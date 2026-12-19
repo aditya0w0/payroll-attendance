@@ -156,6 +156,8 @@ function renderPayslipPage(doc: jsPDF, item: PayrollSummaryItem, meta: PayslipMe
     ? isId
       ? "FINAL - TERKUNCI"
       : "FINALIZED"
+    : isId
+    ? "PRATINJAU"
     : "LIVE PREVIEW";
   const pillW = 38;
   const pillX = pageW - margin - pillW;

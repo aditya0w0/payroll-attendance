@@ -1,12 +1,18 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import type { AttendanceRecordItem, AttendanceStatus } from "@/domain/models";
+import {
+  isAttendancePendingApproval,
+  isAttendanceRejected,
+  type AttendanceRecordItem,
+  type AttendanceStatus,
+} from "@/domain/models";
 import { attendanceService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
-import { formatIdr, formatTime } from "@/i18n";
+import { cleanShiftName, formatDurationMinutes, formatIdr, formatShortDate, formatTime } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge, type BadgeTone } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
@@ -15,13 +21,13 @@ import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
 import { MacDatePicker } from "@/components/hig/MacDatePicker";
 
 const AVATAR_BG = [
-  "bg-[#0071E3]",
-  "bg-[#FF9500]",
-  "bg-[#34C759]",
-  "bg-[#5856D6]",
-  "bg-[#AF52DE]",
-  "bg-[#FF2D55]",
-  "bg-[#00C7BE]",
+  "bg-[#0062C4]",
+  "bg-[#A65100]",
+  "bg-[#167934]",
+  "bg-[#4946B5]",
+  "bg-[#8934B5]",
+  "bg-[#C5221F]",
+  "bg-[#0E7490]",
 ];
 
 function avatarColor(name: string): string {
@@ -36,7 +42,45 @@ function initialsOf(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
-export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
+function getTodayJakartaDateStr(): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Jakarta",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+}
+
+function isoToJakartaHHMM(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const dt = new Date(iso);
+  if (Number.isNaN(dt.getTime())) return "";
+  return dt.toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  });
+}
+
+function jakartaDateTimeToIso(shiftDate: string, hhmm: string): string | undefined {
+  const clean = hhmm.trim();
+  if (!clean) return undefined;
+  if (/^\d{2}:\d{2}$/.test(clean) && /^\d{4}-\d{2}-\d{2}$/.test(shiftDate)) {
+    return `${shiftDate}T${clean}:00+07:00`;
+  }
+  return clean;
+}
+
+export function AttendanceView({
+  refreshSignal,
+  isActive = true,
+  onResolved,
+}: {
+  refreshSignal: number;
+  isActive?: boolean;
+  onResolved?: () => void;
+}) {
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
   const isId = locale === "id";
@@ -58,10 +102,13 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
   const loadSeqRef = React.useRef(0);
   const resolvingIdsRef = React.useRef<Set<string>>(new Set());
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (opts?: { silent?: boolean }) => {
+    const silent = opts?.silent === true;
     const reqId = ++loadSeqRef.current;
-    setLoading(true);
-    setError(null);
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const list = await attendanceService.list({
         shiftDate: shiftDate || undefined,
@@ -71,33 +118,58 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
       setRecords(list);
     } catch (err) {
       if (reqId !== loadSeqRef.current) return;
-      setError(DomainError.fromUnknown(err).message);
+      if (!silent) setError(DomainError.fromUnknown(err).message);
     } finally {
-      if (reqId === loadSeqRef.current) {
+      if (reqId === loadSeqRef.current && !silent) {
         setLoading(false);
       }
     }
   }, [shiftDate, statusFilter]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load, refreshSignal]);
 
+  // Live silent refresh every 30s and on window focus ONLY when this tab is active and visible
+  useEffect(() => {
+    if (!isActive) return;
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void load({ silent: true });
+    }, 30_000);
+    const onFocus = () => {
+      if (!document.hidden) void load({ silent: true });
+    };
+    window.addEventListener("focus", onFocus);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+    };
+  }, [load, isActive]);
+
+  const todayJakarta = getTodayJakartaDateStr();
+
   const pendingApprovals = useMemo(
-    () =>
-      records.filter(
-        (r) => r.status === "EXCEPTION" || (r.status === "CHECKED_IN" && !r.checkOutTime)
-      ),
-    [records]
+    () => records.filter((r) => isAttendancePendingApproval(r, todayJakarta)),
+    [records, todayJakarta]
   );
 
-  const openCorrect = (rec: AttendanceRecordItem) => {
+  const openCorrect = (
+    rec: AttendanceRecordItem,
+    overrides?: { status?: AttendanceStatus; checkOutTime?: string; earlyApproved?: boolean }
+  ) => {
     setCorrecting(rec);
-    setCheckInTime(rec.checkInTime);
-    setCheckOutTime(rec.checkOutTime ?? "");
-    setStatus(rec.status);
-    setEarlyApproved(false);
+    setCheckInTime(isoToJakartaHHMM(rec.checkInTime));
+    setCheckOutTime(overrides?.checkOutTime ?? isoToJakartaHHMM(rec.checkOutTime));
+    setStatus(overrides?.status ?? rec.status);
+    setEarlyApproved(overrides?.earlyApproved ?? Boolean(rec.earlyCheckOutApproved));
     setReason("");
+  };
+
+  const addCalendarDay = (isoDate: string): string => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+    if (!m) return isoDate;
+    const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + 1));
+    return d.toISOString().slice(0, 10);
   };
 
   const handleCorrect = async (e: React.FormEvent) => {
@@ -105,10 +177,14 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
     if (!correcting) return;
     setSubmitting(true);
     try {
+      const outDate =
+        checkInTime && checkOutTime && checkOutTime < checkInTime
+          ? addCalendarDay(correcting.shiftDate)
+          : correcting.shiftDate;
       await attendanceService.correct({
         recordId: correcting.id,
-        checkInTime: checkInTime.trim() || undefined,
-        checkOutTime: checkOutTime.trim() || undefined,
+        checkInTime: jakartaDateTimeToIso(correcting.shiftDate, checkInTime),
+        checkOutTime: jakartaDateTimeToIso(outDate, checkOutTime),
         status,
         earlyCheckOutApproved: earlyApproved,
         correctionReason: reason.trim(),
@@ -116,6 +192,7 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
       setCorrecting(null);
       showToast(t.attendance.correctedSuccess, "success");
       await load();
+      onResolved?.();
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -124,19 +201,32 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
   };
 
   const quickResolve = async (rec: AttendanceRecordItem, approve: boolean) => {
+    if (approve && !rec.checkOutTime) {
+      openCorrect(rec, {
+        status: rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED",
+        checkOutTime: rec.shift.endTime || "17:00",
+        earlyApproved: true,
+      });
+      return;
+    }
     if (resolvingIdsRef.current.has(rec.id)) return;
     resolvingIdsRef.current.add(rec.id);
     try {
       await attendanceService.correct({
         recordId: rec.id,
-        status: approve ? "COMPLETED" : "EXCEPTION",
+        status: approve ? (rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED") : "REJECTED",
         earlyCheckOutApproved: approve,
         correctionReason: approve
-          ? "Owner approved attendance exception from desktop console"
+          ? isId
+            ? "Disetujui oleh Owner dari konsol desktop"
+            : "Owner approved attendance exception from desktop console"
+          : isId
+          ? "Ditolak oleh Owner dari konsol desktop"
           : "Owner rejected attendance exception from desktop console",
       });
       showToast(t.attendance.correctedSuccess, "success");
       await load();
+      onResolved?.();
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -150,12 +240,18 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
     }
     if (rec.status === "LATE_COMPLETED") {
       return {
-        label: `${isId ? "Telat" : "Late"} ${rec.lateMinutes}m`,
+        label: `${isId ? "Telat" : "Late"} ${formatDurationMinutes(rec.lateMinutes, locale)}`,
         tone: "orange",
       };
     }
     if (rec.status === "CHECKED_IN" && !rec.checkOutTime) {
-      return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "purple" };
+      if (rec.shiftDate < todayJakarta) {
+        return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "orange" };
+      }
+      return { label: isId ? "Sedang Bekerja" : "Working", tone: "blue" };
+    }
+    if (isAttendanceRejected(rec)) {
+      return { label: isId ? "Ditolak" : "Rejected", tone: "red" };
     }
     return { label: isId ? "Perlu Tinjauan" : "Exception", tone: "red" };
   };
@@ -208,62 +304,62 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
           ) : records.length === 0 ? (
             <EmptyState title={t.app.noData} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                    <th className="py-3 px-5">{isId ? "Karyawan" : "Employee"}</th>
-                    <th className="py-3 px-4">{isId ? "Jam Masuk" : "Check In"}</th>
-                    <th className="py-3 px-4">{isId ? "Jam Pulang" : "Check Out"}</th>
-                    <th className="py-3 px-4">{t.app.status}</th>
-                    <th className="py-3 px-4">{isId ? "Potongan" : "Deduction"}</th>
-                    <th className="py-3 px-5 text-right">{t.app.actions}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                  {records.map((rec) => {
-                    const badge = getStatusPresentation(rec);
-                    return (
-                      <tr key={rec.id} className="hover:bg-[var(--hig-surface-alt)]">
-                        <td className="py-3.5 px-5">
-                          <div className="font-semibold">{rec.employee.fullName}</div>
-                          <div className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
-                            {rec.shift.name} · {rec.shiftDate}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums font-medium">
-                          {formatTime(rec.checkInTime, locale)}
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums font-medium">
-                          {rec.checkOutTime ? (
-                            formatTime(rec.checkOutTime, locale)
-                          ) : (
-                            <span className="text-[var(--hig-red)]">—</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <Badge tone={badge.tone}>{badge.label}</Badge>
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums font-semibold">
-                          {rec.lateDeduction > 0 ? (
-                            <span className="text-[var(--hig-red)]">
-                              -{formatIdr(rec.lateDeduction)}
-                            </span>
-                          ) : (
-                            <span className="text-[var(--hig-text-secondary)]">Rp0</span>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-5 text-right">
-                          <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
-                            {t.attendance.correctButton}
-                          </Button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{isId ? "Karyawan" : "Employee"}</TableHead>
+                  <TableHead>{isId ? "Jam Masuk" : "Check In"}</TableHead>
+                  <TableHead>{isId ? "Jam Pulang" : "Check Out"}</TableHead>
+                  <TableHead>{t.app.status}</TableHead>
+                  <TableHead>{isId ? "Potongan" : "Deduction"}</TableHead>
+                  <TableHead className="text-right">{t.app.actions}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {records.map((rec) => {
+                  const badge = getStatusPresentation(rec);
+                  return (
+                    <TableRow key={rec.id}>
+                      <TableCell>
+                        <div className="font-semibold">{rec.employee.fullName}</div>
+                        <div className="text-[11px] text-muted tabular-nums">
+                          {cleanShiftName(rec.shift.name)} · {formatShortDate(rec.shiftDate, locale)}
+                        </div>
+                      </TableCell>
+                      <TableCell className="tabular-nums font-medium">
+                        {formatTime(rec.checkInTime, locale)}
+                      </TableCell>
+                      <TableCell className="tabular-nums font-medium">
+                        {rec.checkOutTime ? (
+                          formatTime(rec.checkOutTime, locale)
+                        ) : rec.shiftDate < todayJakarta ? (
+                          <span className="text-danger">-</span>
+                        ) : (
+                          <span className="text-muted">-</span>
+                        )}
+                      </TableCell>
+                      <TableCell>
+                        <Badge tone={badge.tone}>{badge.label}</Badge>
+                      </TableCell>
+                      <TableCell className="tabular-nums font-semibold">
+                        {rec.status === "CHECKED_IN" ? (
+                          <span className="text-muted">-</span>
+                        ) : rec.lateDeduction > 0 ? (
+                          <span className="text-danger">-{formatIdr(rec.lateDeduction)}</span>
+                        ) : (
+                          <span className="text-muted">{formatIdr(0)}</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
+                          {t.attendance.correctButton}
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           )}
         </Card>
       ) : pendingApprovals.length === 0 ? (
@@ -298,17 +394,17 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-[14px] font-semibold">{rec.employee.fullName}</span>
                       <Badge tone={badge.tone}>{badge.label}</Badge>
-                      <span className="text-[11px] text-[var(--hig-text-secondary)] tabular-nums">
+                      <span className="text-[11px] text-muted tabular-nums">
                         {rec.shiftDate} · {formatTime(rec.checkInTime, locale)}
                       </span>
                     </div>
-                    <p className="text-[12px] text-[var(--hig-text-secondary)]">
+                    <p className="text-[12px] text-muted">
                       {rec.manualCorrectionNote ||
                         (isId
                           ? "Memerlukan verifikasi jam pulang atau pengecualian shift dari pemilik."
                           : "Requires Owner review for shift exception or missing check-out.")}
                     </p>
-                    <div className="text-[12px] font-semibold text-[var(--hig-accent)] tabular-nums">
+                    <div className="text-[12px] font-semibold text-accent tabular-nums">
                       {isId ? "Dampak:" : "Impact:"} {formatIdr(rec.dailySalarySnapshot)}
                     </div>
                   </div>
@@ -325,7 +421,7 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
                   <button
                     type="button"
                     onClick={() => void quickResolve(rec, true)}
-                    className="h-8 px-3.5 rounded-[8px] bg-[var(--hig-green)] hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
+                    className="h-8 px-3.5 rounded-[8px] bg-success hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
                   >
                     {isId ? "Setujui" : "Approve"}
                   </button>
@@ -352,26 +448,30 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
           </>
         }
       >
-        <form id="correct-att-form" onSubmit={handleCorrect} className="space-y-3">
-          <div>
-            <label className="block text-[12px] font-medium mb-1">
-              {t.attendance.checkInTime}
-            </label>
-            <input
-              className="hig-input font-mono text-[12px]"
-              value={checkInTime}
-              onChange={(e) => setCheckInTime(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="block text-[12px] font-medium mb-1">
-              {t.attendance.checkOutTime}
-            </label>
-            <input
-              className="hig-input font-mono text-[12px]"
-              value={checkOutTime}
-              onChange={(e) => setCheckOutTime(e.target.value)}
-            />
+        <form id="correct-att-form" onSubmit={handleCorrect} className="space-y-3.5">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isId ? "Jam Masuk (WIB)" : "Check-In (WIB)"}
+              </label>
+              <input
+                type="time"
+                className="hig-input tabular-nums"
+                value={checkInTime}
+                onChange={(e) => setCheckInTime(e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="block text-[12px] font-medium mb-1">
+                {isId ? "Jam Pulang (WIB)" : "Check-Out (WIB)"}
+              </label>
+              <input
+                type="time"
+                className="hig-input tabular-nums"
+                value={checkOutTime}
+                onChange={(e) => setCheckOutTime(e.target.value)}
+              />
+            </div>
           </div>
           <div>
             <label className="block text-[12px] font-medium mb-1">{t.app.status}</label>
@@ -380,10 +480,11 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
               value={status}
               onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
             >
-              <option value="CHECKED_IN">CHECKED_IN</option>
-              <option value="COMPLETED">COMPLETED</option>
-              <option value="LATE_COMPLETED">LATE_COMPLETED</option>
-              <option value="EXCEPTION">EXCEPTION</option>
+              <option value="CHECKED_IN">{isId ? "Sedang Bekerja" : "Checked In"}</option>
+              <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
+              <option value="LATE_COMPLETED">{isId ? "Terlambat" : "Late Completed"}</option>
+              <option value="EXCEPTION">{isId ? "Perlu Tinjauan" : "Exception"}</option>
+              <option value="REJECTED">{isId ? "Ditolak" : "Rejected"}</option>
             </select>
           </div>
           <div className="flex items-center justify-between py-1">
@@ -392,13 +493,14 @@ export function AttendanceView({ refreshSignal }: { refreshSignal: number }) {
           </div>
           <div>
             <label className="block text-[12px] font-medium mb-1">
-              {t.attendance.correctionReason}
+              {isId ? "Alasan Koreksi" : "Correction Reason"}
             </label>
             <input
               className="hig-input"
               minLength={5}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
+              placeholder={isId ? "Contoh: Lupa scan pulang saat tutup toko" : "e.g. Forgot to scan out at closing"}
               required
             />
           </div>

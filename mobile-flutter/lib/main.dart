@@ -1,10 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'core/api_client.dart';
 import 'services/auth_service.dart';
 import 'services/attendance_service.dart';
 import 'services/update_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_shell.dart';
+import 'theme/apple_hig.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +20,9 @@ class AiraPayEmployeeApp extends StatefulWidget {
 }
 
 class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
+  static final ThemeData _lightTheme = buildAppleHigTheme(Brightness.light);
+  static final ThemeData _darkTheme = buildAppleHigTheme(Brightness.dark);
+
   final ApiClient _api = ApiClient();
   late final AuthService _auth = AuthService(_api);
   late final AttendanceService _attendance = AttendanceService(_api);
@@ -31,6 +35,7 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
   void initState() {
     super.initState();
     _api.onUnauthorized = () {
+      _attendance.invalidateAttendanceCaches();
       if (mounted) {
         setState(() => _authenticated = false);
       }
@@ -51,23 +56,28 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AiraPay Employee',
+      title: 'AiraPay',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF0071E3),
-        brightness: Brightness.light,
-        scaffoldBackgroundColor: const Color(0xFFF5F5F7),
-      ),
-      darkTheme: ThemeData(
-        useMaterial3: true,
-        colorSchemeSeed: const Color(0xFF0A84FF),
-        brightness: Brightness.dark,
-        scaffoldBackgroundColor: const Color(0xFF0B0F19),
-      ),
+      theme: _lightTheme,
+      darkTheme: _darkTheme,
+      builder: (context, child) {
+        if (child == null) return const SizedBox.shrink();
+        return MaterialUiCompatibilityBridge(child: child);
+      },
       home: _booting
-          ? const Scaffold(body: Center(child: CircularProgressIndicator()))
+          ? const Scaffold(
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CircularProgressIndicator.adaptive(),
+                    SizedBox(height: 12),
+                    Text('Memuat sesi AiraPay...'),
+                  ],
+                ),
+              ),
+            )
           : _authenticated
               ? HomeShell(
                   auth: _auth,

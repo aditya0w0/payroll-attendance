@@ -11,7 +11,7 @@ export interface UpdateOrganizationInput {
 export function formatTenantDisplay(name: string, locationLabel?: string | null): string {
   const cleanName = name.trim();
   const cleanLoc = (locationLabel || "").trim();
-  return cleanLoc ? `${cleanName} — ${cleanLoc}` : cleanName;
+  return cleanLoc ? `${cleanName} · ${cleanLoc}` : cleanName;
 }
 
 export class OrganizationService {

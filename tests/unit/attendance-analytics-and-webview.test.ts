@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   computeAttendanceAnalytics,
   getDateRangeList,
@@ -6,7 +6,6 @@ import {
   type AttendanceAnalyticsEmployee,
   type AttendanceAnalyticsRecord,
 } from "@/lib/attendance-analytics";
-import { detectInAppWebView } from "@/lib/webview-detect";
 
 describe("attendance analytics engine (src/lib/attendance-analytics.ts)", () => {
   const refDateStr = "2026-11-09"; // Monday
@@ -124,155 +123,5 @@ describe("attendance analytics engine (src/lib/attendance-analytics.ts)", () => 
     expect(result.kpi.attendanceRatePercentage).toBe(0);
     expect(result.kpi.totalAbsent).toBe(0);
     expect(Number.isNaN(result.kpi.attendanceRatePercentage)).toBe(false);
-  });
-});
-
-describe("in-app WebView detector (src/lib/webview-detect.ts)", () => {
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it.each([
-    {
-      label: "WhatsApp iOS WebView",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 WhatsApp/2.24.1",
-      isInApp: true,
-      appName: "WhatsApp",
-      canUsePasskey: false,
-    },
-    {
-      label: "Instagram WebView",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) Instagram 310.0.0.1",
-      isInApp: true,
-      appName: "Instagram",
-      canUsePasskey: false,
-    },
-    {
-      label: "Facebook WebView",
-      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 [FBAN/FBIOS;FBAV/440.0]",
-      isInApp: true,
-      appName: "Facebook",
-      canUsePasskey: false,
-    },
-    {
-      label: "Telegram WebView",
-      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Telegram/10.5",
-      isInApp: true,
-      appName: "Telegram",
-      canUsePasskey: false,
-    },
-    {
-      label: "Line WebView",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Line/14.1.0",
-      isInApp: true,
-      appName: "Line",
-      canUsePasskey: false,
-    },
-    {
-      label: "Twitter / X WebView",
-      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 TwitterAndroid/10.0",
-      isInApp: true,
-      appName: "Twitter / X",
-      canUsePasskey: false,
-    },
-    {
-      label: "WeChat WebView",
-      ua: "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 MicroMessenger/8.0",
-      isInApp: true,
-      appName: "WeChat",
-      canUsePasskey: false,
-    },
-    {
-      label: "TikTok WebView",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 TikTok/33.0",
-      isInApp: true,
-      appName: "TikTok",
-      canUsePasskey: false,
-    },
-    {
-      label: "KakaoTalk WebView",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0) AppleWebKit/605.1.15 Kakaotalk/10.5",
-      isInApp: true,
-      appName: "KakaoTalk",
-      canUsePasskey: false,
-    },
-    {
-      label: "Generic iOS WKWebView",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148",
-      isInApp: true,
-      appName: "In-App Browser",
-      canUsePasskey: false,
-    },
-    {
-      label: "Generic Android WebView",
-      ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
-      isInApp: true,
-      appName: "Android WebView",
-      canUsePasskey: false,
-    },
-    {
-      label: "Standard Mobile Safari (HTTPS + WebAuthn)",
-      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1",
-      isInApp: false,
-      appName: null,
-      canUsePasskey: true,
-    },
-    {
-      label: "Standard Chrome Android (HTTPS + WebAuthn)",
-      ua: "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36",
-      isInApp: false,
-      appName: null,
-      canUsePasskey: true,
-    },
-  ])("detects $label accurately", ({ ua, isInApp, appName, canUsePasskey }) => {
-    vi.stubGlobal("window", {
-      isSecureContext: true,
-      PublicKeyCredential: {
-        isUserVerifyingPlatformAuthenticatorAvailable: vi.fn(),
-      },
-    });
-
-    const res = detectInAppWebView(ua);
-    expect(res.isInApp).toBe(isInApp);
-    expect(res.appName).toBe(appName);
-    expect(res.canUsePasskey).toBe(canUsePasskey);
-  });
-
-  it("blocks passkey on insecure HTTP context even in standard Chrome", () => {
-    vi.stubGlobal("window", {
-      isSecureContext: false,
-      PublicKeyCredential: {
-        isUserVerifyingPlatformAuthenticatorAvailable: vi.fn(),
-      },
-    });
-
-    const res = detectInAppWebView(
-      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
-    );
-    expect(res.isInApp).toBe(false);
-    expect(res.isSecureContext).toBe(false);
-    expect(res.canUsePasskey).toBe(false);
-    expect(res.reason).toContain("HTTP");
-  });
-
-  it("blocks passkey when browser lacks WebAuthn API even on HTTPS", () => {
-    vi.stubGlobal("window", {
-      isSecureContext: true,
-    });
-
-    const res = detectInAppWebView(
-      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Mobile Safari/537.36"
-    );
-    expect(res.isInApp).toBe(false);
-    expect(res.isWebAuthnSupported).toBe(false);
-    expect(res.canUsePasskey).toBe(false);
-    expect(res.reason).toContain("WebAuthn");
-  });
-
-  it("returns safe defaults during SSR when window is undefined", () => {
-    vi.stubGlobal("window", undefined);
-    const res = detectInAppWebView();
-    expect(res.isInApp).toBe(false);
-    expect(res.canUsePasskey).toBe(true);
   });
 });

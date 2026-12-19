@@ -1,19 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { triggerBackgroundFlush } from "@/lib/audit-outbox";
 import { getJakartaDateString } from "@/lib/timezone";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireTenantPermission } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "PAYROLL_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   const { searchParams } = new URL(req.url);
   const [defaultYearStr, defaultMonthStr] = getJakartaDateString(new Date()).split("-");
@@ -26,7 +28,7 @@ export async function GET(req: NextRequest) {
 
   const monthStr = `${year}-${String(month).padStart(2, "0")}`;
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const orgId = access.organizationId;
 
   // Check if period exists (DRAFT with adjustments or FINALIZED snapshot)
   const existingPeriod = await prisma.payrollPeriod.findFirst({
@@ -64,55 +66,9 @@ export async function GET(req: NextRequest) {
     adjustmentsByEmployee.set(adj.employeeId, list);
   }
 
-  // Fetch current live aggregation for the month
-  const employees = await prisma.employeeProfile.findMany({
-    where: { organizationId: orgId },
-    include: {
-      attendanceRecords: {
-        where: {
-          shiftDate: { startsWith: monthStr },
-          status: { in: ["COMPLETED", "LATE_COMPLETED"] },
-        },
-      },
-    },
-    orderBy: { fullName: "asc" },
-  });
-
-  const liveSummaries = employees.map((emp) => {
-    const completedDays = emp.attendanceRecords.length;
-    const totalLateMinutes = emp.attendanceRecords.reduce((sum, r) => sum + r.lateMinutes, 0);
-    const lateArrivalCount = emp.attendanceRecords.filter((r) => r.lateMinutes > 0).length;
-    const totalLateDeductions = emp.attendanceRecords.reduce((sum, r) => sum + r.lateDeduction, 0);
-    const grossEarnings = emp.attendanceRecords.reduce((sum, r) => sum + r.dailySalarySnapshot, 0);
-    const baseNet = emp.attendanceRecords.reduce((sum, r) => sum + r.netDailyEarnings, 0);
-    const adjustments = adjustmentsByEmployee.get(emp.id) ?? [];
-    const adjustmentsTotal = adjustments.reduce((sum, a) => sum + a.amount, 0);
-    const netEarnings = Math.max(0, baseNet + adjustmentsTotal);
-
-    return {
-      employeeId: emp.id,
-      code: emp.employeeId,
-      fullName: emp.fullName,
-      position: emp.position,
-      bankAccount: emp.bankAccount,
-      dailySalary: emp.dailySalary,
-      completedDays,
-      totalLateMinutes,
-      lateArrivalCount,
-      totalLateDeductions,
-      adjustmentsTotal,
-      adjustments,
-      grossEarnings,
-      netEarnings,
-      records: emp.attendanceRecords,
-    };
-  });
-
-  let summaries = liveSummaries;
-
-  // If period is finalized, authoritative report MUST come from immutable PayrollRecord snapshots
+  // If period is FINALIZED, return immutable snapshots immediately — skip expensive live attendance queries!
   if (existingPeriod?.status === "FINALIZED") {
-    summaries = existingPeriod.records.map((rec) => {
+    const summaries = existingPeriod.records.map((rec) => {
       const adjustments = adjustmentsByEmployee.get(rec.employeeId) ?? [];
       return {
         employeeId: rec.employeeId,
@@ -132,13 +88,98 @@ export async function GET(req: NextRequest) {
         records: [],
       };
     });
+
+    return NextResponse.json(
+      {
+        year,
+        month,
+        monthStr,
+        isFinalized: true,
+        finalizedAt: existingPeriod.finalizedAt,
+        summaries,
+      },
+      {
+        headers: {
+          "Cache-Control": "private, max-age=3600",
+        },
+      }
+    );
   }
+
+  // Period is DRAFT / open: fetch live aggregation using B-tree range + lean select
+  const monthStart = `${monthStr}-01`;
+  const monthEnd = `${monthStr}-31`;
+  const employees = await prisma.employeeProfile.findMany({
+    where: { organizationId: orgId },
+    select: {
+      id: true,
+      employeeId: true,
+      fullName: true,
+      position: true,
+      bankAccount: true,
+      dailySalary: true,
+      attendanceRecords: {
+        where: {
+          shiftDate: { gte: monthStart, lte: monthEnd },
+          status: { in: ["COMPLETED", "LATE_COMPLETED"] },
+        },
+        select: {
+          id: true,
+          shiftDate: true,
+          lateMinutes: true,
+          lateDeduction: true,
+          dailySalarySnapshot: true,
+          netDailyEarnings: true,
+          status: true,
+        },
+      },
+    },
+    orderBy: { fullName: "asc" },
+  });
+
+  const summaries = employees.map((emp) => {
+    let totalLateMinutes = 0;
+    let lateArrivalCount = 0;
+    let totalLateDeductions = 0;
+    let grossEarnings = 0;
+    let baseNet = 0;
+
+    for (const r of emp.attendanceRecords) {
+      totalLateMinutes += r.lateMinutes;
+      if (r.lateMinutes > 0) lateArrivalCount++;
+      totalLateDeductions += r.lateDeduction;
+      grossEarnings += r.dailySalarySnapshot;
+      baseNet += r.netDailyEarnings;
+    }
+
+    const adjustments = adjustmentsByEmployee.get(emp.id) ?? [];
+    let adjustmentsTotal = 0;
+    for (const a of adjustments) adjustmentsTotal += a.amount;
+
+    return {
+      employeeId: emp.id,
+      code: emp.employeeId,
+      fullName: emp.fullName,
+      position: emp.position,
+      bankAccount: emp.bankAccount,
+      dailySalary: emp.dailySalary,
+      completedDays: emp.attendanceRecords.length,
+      totalLateMinutes,
+      lateArrivalCount,
+      totalLateDeductions,
+      adjustmentsTotal,
+      adjustments,
+      grossEarnings,
+      netEarnings: Math.max(0, baseNet + adjustmentsTotal),
+      records: emp.attendanceRecords,
+    };
+  });
 
   return NextResponse.json({
     year,
     month,
     monthStr,
-    isFinalized: existingPeriod?.status === "FINALIZED",
+    isFinalized: false,
     finalizedAt: existingPeriod?.finalizedAt,
     summaries,
     finalizedRecords: existingPeriod?.records,
@@ -147,10 +188,14 @@ export async function GET(req: NextRequest) {
 
 // Finalize Payroll Period
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "PAYROLL_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -169,7 +214,7 @@ export async function POST(req: NextRequest) {
     const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59));
     const now = new Date();
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = access.organizationId;
 
     // Immutability Guard: Prevent overwriting an already FINALIZED payroll period
     const existingPeriod = await prisma.payrollPeriod.findFirst({
@@ -206,14 +251,24 @@ export async function POST(req: NextRequest) {
         throw new Error("PAYROLL_ALREADY_FINALIZED");
       }
 
-      // Fetch authoritative employees + attendance INSIDE the locked transaction
+      // Fetch authoritative employees + attendance INSIDE the locked transaction (B-tree range + lean select)
+      const monthStart = `${monthStr}-01`;
+      const monthEnd = `${monthStr}-31`;
       const employees = await tx.employeeProfile.findMany({
         where: { organizationId: orgId },
-        include: {
+        select: {
+          id: true,
+          dailySalary: true,
           attendanceRecords: {
             where: {
-              shiftDate: { startsWith: monthStr },
+              shiftDate: { gte: monthStart, lte: monthEnd },
               status: { in: ["COMPLETED", "LATE_COMPLETED"] },
+            },
+            select: {
+              lateMinutes: true,
+              lateDeduction: true,
+              dailySalarySnapshot: true,
+              netDailyEarnings: true,
             },
           },
         },
@@ -258,49 +313,62 @@ export async function POST(req: NextRequest) {
 
       const clampInt4 = (v: number) => Math.max(-2_147_483_647, Math.min(2_147_483_647, Math.round(v)));
 
-      // Insert or lock records snapshot
-      for (const emp of employees) {
+      // Batch payroll record upserts in concurrent chunks of 10 to avoid sequential RTT timeouts
+      const upsertPayloads = employees.map((emp) => {
         const completedDays = emp.attendanceRecords.length;
-        const totalLateMinutes = clampInt4(emp.attendanceRecords.reduce((sum, r) => sum + r.lateMinutes, 0));
-        const lateArrivalCount = emp.attendanceRecords.filter((r) => r.lateMinutes > 0).length;
-        const totalLateDeductions = clampInt4(emp.attendanceRecords.reduce((sum, r) => sum + r.lateDeduction, 0));
-        const grossEarnings = clampInt4(emp.attendanceRecords.reduce((sum, r) => sum + r.dailySalarySnapshot, 0));
-        const attendanceNet = emp.attendanceRecords.reduce((sum, r) => sum + r.netDailyEarnings, 0);
+        let rawLateMins = 0;
+        let lateArrivalCount = 0;
+        let rawLateDed = 0;
+        let rawGross = 0;
+        let attendanceNet = 0;
+        for (const r of emp.attendanceRecords) {
+          rawLateMins += r.lateMinutes;
+          if (r.lateMinutes > 0) lateArrivalCount++;
+          rawLateDed += r.lateDeduction;
+          rawGross += r.dailySalarySnapshot;
+          attendanceNet += r.netDailyEarnings;
+        }
+        const totalLateMinutes = clampInt4(rawLateMins);
+        const totalLateDeductions = clampInt4(rawLateDed);
+        const grossEarnings = clampInt4(rawGross);
         const adjustmentsTotal = clampInt4(adjSumByEmployee.get(emp.id) ?? 0);
         const netEarnings = clampInt4(Math.max(0, attendanceNet + adjustmentsTotal));
 
-        await tx.payrollRecord.upsert({
-          where: {
-            payrollPeriodId_employeeId: {
-              payrollPeriodId: period.id,
-              employeeId: emp.id,
-            },
-          },
-          create: {
-            payrollPeriodId: period.id,
-            employeeId: emp.id,
-            completedDays,
-            dailySalary: emp.dailySalary,
-            totalLateMinutes,
-            lateArrivalCount,
-            totalLateDeductions,
-            adjustmentsTotal,
-            grossEarnings,
-            netEarnings,
-            isFinalized: true,
-          },
-          update: {
-            completedDays,
-            dailySalary: emp.dailySalary,
-            totalLateMinutes,
-            lateArrivalCount,
-            totalLateDeductions,
-            adjustmentsTotal,
-            grossEarnings,
-            netEarnings,
-            isFinalized: true,
-          },
-        });
+        const fields = {
+          completedDays,
+          dailySalary: emp.dailySalary,
+          totalLateMinutes,
+          lateArrivalCount,
+          totalLateDeductions,
+          adjustmentsTotal,
+          grossEarnings,
+          netEarnings,
+          isFinalized: true,
+        };
+        return { empId: emp.id, fields };
+      });
+
+      const CHUNK_SIZE = 10;
+      for (let i = 0; i < upsertPayloads.length; i += CHUNK_SIZE) {
+        const chunk = upsertPayloads.slice(i, i + CHUNK_SIZE);
+        await Promise.all(
+          chunk.map(({ empId, fields }) =>
+            tx.payrollRecord.upsert({
+              where: {
+                payrollPeriodId_employeeId: {
+                  payrollPeriodId: period.id,
+                  employeeId: empId,
+                },
+              },
+              create: {
+                payrollPeriodId: period.id,
+                employeeId: empId,
+                ...fields,
+              },
+              update: fields,
+            })
+          )
+        );
       }
 
       return { period, totalEmployees: employees.length };
@@ -322,9 +390,6 @@ export async function POST(req: NextRequest) {
       },
       reason: "Owner finalized payroll period. Snapshots permanently locked.",
     });
-
-    // Event-driven non-blocking audit flush to ensure WORM archival
-    triggerBackgroundFlush();
 
     return NextResponse.json({
       success: true,

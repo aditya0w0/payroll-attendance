@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
 import {
   getDateRangeList,
   computeAttendanceAnalytics,
@@ -11,30 +10,52 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const current = await getCurrentUser(req);
-    if (!current || current.user.role !== "OWNER") {
-      return NextResponse.json(
-        { error: "Unauthorized. Owner administrative privileges required." },
-        { status: 403 }
-      );
-    }
+    const auth = await requireTenantPermission(req, "DASHBOARD_VIEW", {
+      unauthenticatedStatus: 403,
+    });
+    if (!auth.ok) return auth.response;
+    const { access } = auth;
 
     const { searchParams } = new URL(req.url);
     const range = searchParams.get("range") || "7d";
     const employeeId = searchParams.get("employeeId") || undefined;
+    const branchId = searchParams.get("branchId") || undefined;
+
+    if (branchId) {
+      const bc = requireBranchAccess(access, branchId);
+      if (!bc.ok) return bc.response;
+    }
 
     const targetDates = getDateRangeList(range);
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = access.organizationId;
+    const empBranchFilter = branchId
+      ? { branchId }
+      : access.branchIds !== null
+        ? { branchId: { in: access.branchIds } }
+        : {};
+
     const [employees, attendanceRecords] = await Promise.all([
       prisma.employeeProfile.findMany({
         where: {
           organizationId: orgId,
           user: { status: "ACTIVE" },
           ...(employeeId ? { id: employeeId } : {}),
+          ...empBranchFilter,
         },
-        include: {
-          shift: true,
+        select: {
+          id: true,
+          fullName: true,
+          employeeId: true,
+          dailySalary: true,
+          joinedAt: true,
+          shift: {
+            select: {
+              id: true,
+              name: true,
+              applicableDays: true,
+            },
+          },
         },
       }),
       prisma.attendanceRecord.findMany({
@@ -42,6 +63,17 @@ export async function GET(req: Request) {
           organizationId: orgId,
           shiftDate: { in: targetDates },
           ...(employeeId ? { employeeId } : {}),
+        },
+        select: {
+          id: true,
+          employeeId: true,
+          shiftDate: true,
+          checkInTime: true,
+          checkOutTime: true,
+          status: true,
+          lateMinutes: true,
+          lateDeduction: true,
+          netDailyEarnings: true,
         },
         orderBy: {
           checkInTime: "desc",

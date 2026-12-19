@@ -38,10 +38,13 @@ export function SettingsSheet({
     status: updateStatus,
     info: updateInfo,
     error: updateError,
+    channel: updateChannel,
+    setChannel: setUpdateChannel,
     autoInstallUpdates,
     setAutoInstallUpdates,
     checkNow,
     installNow,
+    openManualDownload,
     relaunchNow,
   } = useUpdate();
 
@@ -133,29 +136,30 @@ export function SettingsSheet({
         {/* Business / Tenant Identity */}
         <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
               {isId ? "Workspace Bisnis (Tenant)" : "Business Workspace"}
             </span>
             {savingTenant && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--hig-text-secondary)]">
+              <span className="inline-flex items-center gap-1 text-[11px] text-muted">
                 <Loader2 className="w-3 h-3 animate-spin" />
                 {isId ? "Menyimpan..." : "Saving..."}
               </span>
             )}
             {!savingTenant && savedTenant && (
-              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--hig-green)] font-medium">
+              <span className="inline-flex items-center gap-1 text-[11px] text-success font-medium">
                 <Check className="w-3 h-3" />
                 {isId ? "Tersimpan" : "Saved"}
               </span>
             )}
           </div>
-          <div className="rounded-xl border border-[var(--hig-border)] divide-y divide-[var(--hig-separator)] overflow-hidden">
+          <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
             <div className="px-4 py-3 grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)]">
+                <label htmlFor="settings-tenant-name" className="block text-[12px] font-medium text-muted">
                   {isId ? "Nama Bisnis / Tenant" : "Business / Tenant Name"}
                 </label>
                 <input
+                  id="settings-tenant-name"
                   className="hig-input"
                   value={tenantName}
                   onChange={(e) => {
@@ -169,14 +173,15 @@ export function SettingsSheet({
                       void handleRenameTenant();
                     }
                   }}
-                  placeholder="Kopi Senja"
+                  placeholder={isId ? "Nama bisnis Anda" : "Your business name"}
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="block text-[12px] font-medium text-[var(--hig-text-secondary)]">
+                <label htmlFor="settings-location-label" className="block text-[12px] font-medium text-muted">
                   {isId ? "Lokasi / Cabang" : "Branch / Location"}
                 </label>
                 <input
+                  id="settings-location-label"
                   className="hig-input"
                   value={locationLabel}
                   onChange={(e) => {
@@ -190,7 +195,7 @@ export function SettingsSheet({
                       void handleRenameTenant();
                     }
                   }}
-                  placeholder={isId ? "Kemang" : "Downtown"}
+                  placeholder={isId ? "Nama cabang atau area" : "Branch or area"}
                 />
               </div>
             </div>
@@ -198,10 +203,10 @@ export function SettingsSheet({
             {org?.joinCode && (
               <div className="px-4 py-3 flex items-center justify-between gap-3">
                 <div>
-                  <div className="text-[12px] font-medium text-[var(--hig-text-secondary)]">
+                  <div className="text-[12px] font-medium text-muted">
                     {isId ? "Kode Gabung Karyawan" : "Employee Join Code"}
                   </div>
-                  <div className="text-[14px] font-bold font-mono tracking-wider text-[var(--hig-accent)]">
+                  <div className="text-[14px] font-bold font-mono tracking-wider text-accent">
                     {org.joinCode}
                   </div>
                 </div>
@@ -215,7 +220,7 @@ export function SettingsSheet({
         </div>
 
         {/* Appearance, Language & Guide */}
-        <div className="rounded-xl border border-[var(--hig-border)] divide-y divide-[var(--hig-separator)] overflow-hidden">
+        <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
           <div className="px-4 py-3 flex items-center justify-between gap-4">
             <span className="text-[13px] font-medium">{t.settings.appearance}</span>
             <SegmentedControl
@@ -245,7 +250,7 @@ export function SettingsSheet({
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <div className="min-w-0">
                 <div className="text-[13px] font-medium">{t.onboarding.replayButton}</div>
-                <div className="text-[11px] text-[var(--hig-text-secondary)]">
+                <div className="text-[11px] text-muted">
                   {t.onboarding.replayDesc}
                 </div>
               </div>
@@ -259,15 +264,44 @@ export function SettingsSheet({
 
         {/* Software Update */}
         <div className="space-y-3">
-          <div className="text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
             {t.updates.sectionTitle}
           </div>
-          <div className="rounded-xl border border-[var(--hig-border)] divide-y divide-[var(--hig-separator)] overflow-hidden">
+          <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.currentVersion}</span>
-              <span className="text-[12px] text-[var(--hig-text-secondary)] tabular-nums">
-                v{updateInfo?.currentVersion ?? "1.0.0"}
+              <span className="text-[12px] text-muted tabular-nums">
+                {updateInfo?.currentVersion
+                  ? `v${updateInfo.currentVersion}`
+                  : isId
+                  ? "Memuat..."
+                  : "Loading..."}
               </span>
+            </div>
+            <div className="px-4 py-3 flex items-center justify-between gap-4">
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium">
+                  {isId ? "Saluran Pembaruan" : "Release Channel"}
+                </div>
+                <div className="text-[11px] text-muted">
+                  {updateChannel === "beta"
+                    ? isId
+                      ? "Rilis uji coba"
+                      : "Pre-release builds"
+                    : isId
+                    ? "Rilis stabil"
+                    : "Stable builds"}
+                </div>
+              </div>
+              <SegmentedControl
+                size="sm"
+                value={updateChannel}
+                onChange={setUpdateChannel}
+                options={[
+                  { value: "stable", label: isId ? "Stabil" : "Stable" },
+                  { value: "beta", label: "Beta" },
+                ]}
+              />
             </div>
             <div className="px-4 py-3 flex items-center justify-between gap-4">
               <span className="text-[13px] font-medium">{t.updates.autoInstall}</span>
@@ -278,13 +312,17 @@ export function SettingsSheet({
               />
             </div>
             <div className="px-4 py-3 flex items-center justify-between gap-4">
-              <span className="text-[12px] text-[var(--hig-text-secondary)]">
+              <span className="text-[12px] text-muted">
                 {updateStatus === "checking"
                   ? t.updates.checking
                   : updateStatus === "downloading"
                   ? t.updates.downloading
                   : updateStatus === "ready"
                   ? t.updates.readyDesc
+                  : updateStatus === "available" && updateInfo?.version
+                  ? isId
+                    ? `Tersedia v${updateInfo.version} (${updateChannel === "beta" ? "Beta" : "Stable"})`
+                    : `v${updateInfo.version} available (${updateChannel === "beta" ? "Beta" : "Stable"})`
                   : updateStatus === "up_to_date"
                   ? t.updates.upToDate
                   : updateStatus === "error" && updateError
@@ -294,7 +332,16 @@ export function SettingsSheet({
               <div className="flex items-center gap-2 shrink-0">
                 {updateStatus === "available" && (
                   <Button size="sm" variant="primary" onClick={() => void installNow(true)}>
-                    {t.updates.installNow}
+                    {updateInfo?.canAutoInstall === false
+                      ? isId
+                        ? "Unduh Installer"
+                        : "Download"
+                      : t.updates.installNow}
+                  </Button>
+                )}
+                {updateStatus === "error" && updateInfo?.releaseUrl && (
+                  <Button size="sm" variant="primary" onClick={() => void openManualDownload()}>
+                    {isId ? "Unduh Installer" : "Download"}
                   </Button>
                 )}
                 {updateStatus === "ready" ? (

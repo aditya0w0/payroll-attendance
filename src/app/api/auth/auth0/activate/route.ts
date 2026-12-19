@@ -6,6 +6,11 @@ import { recordAuditLog } from "@/lib/audit";
 import { ensureOwnerOrganization, provisionGoogleOwnerInTx } from "@/lib/tenant";
 import { normalizeActivationCode, verifyActivationToken } from "@/lib/owner-activation";
 import { extractTrustedClientIp } from "@/lib/client-ip";
+import {
+  hashLicenseCode,
+  LicenseError,
+  redeemTenantLicenseKeyAtomic,
+} from "@/lib/licensing";
 
 export const dynamic = "force-dynamic";
 
@@ -58,7 +63,51 @@ export async function POST(req: Request) {
       );
     }
 
-    // Atomically validate + consume OwnerInviteCode AND provision Organization + OWNER in one transaction
+    const ip = extractTrustedClientIp(req);
+    const userAgent = req.headers.get("user-agent") || deviceName;
+
+    // 1. Unified Key License check: accept AIRA-XXXX-XXXX-XXXX keys generated from Desktop "Key License" tab
+    if (typeof prisma.tenantLicenseKey?.findUnique === "function") {
+      const matchedKey = await prisma.tenantLicenseKey.findUnique({
+        where: { keyHash: hashLicenseCode(cleanCode) },
+        select: { id: true, label: true },
+      });
+
+      if (matchedKey) {
+        const businessName =
+          matchedKey.label?.trim() ||
+          (verified.name?.trim()
+            ? `${verified.name.trim()}'s Workspace`
+            : `${normalizedEmail.split("@")[0]} Workspace`);
+
+        const redeemed = await redeemTenantLicenseKeyAtomic({
+          licenseKey: cleanCode,
+          businessName,
+          ownerEmail: normalizedEmail,
+          ownerName: verified.name ?? undefined,
+          mode: "DESKTOP_GOOGLE",
+          ipAddress: ip,
+          userAgent,
+        });
+
+        const token = await createSession(redeemed.owner.id, "tauri_admin_desktop");
+
+        return NextResponse.json({
+          success: true,
+          token,
+          user: {
+            id: redeemed.owner.id,
+            email: redeemed.owner.email,
+            username: redeemed.owner.username,
+            role: redeemed.owner.role,
+            name: verified.name || redeemed.owner.username,
+            picture: verified.picture || null,
+          },
+        });
+      }
+    }
+
+    // 2. Fallback to legacy OwnerInviteCode table for backward compatibility
     const provisioned = await prisma.$transaction(async (tx) => {
       const invite = await tx.ownerInviteCode.findFirst({
         where: { code: { equals: cleanCode, mode: "insensitive" } },
@@ -110,8 +159,6 @@ export async function POST(req: Request) {
     const { user, invite } = provisioned;
 
     const token = await createSession(user.id, "tauri_admin_desktop");
-    const ip = extractTrustedClientIp(req);
-    const userAgent = req.headers.get("user-agent") || deviceName;
 
     await recordAuditLog({
       organizationId: user.organizationId,
@@ -144,6 +191,9 @@ export async function POST(req: Request) {
       },
     });
   } catch (error: any) {
+    if (error instanceof LicenseError) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
     if (error?.message === "INVITE_INVALID") {
       return NextResponse.json(
         { error: "Kode aktivasi tidak ditemukan atau sudah dinonaktifkan." },

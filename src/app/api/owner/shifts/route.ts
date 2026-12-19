@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireTenantPermission } from "@/lib/rbac";
 
 function hhmmToMinutes(t: string): number {
   const [h, m] = t.split(":").map(Number);
@@ -35,12 +34,12 @@ const shiftSchema = z
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "DASHBOARD_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const orgId = auth.access.organizationId;
   const shifts = await prisma.shift.findMany({
     where: { organizationId: orgId },
     include: {
@@ -56,10 +55,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "SHIFTS_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -113,10 +115,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "SHIFTS_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -175,10 +180,13 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "SHIFTS_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const url = new URL(req.url);

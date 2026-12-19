@@ -18,6 +18,7 @@ export interface CreateEmployeeInput {
   initialPassword?: string;
   dailySalary: number;
   shiftId: string;
+  branchId?: string | null;
   employmentStatus: EmploymentStatus;
   position?: string | null;
   bankAccount?: string | null;
@@ -29,6 +30,7 @@ export interface UpdateEmployeeInput {
   bankAccount?: string | null;
   dailySalary?: number;
   shiftId?: string;
+  branchId?: string | null;
   employmentStatus?: EmploymentStatus;
   status?: AccountStatus;
   reason?: string;
@@ -72,6 +74,14 @@ export class EmployeeService {
       method: "PATCH",
       path: `/api/owner/employees/${encodeURIComponent(id)}`,
       body: input,
+    });
+  }
+
+  remove(id: string, reason?: string): Promise<{ success: boolean; message: string }> {
+    return this.transport.request<{ success: boolean; message: string }>({
+      method: "DELETE",
+      path: `/api/owner/employees/${encodeURIComponent(id)}`,
+      body: reason ? { reason } : {},
     });
   }
 }

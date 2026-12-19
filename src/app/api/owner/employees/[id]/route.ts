@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
+import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
 
 const updateSchema = z.object({
   fullName: z.string().optional(),
@@ -10,6 +10,7 @@ const updateSchema = z.object({
   bankAccount: z.string().trim().max(80).nullable().optional(),
   dailySalary: z.number().int().positive().max(50_000_000).optional(),
   shiftId: z.string().optional(),
+  branchId: z.string().trim().min(1).nullable().optional(),
   employmentStatus: z.enum(["PERMANENT", "CONTRACT", "PROBATION"]).optional(),
   status: z.enum(["ACTIVE", "INACTIVE", "SUSPENDED"]).optional(),
   salaryChangeReason: z.string().optional(),
@@ -22,10 +23,12 @@ export async function PATCH(
   req: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "EMPLOYEES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = { user: { id: access.userId, username: access.username, organizationId: access.organizationId } };
 
   try {
     const { id: employeeProfileId } = await params;
@@ -53,6 +56,9 @@ export async function PATCH(
       return NextResponse.json({ error: "Employee profile not found" }, { status: 404 });
     }
 
+    const branchCheck = requireBranchAccess(access, currentProfile.branchId);
+    if (!branchCheck.ok) return branchCheck.response;
+
     if (result.data.shiftId) {
       const validShift = await prisma.shift.findFirst({
         where: { id: result.data.shiftId, organizationId: orgId },
@@ -69,11 +75,26 @@ export async function PATCH(
       bankAccount,
       dailySalary,
       shiftId,
+      branchId,
       employmentStatus,
       status,
       salaryChangeReason,
       reason,
     } = result.data;
+
+    if (branchId !== undefined && branchId !== null) {
+      const targetBranchCheck = requireBranchAccess(access, branchId);
+      if (!targetBranchCheck.ok) return targetBranchCheck.response;
+      if (typeof prisma.branch?.findFirst === "function") {
+        const validBranch = await prisma.branch.findFirst({
+          where: { id: branchId, organizationId: orgId },
+          select: { id: true },
+        });
+        if (!validBranch) {
+          return NextResponse.json({ error: "Selected branch not found in workspace" }, { status: 404 });
+        }
+      }
+    }
     const auditReason = salaryChangeReason || reason;
     const previousValues = {
       fullName: currentProfile.fullName,
@@ -97,6 +118,7 @@ export async function PATCH(
           bankAccount: bankAccount !== undefined ? bankAccount || null : undefined,
           dailySalary: dailySalary ?? undefined,
           shiftId: shiftId ?? undefined,
+          ...(branchId !== undefined ? { branchId: branchId || null } : {}),
           employmentStatus: employmentStatus ?? undefined,
         },
       });
@@ -163,3 +185,117 @@ export async function PATCH(
 }
 
 export const PUT = PATCH;
+
+const deleteSchema = z
+  .object({
+    reason: z.string().trim().max(300).optional(),
+  })
+  .optional();
+
+export async function DELETE(
+  req: NextRequest,
+  { params }: { params: Promise<{ id: string }> }
+) {
+  const auth = await requireTenantPermission(req, "EMPLOYEES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = { user: { id: access.userId, username: access.username, organizationId: access.organizationId } };
+
+  try {
+    const { id: employeeProfileId } = await params;
+    const rawBody = await req.json().catch(() => undefined);
+    const parsed = deleteSchema.safeParse(rawBody);
+    const reason = parsed.success ? parsed.data?.reason : undefined;
+
+    const orgId = current.user.organizationId;
+    if (!orgId) {
+      return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
+    }
+
+    const currentProfile = await prisma.employeeProfile.findUnique({
+      where: { id: employeeProfileId },
+      include: { user: true },
+    });
+
+    if (!currentProfile || currentProfile.organizationId !== orgId) {
+      return NextResponse.json({ error: "Employee profile not found" }, { status: 404 });
+    }
+
+    const branchCheck = requireBranchAccess(access, currentProfile.branchId);
+    if (!branchCheck.ok) return branchCheck.response;
+
+    if (currentProfile.user.role !== "EMPLOYEE") {
+      return NextResponse.json({ error: "Cannot delete an owner account." }, { status: 400 });
+    }
+
+    const previousValues = {
+      employeeId: currentProfile.employeeId,
+      fullName: currentProfile.fullName,
+      position: currentProfile.position,
+      dailySalary: currentProfile.dailySalary,
+      email: currentProfile.user.email,
+      username: currentProfile.user.username,
+    };
+
+    const userId = currentProfile.userId;
+
+    await prisma.$transaction(async (tx) => {
+      await tx.session.deleteMany({ where: { userId } });
+      await tx.deviceRegistration.deleteMany({ where: { userId } });
+      await tx.deviceUnlockRequest.deleteMany({ where: { userId } });
+      await tx.employeeLoginCode.deleteMany({ where: { userId } });
+      if (tx.webAuthnChallenge && typeof tx.webAuthnChallenge.deleteMany === "function") {
+        await tx.webAuthnChallenge.deleteMany({ where: { userId } });
+      }
+      if (tx.payrollAdjustment && typeof tx.payrollAdjustment.deleteMany === "function") {
+        await tx.payrollAdjustment.deleteMany({ where: { employeeId: employeeProfileId } });
+      }
+
+      // Cascades AttendanceRecord, PayrollRecord, EmployeeSalaryHistory cleanly
+      await tx.employeeProfile.delete({ where: { id: employeeProfileId } });
+
+      // Preserve WORM AuditLog immutability trigger:
+      // PostgreSQL forbids UPDATE on AuditLog (which User ON DELETE SET NULL would trigger).
+      // Hard-delete User only when zero AuditLog rows reference this actor; otherwise detach & anonymize.
+      const auditRefCount = await tx.auditLog.count({ where: { actorId: userId } });
+      if (auditRefCount === 0) {
+        await tx.user.delete({ where: { id: userId } });
+      } else {
+        const tombstone = `deleted_${userId}`;
+        await tx.user.update({
+          where: { id: userId },
+          data: {
+            organizationId: null,
+            status: "INACTIVE",
+            email: `${tombstone}@deleted.local`,
+            username: tombstone,
+          },
+        });
+      }
+    });
+
+    await recordAuditLog({
+      actorId: current.user.id,
+      actorRole: "OWNER",
+      actorName: current.user.username,
+      action: "EMPLOYEE_DELETED",
+      targetEntity: "EMPLOYEE",
+      targetId: employeeProfileId,
+      previousValues,
+      reason: reason || "Owner permanently removed employee from workspace",
+    });
+
+    return NextResponse.json({
+      success: true,
+      message: `Karyawan ${currentProfile.fullName} berhasil dihapus.`,
+    });
+  } catch (error: any) {
+    console.error("Delete employee error:", error);
+    return NextResponse.json(
+      { error: error.message || "Failed to delete employee" },
+      { status: 500 }
+    );
+  }
+}

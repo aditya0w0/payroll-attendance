@@ -14,17 +14,20 @@ interface PreferencesContextValue {
 
 const PreferencesContext = createContext<PreferencesContextValue | null>(null);
 
-const APPEARANCE_KEY = "cyberguard_appearance";
-const LOCALE_KEY = "cyberguard_locale";
+const APPEARANCE_KEY = "airapay_appearance";
+const LOCALE_KEY = "airapay_locale";
+const LEGACY_APPEARANCE_KEY = "cyberguard_appearance";
+const LEGACY_LOCALE_KEY = "cyberguard_locale";
 
 export function PreferencesProvider({ children }: { children: React.ReactNode }) {
   const [appearance, setAppearanceState] = useState<AppearanceMode>(() => {
-    const saved = localStorage.getItem(APPEARANCE_KEY);
+    const saved =
+      localStorage.getItem(APPEARANCE_KEY) ?? localStorage.getItem(LEGACY_APPEARANCE_KEY);
     return saved === "light" || saved === "dark" || saved === "system" ? saved : "system";
   });
 
   const [locale, setLocaleState] = useState<Locale>(() => {
-    const saved = localStorage.getItem(LOCALE_KEY);
+    const saved = localStorage.getItem(LOCALE_KEY) ?? localStorage.getItem(LEGACY_LOCALE_KEY);
     return saved === "id" ? "id" : "en";
   });
 
@@ -37,6 +40,10 @@ export function PreferencesProvider({ children }: { children: React.ReactNode })
     setLocaleState(nextLocale);
     localStorage.setItem(LOCALE_KEY, nextLocale);
   };
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+  }, [locale]);
 
   useEffect(() => {
     const root = document.documentElement;

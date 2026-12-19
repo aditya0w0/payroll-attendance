@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import { Settings } from "lucide-react";
 import { AuthProvider, useAuth } from "@/state/AuthContext";
 import { PreferencesProvider, usePreferences } from "@/state/PreferencesContext";
@@ -8,17 +8,63 @@ import { AppShell, useNavEntries, type NavSectionId } from "@/components/layout/
 import { CommandPalette, type CommandItem } from "@/components/hig/CommandPalette";
 import { UpdateNotificationCard } from "@/components/hig/UpdateNotificationCard";
 import { LoginView } from "@/views/LoginView";
-import { OnboardingWizardView } from "@/views/OnboardingWizardView";
 import { SettingsSheet } from "@/views/SettingsSheet";
 import { DashboardView } from "@/views/DashboardView";
-import { QrTerminalView } from "@/views/QrTerminalView";
-import { AttendanceView } from "@/views/AttendanceView";
-import { EmployeesView } from "@/views/EmployeesView";
-import { ShiftsPoliciesView } from "@/views/ShiftsPoliciesView";
-import { PayrollView } from "@/views/PayrollView";
-import { DevicesView } from "@/views/DevicesView";
-import { OfficeSettingsView } from "@/views/OfficeSettingsView";
 import {
+  isAttendancePendingApproval,
+  type AdminAccessInfo,
+  type OfficeConfig,
+} from "@/domain/models";
+
+const OnboardingWizardView = lazy(() =>
+  import("@/views/OnboardingWizardView").then((m) => ({ default: m.OnboardingWizardView }))
+);
+const QrTerminalView = lazy(() =>
+  import("@/views/QrTerminalView").then((m) => ({ default: m.QrTerminalView }))
+);
+const AttendanceView = lazy(() =>
+  import("@/views/AttendanceView").then((m) => ({ default: m.AttendanceView }))
+);
+const EmployeesView = lazy(() =>
+  import("@/views/EmployeesView").then((m) => ({ default: m.EmployeesView }))
+);
+const ShiftsPoliciesView = lazy(() =>
+  import("@/views/ShiftsPoliciesView").then((m) => ({ default: m.ShiftsPoliciesView }))
+);
+const PayrollView = lazy(() =>
+  import("@/views/PayrollView").then((m) => ({ default: m.PayrollView }))
+);
+const DevicesView = lazy(() =>
+  import("@/views/DevicesView").then((m) => ({ default: m.DevicesView }))
+);
+const OfficeSettingsView = lazy(() =>
+  import("@/views/OfficeSettingsView").then((m) => ({ default: m.OfficeSettingsView }))
+);
+const BranchesView = lazy(() =>
+  import("@/views/BranchesView").then((m) => ({ default: m.BranchesView }))
+);
+const AdminsView = lazy(() =>
+  import("@/views/AdminsView").then((m) => ({ default: m.AdminsView }))
+);
+const LicenseKeysView = lazy(() =>
+  import("@/views/LicenseKeysView").then((m) => ({ default: m.LicenseKeysView }))
+);
+const FranchiseView = lazy(() =>
+  import("@/views/FranchiseView").then((m) => ({ default: m.FranchiseView }))
+);
+
+function ViewFallback() {
+  return (
+    <div className="py-16 flex items-center justify-center">
+      <div
+        aria-hidden="true"
+        className="w-5 h-5 rounded-full border-2 border-line border-t-accent animate-spin"
+      />
+    </div>
+  );
+}
+import {
+  accessService,
   attendanceService,
   deviceService,
   officeConfigService,
@@ -31,7 +77,6 @@ function WorkspaceRouter() {
   const { booting, user } = useAuth();
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
-  const entries = useNavEntries();
 
   const [activeSection, setActiveSection] = useState<NavSectionId>("overview");
   const [visitedSections, setVisitedSections] = useState<Set<NavSectionId>>(
@@ -39,15 +84,28 @@ function WorkspaceRouter() {
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-  const [refreshSignal, setRefreshSignal] = useState(0);
+  const [badgeRefresh, setBadgeRefresh] = useState(0);
+  const [sectionRefresh, setSectionRefresh] = useState<Partial<Record<NavSectionId, number>>>({});
   const [showGuide, setShowGuide] = useState(false);
   const [officeSubtitle, setOfficeSubtitle] = useState<string | undefined>(undefined);
   const [navBadges, setNavBadges] = useState<Partial<Record<NavSectionId, number>>>({});
+  const [adminAccess, setAdminAccess] = useState<AdminAccessInfo | null>(null);
+  const entries = useNavEntries(adminAccess);
+  const cachedOfficeCfgRef = useRef<OfficeConfig | null>(null);
+  const activeSectionRef = useRef<NavSectionId>(activeSection);
+  activeSectionRef.current = activeSection;
+
+  const triggerActiveRefresh = () => {
+    const currentSec = activeSectionRef.current;
+    setBadgeRefresh((s) => s + 1);
+    setSectionRefresh((prev) => ({ ...prev, [currentSec]: (prev[currentSec] ?? 0) + 1 }));
+  };
 
   useEffect(() => {
     if (!user) {
       setOfficeSubtitle(undefined);
       setNavBadges({});
+      setAdminAccess(null);
       setActiveSection("overview");
       setVisitedSections(new Set(["overview"]));
       setShowGuide(false);
@@ -56,19 +114,33 @@ function WorkspaceRouter() {
     if (showGuide) return;
     let active = true;
     Promise.all([
+      accessService.get().catch(() => null),
       organizationService.get().catch(() => null),
       officeConfigService.get().catch(() => null),
       attendanceService.list({}).catch(() => []),
       deviceService.list().catch(() => null),
-    ]).then(([orgInfo, cfg, records, devRes]) => {
+    ]).then(([accessRes, orgInfo, cfg, records, devRes]) => {
       if (!active) return;
+      if (accessRes?.access) {
+        setAdminAccess(accessRes.access);
+      }
+      if (cfg) {
+        cachedOfficeCfgRef.current = cfg;
+      }
       if (orgInfo?.name) {
         setOfficeSubtitle(formatTenantDisplay(orgInfo.name, orgInfo.locationLabel));
       } else if (cfg?.officeName) {
         setOfficeSubtitle(cfg.officeName);
       }
-      const pendingAttendance = records.filter(
-        (r) => r.status === "EXCEPTION" || (r.status === "CHECKED_IN" && !r.checkOutTime)
+      const orgTz = orgInfo?.timezone || "Asia/Jakarta";
+      const todayInOrgTz = new Intl.DateTimeFormat("en-CA", {
+        timeZone: orgTz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      }).format(new Date());
+      const pendingAttendance = records.filter((r) =>
+        isAttendancePendingApproval(r, todayInOrgTz)
       ).length;
       const pendingDevices =
         devRes?.unlockRequests.filter((r) => r.status === "PENDING").length ?? 0;
@@ -80,17 +152,21 @@ function WorkspaceRouter() {
     return () => {
       active = false;
     };
-  }, [user, showGuide, refreshSignal]);
+  }, [user, showGuide, badgeRefresh]);
 
   // Background 15-minute Auto-Sync Dynamic Public IP daemon
   useEffect(() => {
     if (!user || showGuide) return;
     let active = true;
 
-    const syncDynamicIpIfNeeded = async () => {
+    const syncDynamicIpIfNeeded = async (useCachedCfg = false) => {
       try {
-        const cfg = await officeConfigService.get();
+        const cfg =
+          useCachedCfg && cachedOfficeCfgRef.current
+            ? cachedOfficeCfgRef.current
+            : await officeConfigService.get();
         if (!active || !cfg.autoSyncIp) return;
+        cachedOfficeCfgRef.current = cfg;
         const currentIp = (await officeConfigService.detectMyIp()).trim().toLowerCase();
         if (!active || !currentIp) return;
         const existingIps = (cfg.officePublicIp || "")
@@ -132,10 +208,10 @@ function WorkspaceRouter() {
     };
 
     const bootTimer = window.setTimeout(() => {
-      void syncDynamicIpIfNeeded();
+      void syncDynamicIpIfNeeded(true);
     }, 12_000);
     const interval = window.setInterval(() => {
-      void syncDynamicIpIfNeeded();
+      if (!document.hidden) void syncDynamicIpIfNeeded(false);
     }, 15 * 60 * 1000);
 
     return () => {
@@ -164,7 +240,7 @@ function WorkspaceRouter() {
       setOfficeSubtitle(tenantDisplay);
     }
     setShowGuide(false);
-    setRefreshSignal((s) => s + 1);
+    triggerActiveRefresh();
     const label = tenantDisplay || officeSubtitle || "AiraPay";
     showToast(
       locale === "id" ? "Selamat Datang di Owner Console" : "Welcome to Owner Console",
@@ -197,7 +273,7 @@ function WorkspaceRouter() {
       }
       if (e.key.toLowerCase() === "r") {
         e.preventDefault();
-        setRefreshSignal((s) => s + 1);
+        triggerActiveRefresh();
         return;
       }
       if (e.key === ",") {
@@ -219,7 +295,7 @@ function WorkspaceRouter() {
     const navCmds: CommandItem[] = entries.map((entry) => ({
       id: `nav-${entry.id}`,
       label: entry.label,
-      group: entry.group,
+      group: t.nav.groups[entry.group],
       shortcut: entry.shortcut,
       icon: entry.icon,
       onSelect: () => selectSection(entry.id),
@@ -239,8 +315,16 @@ function WorkspaceRouter() {
 
   if (booting) {
     return (
-      <div className="h-screen w-screen flex items-center justify-center bg-[var(--hig-bg)] text-[13px] text-[var(--hig-text-secondary)]">
-        {t.app.loading}
+      <div
+        role="status"
+        aria-live="polite"
+        className="h-screen w-screen flex flex-col items-center justify-center gap-2.5 bg-canvas text-[13px] text-muted"
+      >
+        <div
+          aria-hidden="true"
+          className="w-5 h-5 rounded-full border-2 border-line border-t-accent animate-spin"
+        />
+        <span>{locale === "id" ? "Memuat sesi AiraPay Admin..." : "Loading AiraPay Admin session..."}</span>
       </div>
     );
   }
@@ -250,7 +334,11 @@ function WorkspaceRouter() {
   }
 
   if (showGuide) {
-    return <OnboardingWizardView onComplete={completeGuide} />;
+    return (
+      <Suspense fallback={<ViewFallback />}>
+        <OnboardingWizardView onComplete={completeGuide} />
+      </Suspense>
+    );
   }
 
   return (
@@ -260,49 +348,76 @@ function WorkspaceRouter() {
         onSelectSection={selectSection}
         onOpenSettings={() => setSettingsOpen(true)}
         onOpenPalette={() => setPaletteOpen(true)}
-        onRefresh={() => setRefreshSignal((s) => s + 1)}
+        onRefresh={triggerActiveRefresh}
         badges={navBadges}
         officeSubtitle={officeSubtitle}
+        access={adminAccess}
       >
-        {visitedSections.has("overview") && (
-          <div className={activeSection === "overview" ? "block" : "hidden"}>
-            <DashboardView refreshSignal={refreshSignal} />
-          </div>
-        )}
-        {activeSection === "qr" && <QrTerminalView refreshSignal={refreshSignal} />}
-        {visitedSections.has("attendance") && (
-          <div className={activeSection === "attendance" ? "block" : "hidden"}>
-            <AttendanceView refreshSignal={refreshSignal} />
-          </div>
-        )}
-        {visitedSections.has("employees") && (
-          <div className={activeSection === "employees" ? "block" : "hidden"}>
-            <EmployeesView refreshSignal={refreshSignal} />
-          </div>
-        )}
-        {visitedSections.has("shifts") && (
-          <div className={activeSection === "shifts" ? "block" : "hidden"}>
-            <ShiftsPoliciesView refreshSignal={refreshSignal} />
-          </div>
-        )}
-        {visitedSections.has("payroll") && (
-          <div className={activeSection === "payroll" ? "block" : "hidden"}>
-            <PayrollView refreshSignal={refreshSignal} />
-          </div>
-        )}
-        {visitedSections.has("devices") && (
-          <div className={activeSection === "devices" ? "block" : "hidden"}>
-            <DevicesView refreshSignal={refreshSignal} />
-          </div>
-        )}
-        {visitedSections.has("office") && (
-          <div className={activeSection === "office" ? "block" : "hidden"}>
+        <Suspense fallback={<ViewFallback />}>
+          {visitedSections.has("overview") && (
+            <div className={activeSection === "overview" ? "block" : "hidden"}>
+              <DashboardView
+                refreshSignal={sectionRefresh.overview ?? 0}
+                isActive={activeSection === "overview"}
+              />
+            </div>
+          )}
+          {activeSection === "qr" && <QrTerminalView refreshSignal={sectionRefresh.qr ?? 0} />}
+          {visitedSections.has("attendance") && (
+            <div className={activeSection === "attendance" ? "block" : "hidden"}>
+              <AttendanceView
+                refreshSignal={sectionRefresh.attendance ?? 0}
+                isActive={activeSection === "attendance"}
+                onResolved={() => setBadgeRefresh((s) => s + 1)}
+              />
+            </div>
+          )}
+          {visitedSections.has("employees") && (
+            <div className={activeSection === "employees" ? "block" : "hidden"}>
+              <EmployeesView
+                refreshSignal={sectionRefresh.employees ?? 0}
+                isActive={activeSection === "employees"}
+              />
+            </div>
+          )}
+          {visitedSections.has("shifts") && (
+            <div className={activeSection === "shifts" ? "block" : "hidden"}>
+              <ShiftsPoliciesView refreshSignal={sectionRefresh.shifts ?? 0} />
+            </div>
+          )}
+          {visitedSections.has("payroll") && (
+            <div className={activeSection === "payroll" ? "block" : "hidden"}>
+              <PayrollView refreshSignal={sectionRefresh.payroll ?? 0} />
+            </div>
+          )}
+          {visitedSections.has("devices") && (
+            <div className={activeSection === "devices" ? "block" : "hidden"}>
+              <DevicesView refreshSignal={sectionRefresh.devices ?? 0} />
+            </div>
+          )}
+          {activeSection === "office" && (
             <OfficeSettingsView
-              refreshSignal={refreshSignal}
+              refreshSignal={sectionRefresh.office ?? 0}
               onTenantDisplayChange={(display) => setOfficeSubtitle(display)}
             />
-          </div>
-        )}
+          )}
+          {activeSection === "branches" && (
+            <BranchesView refreshSignal={sectionRefresh.branches ?? 0} />
+          )}
+          {activeSection === "admins" && (
+            <AdminsView refreshSignal={sectionRefresh.admins ?? 0} />
+          )}
+          {activeSection === "licenses" && (
+            <LicenseKeysView
+              access={adminAccess}
+              onAccessChanged={triggerActiveRefresh}
+              refreshSignal={sectionRefresh.licenses ?? 0}
+            />
+          )}
+          {activeSection === "franchise" && (
+            <FranchiseView refreshSignal={sectionRefresh.franchise ?? 0} />
+          )}
+        </Suspense>
       </AppShell>
 
       <SettingsSheet
@@ -314,7 +429,7 @@ function WorkspaceRouter() {
         }}
         onOrganizationUpdated={(orgInfo) => {
           setOfficeSubtitle(formatTenantDisplay(orgInfo.name, orgInfo.locationLabel));
-          setRefreshSignal((s) => s + 1);
+          triggerActiveRefresh();
         }}
       />
       <CommandPalette

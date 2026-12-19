@@ -52,7 +52,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setProvider(null);
       setPendingActivation(null);
-      setError("Sesi Anda telah berakhir. Silakan masuk kembali dengan Google.");
+      const savedLocale =
+        localStorage.getItem("airapay_locale") ?? localStorage.getItem("cyberguard_locale");
+      setError(
+        savedLocale === "id"
+          ? "Sesi Anda telah berakhir. Silakan masuk kembali dengan Google."
+          : "Your session has expired. Please sign in again with Google."
+      );
       void authService.logout().catch(() => {});
     });
   }, []);

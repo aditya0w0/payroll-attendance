@@ -3,8 +3,9 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { ensureOwnerOrganization, generateJoinCode } from "@/lib/tenant";
+import { generateJoinCode } from "@/lib/tenant";
 import { isValidIanaTimeZone } from "@/lib/timezone";
+import { requireTenantPermission } from "@/lib/rbac";
 
 const updateOrgSchema = z.object({
   name: z.string().trim().min(2, "Business name must be at least 2 characters").max(80).optional(),
@@ -32,7 +33,9 @@ const ORG_SELECT = {
 function formatOrgDisplayName(name: string, locationLabel?: string | null): string {
   const cleanName = name.trim();
   const cleanLoc = (locationLabel || "").trim();
-  return cleanLoc ? `${cleanName} — ${cleanLoc}` : cleanName;
+  if (!cleanLoc) return cleanName;
+  if (cleanName.toLowerCase().endsWith(cleanLoc.toLowerCase())) return cleanName;
+  return `${cleanName} · ${cleanLoc}`;
 }
 
 export const dynamic = "force-dynamic";
@@ -50,14 +53,12 @@ async function generateUniqueJoinCode(orgName: string): Promise<string> {
 }
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "DASHBOARD_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
 
-  const orgId =
-    current.user.organizationId ??
-    (await ensureOwnerOrganization(current.user.id, current.user.username));
+  const orgId = auth.access.organizationId;
 
   let org = await prisma.organization.findUnique({
     where: { id: orgId },
@@ -86,10 +87,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "OFFICE_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   const body = await req.json().catch(() => null);
   const parsed = updateOrgSchema.safeParse(body);
@@ -100,9 +104,7 @@ export async function PATCH(req: NextRequest) {
     );
   }
 
-  const orgId =
-    current.user.organizationId ??
-    (await ensureOwnerOrganization(current.user.id, current.user.username));
+  const orgId = current.user.organizationId;
 
   const existing = await prisma.organization.findUnique({ where: { id: orgId } });
   if (!existing) {

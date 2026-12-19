@@ -18,12 +18,92 @@ export interface IntegrityVerificationResult {
   checkedAt: string;
 }
 
-export async function verifyAuditChainIntegrity(): Promise<IntegrityVerificationResult> {
-  const nowStr = new Date().toISOString();
+const AUDIT_VERIFY_SELECT = {
+  id: true,
+  sequenceNumber: true,
+  schemaVersion: true,
+  timestamp: true,
+  actorId: true,
+  actorRole: true,
+  actorName: true,
+  action: true,
+  targetEntity: true,
+  targetId: true,
+  previousValues: true,
+  newValues: true,
+  previousHash: true,
+  currentHash: true,
+  signature: true,
+  ipAddress: true,
+  userAgent: true,
+  reason: true,
+} as const;
 
-  const records = await prisma.auditLog.findMany({
-    orderBy: { sequenceNumber: "asc" },
-  });
+export async function verifyAuditChainIntegrity(options?: {
+  maxRecords?: number;
+  organizationId?: string | null;
+}): Promise<IntegrityVerificationResult> {
+  const nowStr = new Date().toISOString();
+  const GENESIS_HASH =
+    "GENESIS_ANCHOR_0000000000000000000000000000000000000000000000000000000000000000";
+
+  const maxRecords = options?.maxRecords;
+  const whereClause =
+    options && "organizationId" in options ? { organizationId: options.organizationId ?? null } : undefined;
+  let records: Array<any>;
+  let isTailWindow = false;
+
+  if (maxRecords && maxRecords > 0) {
+    // Bounded O(1) verification for real-time health endpoints: verify genesis anchor + latest tail window
+    const [genesisRows, tailDesc] = await Promise.all([
+      prisma.auditLog.findMany({
+        ...(whereClause ? { where: whereClause } : {}),
+        orderBy: { sequenceNumber: "asc" },
+        take: 1,
+        select: AUDIT_VERIFY_SELECT,
+      }),
+      prisma.auditLog.findMany({
+        ...(whereClause ? { where: whereClause } : {}),
+        orderBy: { sequenceNumber: "desc" },
+        take: maxRecords,
+        select: AUDIT_VERIFY_SELECT,
+      }),
+    ]);
+
+    if (genesisRows.length === 0) {
+      return {
+        valid: true,
+        totalRecordsChecked: 0,
+        genesisSequence: 0,
+        latestSequence: 0,
+        checkedAt: nowStr,
+      };
+    }
+
+    const genesis = genesisRows[0];
+    const tail = tailDesc.reverse();
+    if (genesis.sequenceNumber !== 1 || genesis.previousHash !== GENESIS_HASH) {
+      return {
+        valid: false,
+        totalRecordsChecked: 0,
+        genesisSequence: genesis.sequenceNumber,
+        latestSequence: tail[tail.length - 1]?.sequenceNumber ?? genesis.sequenceNumber,
+        brokenSequence: genesis.sequenceNumber,
+        brokenEntityId: genesis.id,
+        error: `Genesis anchor mismatch: expected sequence #1 with genesis previousHash, found #${genesis.sequenceNumber}.`,
+        checkedAt: nowStr,
+      };
+    }
+
+    records = tail;
+    isTailWindow = tail[0].sequenceNumber > 1;
+  } else {
+    records = await prisma.auditLog.findMany({
+      ...(whereClause ? { where: whereClause } : {}),
+      orderBy: { sequenceNumber: "asc" },
+      select: AUDIT_VERIFY_SELECT,
+    });
+  }
 
   if (records.length === 0) {
     return {
@@ -35,11 +115,8 @@ export async function verifyAuditChainIntegrity(): Promise<IntegrityVerification
     };
   }
 
-  const GENESIS_HASH =
-    "GENESIS_ANCHOR_0000000000000000000000000000000000000000000000000000000000000000";
-
   // Check 0: Verify genesis anchor to detect leading-record truncation
-  if (records[0].sequenceNumber !== 1 || records[0].previousHash !== GENESIS_HASH) {
+  if (!isTailWindow && (records[0].sequenceNumber !== 1 || records[0].previousHash !== GENESIS_HASH)) {
     return {
       valid: false,
       totalRecordsChecked: 0,
@@ -52,8 +129,8 @@ export async function verifyAuditChainIntegrity(): Promise<IntegrityVerification
     };
   }
 
-  let expectedSeq = 1;
-  let expectedPrevHash = GENESIS_HASH;
+  let expectedSeq = records[0].sequenceNumber;
+  let expectedPrevHash = records[0].previousHash;
 
   for (let i = 0; i < records.length; i++) {
     const record = records[i];

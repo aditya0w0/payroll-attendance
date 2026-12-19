@@ -261,6 +261,8 @@ export async function POST(req: Request) {
         promptPasskeySetup: true,
         user: {
           id: user.id,
+          email: user.email,
+          username: user.username,
           name: user.employeeProfile!.fullName,
           employeeId: user.employeeProfile!.employeeId,
           position: user.employeeProfile!.position,
@@ -272,14 +274,16 @@ export async function POST(req: Request) {
     // =========================================================================
     // PATH B: Store Invite QR / Join Code (Self-Register New Employee Passwordlessly!)
     // =========================================================================
+    const upperRawJoin = rawJoinCandidate.toUpperCase();
+    const upperNormalized = normalizedCode.toUpperCase();
+    const joinCandidates =
+      upperNormalized.length >= 4 && upperNormalized !== upperRawJoin
+        ? [upperRawJoin, upperNormalized]
+        : [upperRawJoin];
+
     const org = await prisma.organization.findFirst({
       where: {
-        OR: [
-          { joinCode: { equals: rawJoinCandidate, mode: "insensitive" } },
-          ...(normalizedCode.length >= 4
-            ? [{ joinCode: { equals: normalizedCode, mode: "insensitive" as const } }]
-            : []),
-        ],
+        joinCode: { in: joinCandidates },
       },
       include: {
         shifts: {
@@ -335,7 +339,8 @@ export async function POST(req: Request) {
       const username = `${slugBase}.${suffix}`;
       const email = `${username}@employee.airapay.internal`;
       const employeeCode = `EMP-${suffix.toUpperCase()}`;
-      const passwordHash = await bcrypt.hash(crypto.randomBytes(24).toString("base64url"), 10);
+      // Non-matching placeholder avoids ~100ms blocking bcrypt CPU on passwordless device-bound accounts
+      const passwordHash = "$2a$10$passwordless.device.bound.placeholder.hash.disabled.x";
 
       const createdUser = await prisma.$transaction(async (tx) => {
         let targetShiftId =
@@ -446,6 +451,8 @@ export async function POST(req: Request) {
         promptPasskeySetup: true,
         user: {
           id: createdUser.id,
+          email: createdUser.email,
+          username: createdUser.username,
           name: fullName,
           employeeId: employeeCode,
           position,

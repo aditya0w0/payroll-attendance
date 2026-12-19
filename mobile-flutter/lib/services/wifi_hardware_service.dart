@@ -61,24 +61,19 @@ class WifiHardwareService {
   }
 
   Future<WifiHardwareSnapshot> capture() async {
-    String? bssid;
-    String? ssid;
+    final results = await Future.wait<String?>([
+      _info.getWifiBSSID().catchError((_) => null),
+      _info.getWifiName().catchError((_) => null),
+      _info.getWifiIP().catchError((_) => null),
+    ]);
+
+    final bssid = normalizeBssid(results[0]);
+    final ssid = cleanSsid(results[1]);
     String? lanIp;
-
-    try {
-      bssid = normalizeBssid(await _info.getWifiBSSID());
-    } catch (_) {}
-
-    try {
-      ssid = cleanSsid(await _info.getWifiName());
-    } catch (_) {}
-
-    try {
-      final ip = (await _info.getWifiIP())?.trim();
-      if (ip != null && ip.isNotEmpty && ip != '0.0.0.0' && !ip.startsWith('127.')) {
-        lanIp = ip;
-      }
-    } catch (_) {}
+    final ip = results[2]?.trim();
+    if (ip != null && ip.isNotEmpty && ip != '0.0.0.0' && !ip.startsWith('127.')) {
+      lanIp = ip;
+    }
 
     return WifiHardwareSnapshot(
       wifiBssid: bssid,

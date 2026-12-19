@@ -22,9 +22,21 @@ export default defineConfig({
       output: {
         manualChunks: {
           "vendor-react": ["react", "react-dom"],
+          "vendor-radix": [
+            "@radix-ui/react-dialog",
+            "@radix-ui/react-alert-dialog",
+            "@radix-ui/react-switch",
+            "@radix-ui/react-label",
+            "@radix-ui/react-slot",
+            "@radix-ui/react-tabs",
+            "class-variance-authority",
+            "clsx",
+            "tailwind-merge",
+          ],
           "vendor-leaflet": ["leaflet"],
           "vendor-qrcode": ["qrcode"],
           "vendor-icons": ["lucide-react"],
+          "vendor-motion": ["motion"],
           "vendor-pdf": ["jspdf"],
         },
       },

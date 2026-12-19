@@ -81,13 +81,28 @@ export async function recordTransactionalAuditLog(tx: any, params: AuditLogParam
   const newJson = safeStringify(params.newValues);
   const now = new Date();
 
-  // 0. Serialize audit log sequence allocation across concurrent transactions on PostgreSQL
-  if (typeof tx.$executeRaw === "function") {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(74839201)`;
+  // 0. Resolve organizationId first so each tenant gets an independent hash chain & advisory lock
+  let resolvedOrgId = params.organizationId ?? null;
+  if (!resolvedOrgId && params.actorId && typeof tx.user?.findUnique === "function") {
+    const actor = await tx.user.findUnique({
+      where: { id: params.actorId },
+      select: { organizationId: true },
+    });
+    resolvedOrgId = actor?.organizationId ?? null;
   }
 
-  // 1. Fetch latest audit log to establish hash-chain continuity
+  // 0.5 Serialize audit log sequence allocation per tenant across concurrent transactions on PostgreSQL
+  if (typeof tx.$executeRaw === "function") {
+    if (resolvedOrgId) {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`audit:${resolvedOrgId}`}))`;
+    } else {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(74839201)`;
+    }
+  }
+
+  // 1. Fetch latest audit log inside this tenant's chain to establish hash-chain continuity
   const lastLog = await tx.auditLog.findFirst({
+    where: { organizationId: resolvedOrgId },
     orderBy: { sequenceNumber: "desc" },
     select: { sequenceNumber: true, currentHash: true },
   });
@@ -118,16 +133,6 @@ export async function recordTransactionalAuditLog(tx: any, params: AuditLogParam
 
   // 3. Generate Ed25519 digital signature
   const signature = signEventHash(currentHash);
-
-  // 3.5 Resolve organizationId directly for airtight multi-tenant audit indexing
-  let resolvedOrgId = params.organizationId ?? null;
-  if (!resolvedOrgId && params.actorId) {
-    const actor = await tx.user.findUnique({
-      where: { id: params.actorId },
-      select: { organizationId: true },
-    });
-    resolvedOrgId = actor?.organizationId ?? null;
-  }
 
   // 4. Insert AuditLog inside transaction
   const auditLog = await tx.auditLog.create({

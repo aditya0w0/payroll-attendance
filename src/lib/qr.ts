@@ -1,7 +1,17 @@
 import crypto from "crypto";
-import QRCode from "qrcode";
 import { prisma } from "./db";
-import { recordAuditLog } from "./audit";
+
+async function generateQrDataUrl(token: string, expiresAtMs: number): Promise<string> {
+  const { default: QRCode } = await import("qrcode");
+  return QRCode.toDataURL(
+    JSON.stringify({ t: token, exp: expiresAtMs }),
+    {
+      margin: 2,
+      width: 320,
+      color: { dark: "#000000", light: "#ffffff" },
+    }
+  );
+}
 
 export const QR_ROTATION_SECONDS = 15;
 
@@ -9,15 +19,20 @@ export const QR_ROTATION_SECONDS = 15;
  * Gets or creates the current active dynamic QR challenge token.
  * Tokens expire strictly 15 seconds after issuance, or immediately upon being scanned once.
  */
-export async function getOrCreateActiveQRChallenge(organizationId?: string | null): Promise<{
+export async function getOrCreateActiveQRChallenge(
+  organizationId?: string | null,
+  options?: { includeDataUrl?: boolean }
+): Promise<{
   token: string;
+  issuedAt: Date;
   expiresAt: Date;
   secondsRemaining: number;
-  qrDataUrl: string;
+  qrDataUrl?: string;
   consumed: boolean;
   serverTime: string;
 }> {
   const now = new Date();
+  const includeDataUrl = options?.includeDataUrl ?? true;
   const orgFilter = organizationId ? { organizationId } : {};
 
   // Find currently active, unexpired, and unconsumed challenge scoped to this tenant
@@ -40,24 +55,16 @@ export async function getOrCreateActiveQRChallenge(organizationId?: string | nul
       0,
       Math.ceil((activeChallenge.expiresAt.getTime() - now.getTime()) / 1000)
     );
-    const qrPayload = JSON.stringify({
-      t: activeChallenge.token,
-      exp: activeChallenge.expiresAt.getTime(),
-    });
-    const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-      margin: 2,
-      width: 320,
-      color: {
-        dark: "#000000",
-        light: "#ffffff",
-      },
-    });
+    const qrDataUrl = includeDataUrl
+      ? await generateQrDataUrl(activeChallenge.token, activeChallenge.expiresAt.getTime())
+      : undefined;
 
     return {
       token: activeChallenge.token,
+      issuedAt: activeChallenge.issuedAt,
       expiresAt: activeChallenge.expiresAt,
       secondsRemaining,
-      qrDataUrl,
+      ...(qrDataUrl ? { qrDataUrl } : {}),
       consumed: false,
       serverTime: now.toISOString(),
     };
@@ -94,24 +101,16 @@ export async function getOrCreateActiveQRChallenge(organizationId?: string | nul
     },
   });
 
-  const qrPayload = JSON.stringify({
-    t: newChallenge.token,
-    exp: newChallenge.expiresAt.getTime(),
-  });
-  const qrDataUrl = await QRCode.toDataURL(qrPayload, {
-    margin: 2,
-    width: 320,
-    color: {
-      dark: "#000000",
-      light: "#ffffff",
-    },
-  });
+  const qrDataUrl = includeDataUrl
+    ? await generateQrDataUrl(newChallenge.token, newChallenge.expiresAt.getTime())
+    : undefined;
 
   return {
     token: newChallenge.token,
+    issuedAt: newChallenge.issuedAt,
     expiresAt: newChallenge.expiresAt,
     secondsRemaining: QR_ROTATION_SECONDS,
-    qrDataUrl,
+    ...(qrDataUrl ? { qrDataUrl } : {}),
     consumed: false,
     serverTime: now.toISOString(),
   };
@@ -166,6 +165,7 @@ export async function validateAndConsumeQRToken(
 
   // Check A: Token does not exist -> FORGERY ATTEMPT
   if (!challenge) {
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: userId,
       actorRole: "EMPLOYEE",
@@ -190,7 +190,7 @@ export async function validateAndConsumeQRToken(
       code: "FORGED_QR",
       cheatingDetected: true,
       cheatingType: "FORGED_QR",
-      error: "Security Alert: Invalid or forged QR challenge token. This security incident has been flagged to the Owner.",
+      error: "Kode QR tidak valid atau tidak dikenali. Pindai langsung QR aktif di layar Kiosk Admin.",
     };
   }
 
@@ -199,6 +199,7 @@ export async function validateAndConsumeQRToken(
     options?.organizationId &&
     challenge.organizationId !== options.organizationId
   ) {
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       organizationId: options.organizationId,
       actorId: userId,
@@ -251,6 +252,7 @@ export async function validateAndConsumeQRToken(
 
     const consumedByName = consumedByUser?.employeeProfile?.fullName || consumedByUser?.username || "Another Employee";
 
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: userId,
       actorRole: "EMPLOYEE",
@@ -276,7 +278,7 @@ export async function validateAndConsumeQRToken(
       code: "QR_ALREADY_USED",
       cheatingDetected: true,
       cheatingType: "REUSED_QR",
-      error: `Security Alert: This QR code has already been scanned and consumed. Each QR code is single-use only. Token sharing has been flagged to the Owner.`,
+      error: "Kode QR ini sudah digunakan. Setiap QR hanya berlaku sekali pakai, silakan pindai QR terbaru di layar.",
     };
   }
 
@@ -284,6 +286,7 @@ export async function validateAndConsumeQRToken(
   if (now > challenge.expiresAt) {
     const delaySeconds = Math.round((now.getTime() - challenge.expiresAt.getTime()) / 1000);
 
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: userId,
       actorRole: "EMPLOYEE",
@@ -304,9 +307,10 @@ export async function validateAndConsumeQRToken(
     return {
       valid: false,
       statusCode: 410,
+      code: "EXPIRED_QR",
       cheatingDetected: true,
       cheatingType: "EXPIRED_QR",
-      error: `QR code expired ${delaySeconds}s ago. Tokens strictly expire after 15 seconds. Please scan the live workplace terminal directly.`,
+      error: `Kode QR kedaluwarsa ${delaySeconds} detik lalu. Pindai langsung QR aktif di layar Kiosk Admin.`,
     };
   }
 
@@ -346,6 +350,7 @@ export async function validateAndConsumeQRToken(
     }
 
     // Concurrency / Race Condition Defense: Another worker or scan consumed this token
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       organizationId: options?.organizationId ?? null,
       actorId: userId,
@@ -370,7 +375,7 @@ export async function validateAndConsumeQRToken(
       code: "QR_ALREADY_USED",
       cheatingDetected: true,
       cheatingType: "REUSED_QR",
-      error: "Security Alert: This QR code has already been scanned and consumed. Each QR code is single-use only.",
+      error: "Kode QR ini sudah digunakan. Silakan pindai QR terbaru di layar Kiosk Admin.",
     };
   }
 

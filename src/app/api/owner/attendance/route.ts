@@ -1,16 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { calculateEarlyCheckOutDeduction, calculateLateDeduction } from "@/lib/payroll";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
 
 const correctionSchema = z.object({
   recordId: z.string().min(1),
   checkInTime: z.string().optional(),
   checkOutTime: z.string().optional(),
-  status: z.enum(["CHECKED_IN", "COMPLETED", "LATE_COMPLETED", "EXCEPTION"]).optional(),
+  status: z.enum(["CHECKED_IN", "COMPLETED", "LATE_COMPLETED", "EXCEPTION", "REJECTED"]).optional(),
   earlyCheckOutApproved: z.boolean().optional(),
   correctionReason: z.string().min(5, "Mandatory correction reason of at least 5 characters is required"),
 });
@@ -18,25 +17,67 @@ const correctionSchema = z.object({
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "ATTENDANCE_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
 
   const { searchParams } = new URL(req.url);
   const employeeId = searchParams.get("employeeId");
   const shiftDate = searchParams.get("shiftDate");
   const status = searchParams.get("status");
+  const branchId = searchParams.get("branchId");
 
-  const orgId = await requireOwnerOrgId(current.user);
+  if (branchId) {
+    const bc = requireBranchAccess(access, branchId);
+    if (!bc.ok) return bc.response;
+  }
+
+  const orgId = access.organizationId;
   const where: any = { organizationId: orgId };
   if (employeeId) where.employeeId = employeeId;
   if (shiftDate) where.shiftDate = shiftDate;
   if (status) where.status = status;
+  if (branchId) {
+    where.OR = [{ branchId }, { employee: { branchId } }];
+  } else if (access.branchIds !== null) {
+    where.OR = [
+      { branchId: { in: access.branchIds } },
+      { employee: { branchId: { in: access.branchIds } } },
+    ];
+  }
 
   const records = await prisma.attendanceRecord.findMany({
+    relationLoadStrategy: "join",
     where,
-    include: {
+    select: {
+      id: true,
+      employeeId: true,
+      shiftId: true,
+      shiftDate: true,
+      checkInTime: true,
+      checkOutTime: true,
+      scheduledStartTime: true,
+      scheduledEndTime: true,
+      status: true,
+      lateMinutes: true,
+      dailySalarySnapshot: true,
+      lateDeduction: true,
+      netDailyEarnings: true,
+      checkInLatitude: true,
+      checkInLongitude: true,
+      checkInDistanceMeters: true,
+      checkInClientIp: true,
+      checkOutLatitude: true,
+      checkOutLongitude: true,
+      checkOutDistanceMeters: true,
+      checkOutClientIp: true,
+      manualCorrectionNote: true,
+      isEarlyCheckOut: true,
+      earlyCheckOutMinutes: true,
+      earlyCheckOutReason: true,
+      earlyCheckOutApproved: true,
       employee: {
         select: {
           fullName: true,
@@ -61,10 +102,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "ATTENDANCE_CORRECT", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -79,7 +124,7 @@ export async function PATCH(req: NextRequest) {
 
     const { recordId, checkInTime, checkOutTime, status, earlyCheckOutApproved, correctionReason } = result.data;
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = access.organizationId;
 
     const existing = await prisma.attendanceRecord.findUnique({
       where: { id: recordId },
@@ -92,6 +137,9 @@ export async function PATCH(req: NextRequest) {
     if (!existing || existing.organizationId !== orgId) {
       return NextResponse.json({ error: "Attendance record not found" }, { status: 404 });
     }
+
+    const branchCheck = requireBranchAccess(access, existing.branchId ?? existing.employee.branchId);
+    if (!branchCheck.ok) return branchCheck.response;
 
     const [shiftYearStr, shiftMonthStr] = existing.shiftDate.split("-");
     const shiftYear = parseInt(shiftYearStr, 10);
@@ -171,6 +219,10 @@ export async function PATCH(req: NextRequest) {
             netDailyEarnings: lateCalc.netDailyEarnings,
           };
 
+    const isRejected = finalStatus === "REJECTED";
+    const resolvedDeduction = isRejected ? existing.dailySalarySnapshot : earlyCalc.totalDeduction;
+    const resolvedNetEarnings = isRejected ? 0 : earlyCalc.netDailyEarnings;
+
     // Atomic transaction with per-period advisory lock prevents TOCTOU against concurrent payroll finalization
     const updated = await prisma.$transaction(async (tx) => {
       if (!isNaN(shiftYear) && !isNaN(shiftMonth)) {
@@ -197,8 +249,8 @@ export async function PATCH(req: NextRequest) {
           checkOutTime: newCheckOut,
           status: finalStatus,
           lateMinutes: lateCalc.lateMinutes,
-          lateDeduction: earlyCalc.totalDeduction,
-          netDailyEarnings: earlyCalc.netDailyEarnings,
+          lateDeduction: resolvedDeduction,
+          netDailyEarnings: resolvedNetEarnings,
           isEarlyCheckOut: recalculatedEarly,
           earlyCheckOutMinutes: recalculatedEarlyMinutes,
           earlyCheckOutApproved: resolvedEarlyApproved,

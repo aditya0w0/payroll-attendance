@@ -121,6 +121,52 @@ describe("Desktop Admin Abstraction & i18n", () => {
     });
   });
 
+  it("normalizes backend dailyTrends using rawDate and handles present>0 when scheduled=0", async () => {
+    const requestMock = vi.fn(async () => ({
+      success: true,
+      range: "7d",
+      endDate: "2026-12-16",
+      kpi: {
+        attendanceRatePercentage: 100,
+        totalLateMinutes: 0,
+        totalLateDeductions: 0,
+      },
+      dailyTrends: [
+        { date: "15 Des", rawDate: "2026-12-15", scheduled: 0, hadir: 0, terlambat: 0, alpa: 0 },
+        { date: "16 Des", rawDate: "2026-12-16", scheduled: 0, hadir: 1, terlambat: 0, alpa: 0 },
+      ],
+      employeeRoster: [
+        {
+          id: "emp_1",
+          name: "Aditya Galang",
+          employeeCode: "EMP-001",
+          shiftName: "Shift Pagi",
+          records: [
+            {
+              shiftDate: "2026-12-16",
+              status: "CHECKED_IN",
+              checkInTime: "2026-12-16T01:10:00.000Z",
+              checkOutTime: null,
+              lateMinutes: 0,
+            },
+          ],
+        },
+      ],
+    }));
+    const transport = createMockTransport({
+      request: requestMock as unknown as ITransport["request"],
+    });
+    const service = new DashboardService(transport);
+
+    const res = await service.getAnalytics("7d");
+    expect(res.summary.presentToday).toBe(1);
+    expect(res.dailySeries[0].attendanceRate).toBe(0);
+    expect(res.dailySeries[1].date).toBe("2026-12-16");
+    expect(res.dailySeries[1].label).toBe("16 Des");
+    expect(res.dailySeries[1].presentCount).toBe(1);
+    expect(res.dailySeries[1].attendanceRate).toBe(100);
+  });
+
   it("normalizes serialized Rust AppError objects into DomainError", () => {
     const err = DomainError.fromUnknown({
       code: "API_ERROR",

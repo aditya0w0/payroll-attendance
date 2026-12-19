@@ -1,5 +1,5 @@
 import { getTransport, type ITransport } from "@/core/transport";
-import type { UpdateInfo, UpdateProgress } from "@/domain/models";
+import type { UpdateChannel, UpdateInfo, UpdateProgress } from "@/domain/models";
 
 export class UpdateService {
   constructor(private readonly transport: ITransport = getTransport()) {}
@@ -8,12 +8,12 @@ export class UpdateService {
     return this.transport.isNativeDesktop;
   }
 
-  check(): Promise<UpdateInfo> {
-    return this.transport.checkForUpdate();
+  check(channel: UpdateChannel = "stable"): Promise<UpdateInfo> {
+    return this.transport.checkForUpdate(channel);
   }
 
-  downloadAndInstall(autoRelaunch = false): Promise<boolean> {
-    return this.transport.downloadAndInstallUpdate(autoRelaunch);
+  downloadAndInstall(autoRelaunch = false, channel: UpdateChannel = "stable"): Promise<boolean> {
+    return this.transport.downloadAndInstallUpdate(autoRelaunch, channel);
   }
 
   relaunch(): Promise<void> {

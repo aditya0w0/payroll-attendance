@@ -8,6 +8,7 @@ import { useToast } from "@/state/ToastContext";
 import { formatDateTime } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge, type BadgeTone } from "@/components/hig/Badge";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
@@ -201,7 +202,7 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
     };
   }
 
-  if (action.includes("PAYROLL_FINALIZ")) {
+  if (action.includes("PAYROLL") && action.includes("FINALIZ")) {
     return {
       label: isId ? "Payroll Final" : "Payroll Finalized",
       tone: "blue",
@@ -213,7 +214,7 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
     };
   }
 
-  if (action.includes("ATTENDANCE_CORRECT")) {
+  if (action.includes("ATTENDANCE") && action.includes("CORRECT")) {
     return {
       label: isId ? "Koreksi Absensi" : "Attendance Corrected",
       tone: "orange",
@@ -225,7 +226,11 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
     };
   }
 
-  if (action.includes("DEVICE_UNLOCK") || action.includes("DEVICE_RESET")) {
+  if (
+    action.includes("DEVICE_UNLOCK") ||
+    action.includes("DEVICE_RESET") ||
+    (action.includes("DEVICE") && action.includes("RESET"))
+  ) {
     return {
       label: isId ? "Ganti Perangkat" : "Device Reset",
       tone: "orange",
@@ -246,6 +251,18 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
         (isId
           ? "Akses perangkat karyawan dicabut oleh Pemilik."
           : "Employee device access was revoked by Owner."),
+    };
+  }
+
+  if (action.includes("EMPLOYEE_DELET") || action.includes("EMPLOYEE_REMOV")) {
+    return {
+      label: isId ? "Karyawan Dihapus" : "Employee Deleted",
+      tone: "red",
+      description:
+        rawReason ||
+        (isId
+          ? "Data karyawan dihapus oleh Pemilik."
+          : "Employee record was deleted by Owner."),
     };
   }
 
@@ -302,22 +319,27 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
 
   const loadSeqRef = useRef(0);
 
+  const loadHealth = useCallback(async () => {
+    try {
+      const healthData = await auditService.getHealth();
+      setHealth(healthData);
+    } catch {
+      // Non-blocking health telemetry
+    }
+  }, []);
+
   const load = useCallback(async () => {
     const reqId = ++loadSeqRef.current;
     setLoading(true);
     setError(null);
     try {
-      const [logList, healthData] = await Promise.all([
-        auditService.list({
-          action: category || undefined,
-          query: debouncedQuery || undefined,
-          limit: 100,
-        }),
-        auditService.getHealth().catch(() => null),
-      ]);
+      const logList = await auditService.list({
+        action: category || undefined,
+        query: debouncedQuery || undefined,
+        limit: 100,
+      });
       if (reqId !== loadSeqRef.current) return;
       setLogs(logList);
-      setHealth(healthData);
     } catch (err) {
       if (reqId !== loadSeqRef.current) return;
       setError(DomainError.fromUnknown(err).message);
@@ -329,14 +351,19 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
   }, [category, debouncedQuery]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load, refreshSignal]);
+
+  // Only check cryptographic chain health on initial mount & explicit refresh (NOT on every search keystroke)
+  useEffect(() => {
+    void loadHealth();
+  }, [loadHealth, refreshSignal]);
 
   const handleFlush = async () => {
     try {
       await auditService.flushOutbox();
       showToast(isId ? "Catatan keamanan berhasil disinkronkan." : "Security logs synced.", "success");
-      await load();
+      await Promise.all([load(), loadHealth()]);
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     }
@@ -345,8 +372,10 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
   const handleExportSigned = async () => {
     try {
       const payload = await auditService.exportSigned();
-      const blob = new Blob([JSON.stringify(payload, null, 2)], {
-        type: "application/json",
+      const rawNdjson = typeof payload?.raw === "string" ? payload.raw : null;
+      const content = rawNdjson ?? JSON.stringify(payload, null, 2);
+      const blob = new Blob([content], {
+        type: rawNdjson ? "application/x-ndjson" : "application/json",
       });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -357,7 +386,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         month: "2-digit",
         day: "2-digit",
       }).format(new Date());
-      a.download = `airapay-audit-signed-${jakartaDate}.json`;
+      a.download = `airapay-audit-signed-${jakartaDate}.${rawNdjson ? "jsonl" : "json"}`;
       a.click();
       URL.revokeObjectURL(url);
       showToast(
@@ -369,6 +398,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
     }
   };
 
+  const chainBroken = health?.chainValid === false;
   const isHealthy = health ? health.healthy : true;
 
   return (
@@ -388,7 +418,7 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
             ]}
           />
           <div className="relative w-64">
-            <Search className="w-3.5 h-3.5 text-[var(--hig-text-tertiary)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <Search className="w-3.5 h-3.5 text-subtle absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               className="hig-input pl-9"
               value={query}
@@ -401,16 +431,20 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         <div className="flex flex-wrap items-center gap-2.5">
           <div
             className={`inline-flex items-center gap-1.5 text-[12px] font-medium ${
-              isHealthy ? "text-[var(--hig-green)]" : "text-[var(--hig-orange)]"
+              chainBroken ? "text-danger" : isHealthy ? "text-success" : "text-warning"
             }`}
           >
             {isHealthy ? (
-              <ShieldCheck className="w-4 h-4 shrink-0" />
+              <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
             ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0" />
+              <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
             )}
             <span>
-              {isHealthy
+              {chainBroken
+                ? isId
+                  ? "Peringatan: integritas rantai audit terganggu"
+                  : "Warning: audit chain integrity mismatch"
+                : isHealthy
                 ? isId
                   ? "Semua log terenkripsi & tersinkron"
                   : "All logs encrypted & synced"
@@ -442,47 +476,38 @@ export function AuditLogsView({ refreshSignal }: { refreshSignal: number }) {
         ) : logs.length === 0 ? (
           <EmptyState title={t.app.noData} />
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left border-collapse">
-              <thead>
-                <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                  <th className="py-3 px-5">{isId ? "Waktu" : t.audit.timestamp}</th>
-                  <th className="py-3 px-4">{isId ? "Aktor" : t.audit.actor}</th>
-                  <th className="py-3 px-4">{isId ? "Peristiwa" : t.audit.action}</th>
-                  <th className="py-3 px-5">{isId ? "Keterangan" : "Details"}</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                {logs.map((log) => {
-                  const evt = humanizeAuditEvent(log, isId);
-                  return (
-                    <tr
-                      key={log.id}
-                      className="hover:bg-[var(--hig-surface-alt)] transition-colors"
-                    >
-                      <td className="py-3.5 px-5 tabular-nums whitespace-nowrap text-[12px] text-[var(--hig-text-secondary)]">
-                        {formatDateTime(log.timestamp, locale)}
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="font-semibold text-[var(--hig-text)]">
-                          {log.actorName}
-                        </div>
-                        <div className="text-[11.5px] text-[var(--hig-text-secondary)]">
-                          {humanizeRole(log.actorRole, isId)}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <Badge tone={evt.tone}>{evt.label}</Badge>
-                      </td>
-                      <td className="py-3.5 px-5 text-[13px] text-[var(--hig-text)]">
-                        {evt.description}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>{isId ? "Waktu" : t.audit.timestamp}</TableHead>
+                <TableHead>{isId ? "Aktor" : t.audit.actor}</TableHead>
+                <TableHead>{isId ? "Peristiwa" : t.audit.action}</TableHead>
+                <TableHead>{isId ? "Keterangan" : "Details"}</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {logs.map((log) => {
+                const evt = humanizeAuditEvent(log, isId);
+                return (
+                  <TableRow key={log.id}>
+                    <TableCell className="tabular-nums whitespace-nowrap text-[12px] text-muted">
+                      {formatDateTime(log.timestamp, locale)}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <div className="font-semibold text-ink">{log.actorName}</div>
+                      <div className="text-[11.5px] text-muted">
+                        {humanizeRole(log.actorRole, isId)}
+                      </div>
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">
+                      <Badge tone={evt.tone}>{evt.label}</Badge>
+                    </TableCell>
+                    <TableCell>{evt.description}</TableCell>
+                  </TableRow>
+                );
+              })}
+            </TableBody>
+          </Table>
         )}
       </Card>
     </div>

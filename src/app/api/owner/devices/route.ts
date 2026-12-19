@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { executeRevokeDeviceAccess } from "@/lib/device-service";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireTenantPermission } from "@/lib/rbac";
 
 const deviceActionSchema = z.object({
   action: z.enum([
@@ -23,12 +23,12 @@ const deviceActionSchema = z.object({
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "DEVICES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const orgId = auth.access.organizationId;
   const [devices, unlockRequests] = await Promise.all([
     prisma.deviceRegistration.findMany({
       where: { user: { organizationId: orgId } },
@@ -69,10 +69,13 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const current = await getCurrentUser(req);
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "DEVICES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);

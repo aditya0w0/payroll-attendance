@@ -5,7 +5,7 @@ import { extractTrustedClientIp } from "@/lib/client-ip";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const current = await getCurrentUser(req);
+  const current = await getCurrentUser(req, { lean: true });
   if (!current || current.user.role !== "OWNER") {
     return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
   }

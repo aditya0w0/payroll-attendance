@@ -16,6 +16,7 @@ import { recordAuditLog, recordTransactionalAuditLog } from "@/lib/audit";
 import { calculateHaversineDistance } from "@/lib/geo";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 import { normalizeBssid, normalizeIpEntry, parseBssidList, parseIpList } from "@/lib/wifi-bssid";
+import { checkOrganizationLicense } from "@/lib/rbac";
 
 const scanPayloadSchema = z
   .object({
@@ -45,17 +46,51 @@ const scanPayloadSchema = z
  * Enforces Dual Geofence (GPS Haversine), Office WiFi IP Verification,
  * Single-Device Binding, and 15-second Single-Use Dynamic QR Token Burn.
  */
+async function assertPayrollPeriodUnlocked(
+  tx: any,
+  organizationId: string | null,
+  shiftDate: string
+): Promise<void> {
+  if (!organizationId) return;
+  const [yearStr, monthStr] = shiftDate.split("-");
+  const year = parseInt(yearStr, 10);
+  const month = parseInt(monthStr, 10);
+  if (isNaN(year) || isNaN(month)) return;
+
+  if (typeof tx.$executeRaw === "function") {
+    const lockKey = `payroll:${organizationId}:${year}:${month}`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
+  }
+  if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
+    const finalizedPeriod = await tx.payrollPeriod.findFirst({
+      where: { organizationId, year, month },
+      select: { status: true },
+    });
+    if (finalizedPeriod?.status === "FINALIZED") {
+      throw new Error("PAYROLL_PERIOD_FINALIZED");
+    }
+  }
+}
+
 export async function handleAttendanceScan(req: Request) {
   try {
     const current = await getCurrentUser(req);
     if (!current) {
-      return NextResponse.json({ error: "Unauthenticated. Please log in." }, { status: 401 });
+      return NextResponse.json({ error: "Sesi belum masuk. Silakan login kembali.", code: "UNAUTHENTICATED" }, { status: 401 });
     }
 
     const { user } = current;
     if (user.role !== "EMPLOYEE" || !user.employeeProfile) {
       return NextResponse.json(
-        { error: "Only registered employees can scan for attendance." },
+        { error: "Hanya karyawan terdaftar yang dapat melakukan presensi.", code: "EMPLOYEE_ONLY" },
+        { status: 403 }
+      );
+    }
+
+    const licenseCheck = await checkOrganizationLicense(user.organizationId);
+    if (!licenseCheck.ok) {
+      return NextResponse.json(
+        { error: licenseCheck.message, code: `LICENSE_${licenseCheck.status}` },
         { status: 403 }
       );
     }
@@ -64,7 +99,7 @@ export async function handleAttendanceScan(req: Request) {
     const parseRes = scanPayloadSchema.safeParse(body);
     if (!parseRes.success) {
       return NextResponse.json(
-        { error: "Invalid scan payload", details: parseRes.error.flatten() },
+        { error: "Data pindaian QR tidak valid.", code: "INVALID_SCAN_PAYLOAD", details: parseRes.error.flatten() },
         { status: 400 }
       );
     }
@@ -102,13 +137,63 @@ export async function handleAttendanceScan(req: Request) {
     const employee = user.employeeProfile;
     const employeeOrgId = employee.organizationId ?? user.organizationId ?? null;
 
-    // 2. Fetch Active Office Physical & Network Configuration scoped to the employee's tenant
-    const officeConfig = employeeOrgId
-      ? await prisma.officeConfig.findFirst({
-          where: { organizationId: employeeOrgId },
-          orderBy: { updatedAt: "desc" },
-        })
-      : null;
+    const cleanFp = deviceFingerprint?.trim() || "";
+    const shift = employee.shift;
+    const now = new Date();
+    const defaultShiftDate = determineActiveShiftDate(
+      now,
+      shift.startTime,
+      shift.endTime,
+      shift.isOvernight,
+      BUSINESS_TIMEZONE
+    );
+    const defaultYesterdayShiftDate = subtractCalendarDay(defaultShiftDate);
+
+    // 2. Single-Wave Parallel Prefetch (1 RTT): office config, org timezone, buddy-punch check,
+    //    and today + yesterday attendance records in WIB (re-queried only for non-WIB midnight edge)
+    const [officeConfig, orgRecord, otherDeviceOwner, prefetchedToday, prefetchedYesterday] =
+      await Promise.all([
+        employeeOrgId
+          ? prisma.officeConfig.findFirst({
+              where: { organizationId: employeeOrgId },
+              orderBy: { updatedAt: "desc" },
+            })
+          : Promise.resolve(null),
+        employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
+          ? prisma.organization.findUnique({
+              where: { id: employeeOrgId },
+              select: { timezone: true },
+            })
+          : Promise.resolve(null),
+        user.role === "EMPLOYEE" &&
+        cleanFp &&
+        typeof prisma.deviceRegistration?.findFirst === "function"
+          ? prisma.deviceRegistration.findFirst({
+              where: {
+                deviceFingerprint: cleanFp,
+                isActive: true,
+                userId: { not: user.id },
+              },
+              select: { userId: true, deviceName: true },
+            })
+          : Promise.resolve(null),
+        prisma.attendanceRecord.findUnique({
+          where: {
+            employeeId_shiftDate: {
+              employeeId: employee.id,
+              shiftDate: defaultShiftDate,
+            },
+          },
+        }),
+        prisma.attendanceRecord.findUnique({
+          where: {
+            employeeId_shiftDate: {
+              employeeId: employee.id,
+              shiftDate: defaultYesterdayShiftDate,
+            },
+          },
+        }),
+      ]);
 
     const activeConfig = officeConfig || {
       officeName: "Kantor Utama",
@@ -236,8 +321,9 @@ export async function handleAttendanceScan(req: Request) {
       const isSyntheticAccuracy =
         typeof accuracy !== "number" || !Number.isFinite(accuracy) || accuracy < 0.5;
       const isExactPinCopy =
-        Math.abs(latitude - activeConfig.latitude) < 1e-6 &&
-        Math.abs(longitude - activeConfig.longitude) < 1e-6;
+        !isWifiMatched &&
+        Math.abs(latitude - activeConfig.latitude) < 1e-7 &&
+        Math.abs(longitude - activeConfig.longitude) < 1e-7;
 
       if (isMockLocation || outOfRange || isNullIsland || isSyntheticAccuracy || isExactPinCopy) {
         const spoofReason = isMockLocation
@@ -280,11 +366,11 @@ export async function handleAttendanceScan(req: Request) {
       }
 
       // Indoor Ruko Fallback (WiFi Priority Balancing):
-      // When an employee is genuinely inside the shop and satellites cannot penetrate the roof:
-      // If WiFi matches 100% and enforceWifiIp == true, tolerate up to 150m accuracy window
-      // because physical attachment to the workplace WiFi network already validates on-site presence.
-      // If WiFi is NOT enforced or does not match, keep the strict configured maxGpsAccuracy (default: 80m).
-      const maxAllowedAccuracy = (activeConfig.enforceWifiIp && isWifiMatched)
+      // When an employee is genuinely inside the office and satellites cannot penetrate the roof:
+      // If the device is verified on the office WiFi network (WAN IP or hardware BSSID match),
+      // tolerate up to 150m GPS accuracy and 50m measurement uncertainty buffer.
+      // Otherwise keep the strict configured maxGpsAccuracy (default: 80m) and 25m buffer.
+      const maxAllowedAccuracy = isWifiMatched
         ? Math.max(activeConfig.maxGpsAccuracy, 150)
         : activeConfig.maxGpsAccuracy;
 
@@ -292,7 +378,7 @@ export async function handleAttendanceScan(req: Request) {
       if (typeof accuracy === "number" && accuracy > maxAllowedAccuracy) {
         return NextResponse.json(
           {
-            error: "Sinyal GPS terlalu lemah atau tidak akurat. Harap tunggu hingga sinyal GPS stabil.",
+            error: `Sinyal GPS belum akurat (±${Math.round(accuracy)}m, batas maksimal ${maxAllowedAccuracy}m). Tunggu beberapa detik hingga sinyal GPS presisi terkunci.`,
             code: "GPS_LOW_ACCURACY",
             accuracy,
             maxAllowedAccuracy,
@@ -311,17 +397,18 @@ export async function handleAttendanceScan(req: Request) {
 
       // Account for standard GPS measurement uncertainty (up to 50% of reported accuracy, capped at 25m or 50m if WiFi verified)
       // This prevents false rejections when employees are inside the building or under concrete roofs
-      const maxBuffer = (activeConfig.enforceWifiIp && isWifiMatched) ? 50 : 25;
+      const maxBuffer = isWifiMatched ? 50 : 25;
       const measurementBuffer = Math.min(Math.max(0, (accuracy || 0) * 0.5), maxBuffer);
       const effectiveDistance = Math.max(0, distanceMeters - measurementBuffer);
 
       if (effectiveDistance > activeConfig.radiusMeters) {
         return NextResponse.json(
           {
-            error: `Lokasi Anda berada di luar area kantor (${distanceMeters}m dari batas ${activeConfig.radiusMeters}m).`,
+            error: `Lokasi Anda terdeteksi ${distanceMeters}m dari titik kantor (batas ${activeConfig.radiusMeters}m, akurasi GPS ±${Math.round(accuracy || 0)}m). Pastikan GPS presisi aktif atau periksa pin kantor di Admin.`,
             code: "GEO_OUT_OF_BOUNDS",
             distance: distanceMeters,
             effectiveDistance,
+            accuracy: accuracy ?? null,
             maxRadius: activeConfig.radiusMeters,
           },
           { status: 403 }
@@ -335,6 +422,7 @@ export async function handleAttendanceScan(req: Request) {
         return NextResponse.json(
           {
             error: "DEVICE_NOT_AUTHORIZED",
+            code: "DEVICE_NOT_AUTHORIZED",
             message:
               "Presensi ditolak: Akun belum terikat pada perangkat resmi. Silakan login ulang untuk mendaftarkan perangkat Anda.",
           },
@@ -343,7 +431,6 @@ export async function handleAttendanceScan(req: Request) {
       }
 
       const regFp = user.deviceRegistration.deviceFingerprint;
-      const cleanFp = deviceFingerprint?.trim() || "";
       if (regFp && (!cleanFp || regFp !== cleanFp)) {
         await recordAuditLog({
           organizationId: employeeOrgId,
@@ -369,53 +456,45 @@ export async function handleAttendanceScan(req: Request) {
         return NextResponse.json(
           {
             error: "DEVICE_MISMATCH",
+            code: "DEVICE_MISMATCH",
             message:
-              "Attendance scan rejected: You can only punch attendance from your registered authorized device. This security alert has been reported to the Owner.",
+              "Presensi ditolak: Anda hanya dapat absen dari perangkat terdaftar milik Anda. Insiden ini telah dilaporkan ke Owner.",
           },
           { status: 403 }
         );
       }
 
       // Buddy-Punching Defense: Reject if this device fingerprint is actively bound to another employee
-      if (cleanFp && typeof prisma.deviceRegistration?.findFirst === "function") {
-        const otherDeviceOwner = await prisma.deviceRegistration.findFirst({
-          where: {
-            deviceFingerprint: cleanFp,
-            isActive: true,
-            userId: { not: user.id },
+      if (otherDeviceOwner) {
+        await recordAuditLog({
+          organizationId: employeeOrgId,
+          actorId: user.id,
+          actorRole: "EMPLOYEE",
+          actorName: employee.fullName,
+          action: "CHEATING_ALERT_BUDDY_PUNCH",
+          targetEntity: "ATTENDANCE_SECURITY",
+          targetId: user.id,
+          newValues: {
+            attemptedFingerprint: cleanFp,
+            boundToOtherUserId: otherDeviceOwner.userId,
+            boundDeviceName: otherDeviceOwner.deviceName,
+            incident: "Attempted to scan attendance using another employee's bound mobile device.",
           },
-          select: { userId: true, deviceName: true },
+          ipAddress: clientIp,
+          userAgent,
+          reason: "Security Alert: Suspected buddy-punching detected on a device already bound to another employee.",
         });
-        if (otherDeviceOwner) {
-          await recordAuditLog({
-            organizationId: employeeOrgId,
-            actorId: user.id,
-            actorRole: "EMPLOYEE",
-            actorName: employee.fullName,
-            action: "CHEATING_ALERT_BUDDY_PUNCH",
-            targetEntity: "ATTENDANCE_SECURITY",
-            targetId: user.id,
-            newValues: {
-              attemptedFingerprint: cleanFp,
-              boundToOtherUserId: otherDeviceOwner.userId,
-              boundDeviceName: otherDeviceOwner.deviceName,
-              incident: "Attempted to scan attendance using another employee's bound mobile device.",
-            },
-            ipAddress: clientIp,
-            userAgent,
-            reason: "Security Alert: Suspected buddy-punching detected on a device already bound to another employee.",
-          });
 
-          return NextResponse.json(
-            {
-              error: "SHARED_DEVICE_BLOCKED",
-              message:
-                "Presensi ditolak: Perangkat ini sudah terdaftar untuk akun karyawan lain. Insiden ini telah dilaporkan ke Owner.",
-              cheatingDetected: true,
-            },
-            { status: 403 }
-          );
-        }
+        return NextResponse.json(
+          {
+            error: "SHARED_DEVICE_BLOCKED",
+            code: "SHARED_DEVICE_BLOCKED",
+            message:
+              "Presensi ditolak: Perangkat ini sudah terdaftar untuk akun karyawan lain. Insiden ini telah dilaporkan ke Owner.",
+            cheatingDetected: true,
+          },
+          { status: 403 }
+        );
       }
 
       // If registered device has no fingerprint stored yet (bound via passkey), bind it and keep session in sync
@@ -435,16 +514,15 @@ export async function handleAttendanceScan(req: Request) {
       }
     }
 
-    const shift = employee.shift;
-    const now = new Date();
-    const orgRecord =
-      employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
-        ? await prisma.organization.findUnique({
-            where: { id: employeeOrgId },
-            select: { timezone: true },
-          })
-        : null;
     const orgTimeZone = orgRecord?.timezone || BUSINESS_TIMEZONE;
+    const tzLabel =
+      orgTimeZone === "Asia/Jakarta"
+        ? "WIB"
+        : orgTimeZone === "Asia/Makassar"
+        ? "WITA"
+        : orgTimeZone === "Asia/Jayapura"
+        ? "WIT"
+        : orgTimeZone;
 
     // 6. Determine Active Shift Date in the organization's timezone (with past-midnight overtime checkout support)
     let shiftDate = determineActiveShiftDate(
@@ -454,36 +532,42 @@ export async function handleAttendanceScan(req: Request) {
       shift.isOvernight,
       orgTimeZone
     );
+    const yesterdayShiftDate = subtractCalendarDay(shiftDate);
 
-    // 7. Query for existing attendance record for this shift date
-    let existingRecord = await prisma.attendanceRecord.findUnique({
-      where: {
-        employeeId_shiftDate: {
-          employeeId: employee.id,
-          shiftDate,
-        },
-      },
-    });
+    // 7. Reuse Wave 1 prefetched records when shiftDate matches WIB (99% case = 0 extra RTT);
+    //    only re-query if a non-WIB workspace (WITA/WIT) crosses midnight into a different date.
+    const [todayRecord, openYesterday] =
+      shiftDate === defaultShiftDate
+        ? [prefetchedToday, prefetchedYesterday]
+        : await Promise.all([
+            prisma.attendanceRecord.findUnique({
+              where: {
+                employeeId_shiftDate: {
+                  employeeId: employee.id,
+                  shiftDate,
+                },
+              },
+            }),
+            prisma.attendanceRecord.findUnique({
+              where: {
+                employeeId_shiftDate: {
+                  employeeId: employee.id,
+                  shiftDate: yesterdayShiftDate,
+                },
+              },
+            }),
+          ]);
 
+    let existingRecord = todayRecord;
     // Past-midnight overtime guard: if no record today, check if yesterday still has an open CHECKED_IN shift within 18h
-    if (!existingRecord) {
-      const yesterdayShiftDate = subtractCalendarDay(shiftDate);
-      const openYesterday = await prisma.attendanceRecord.findUnique({
-        where: {
-          employeeId_shiftDate: {
-            employeeId: employee.id,
-            shiftDate: yesterdayShiftDate,
-          },
-        },
-      });
-      if (
-        openYesterday &&
-        openYesterday.status === "CHECKED_IN" &&
-        now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
-      ) {
-        existingRecord = openYesterday;
-        shiftDate = yesterdayShiftDate;
-      }
+    if (
+      !existingRecord &&
+      openYesterday &&
+      openYesterday.status === "CHECKED_IN" &&
+      now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
+    ) {
+      existingRecord = openYesterday;
+      shiftDate = yesterdayShiftDate;
     }
 
     const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
@@ -591,12 +675,17 @@ export async function handleAttendanceScan(req: Request) {
 
       if (isEarlyCheckOut) {
         if (!parseRes.data.forceEarlyCheckout) {
+          const endHm = formatJakartaTime(existingRecord.scheduledEndTime, false, orgTimeZone);
+          const remainingText =
+            minutesEarly >= 60
+              ? `${Math.floor(minutesEarly / 60)}j ${minutesEarly % 60 ? `${minutesEarly % 60}m` : ""}`.trim()
+              : `${minutesEarly} menit`;
           return NextResponse.json(
             {
               error: "Shift kerja Anda belum berakhir.",
               code: "EARLY_CHECKOUT_RESTRICTED",
-              message: `Shift Anda dijadwalkan selesai pukul ${formatJakartaTime(existingRecord.scheduledEndTime)} WIB (${minutesEarly} menit lagi). Pulang lebih awal memerlukan konfirmasi alasan dan izin atasan.`,
-              scheduledEndTime: formatJakartaTime(existingRecord.scheduledEndTime),
+              message: `Shift dijadwalkan selesai pukul ${endHm} ${tzLabel} (${remainingText} lagi). Pulang lebih awal memerlukan alasan dan persetujuan Owner.`,
+              scheduledEndTime: endHm,
               minutesEarly,
               checkInTime: existingRecord.checkInTime,
             },
@@ -654,36 +743,19 @@ export async function handleAttendanceScan(req: Request) {
         ? calculateEarlyCheckOutDeduction(
             minutesEarly,
             existingRecord.dailySalarySnapshot,
-            existingRecord.lateDeduction,
+            lateCalc.lateDeduction,
             policyConfig
           )
         : {
             earlyDeduction: 0,
-            totalDeduction: existingRecord.lateDeduction,
-            netDailyEarnings: existingRecord.netDailyEarnings,
+            totalDeduction: lateCalc.lateDeduction,
+            netDailyEarnings: lateCalc.netDailyEarnings,
           };
 
       const finalStatus = existingRecord.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED";
 
       const updatedRecord = await prisma.$transaction(async (tx) => {
-        // Lock payroll period for this shiftDate to prevent racing with payroll finalization
-        const [coYearStr, coMonthStr] = shiftDate.split("-");
-        const coYear = parseInt(coYearStr, 10);
-        const coMonth = parseInt(coMonthStr, 10);
-        if (employeeOrgId && !isNaN(coYear) && !isNaN(coMonth)) {
-          if (typeof tx.$executeRaw === "function") {
-            const lockKey = `payroll:${employeeOrgId}:${coYear}:${coMonth}`;
-            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-          }
-          if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
-            const finalizedPeriod = await tx.payrollPeriod.findFirst({
-              where: { organizationId: employeeOrgId, year: coYear, month: coMonth },
-            });
-            if (finalizedPeriod?.status === "FINALIZED") {
-              throw new Error("PAYROLL_PERIOD_FINALIZED");
-            }
-          }
-        }
+        await assertPayrollPeriodUnlocked(tx, employeeOrgId, shiftDate);
 
         // Concurrency Guard: Atomic transition CHECKED_IN -> COMPLETED/LATE_COMPLETED
         const updateRes = await tx.attendanceRecord.updateMany({
@@ -712,11 +784,19 @@ export async function handleAttendanceScan(req: Request) {
           throw new Error("CONCURRENT_CHECKOUT");
         }
 
-        const updated = (await tx.attendanceRecord.findUnique({
-          where: { id: existingRecord.id },
-        }))!;
+        // Compose updated view directly from authoritative inputs (saves 1 DB RTT inside lock)
+        const updated = {
+          ...existingRecord,
+          checkOutTime: now,
+          status: finalStatus,
+          lateDeduction: earlyCalc.totalDeduction,
+          netDailyEarnings: earlyCalc.netDailyEarnings,
+          isEarlyCheckOut,
+          earlyCheckOutMinutes: minutesEarly,
+          earlyCheckOutApproved: false,
+        };
 
-        // Record scan log to prevent replay
+        // Record scan log & transactional audit log
         await tx.qRScanLog.create({
           data: {
             challengeId: qrValidation.challengeId!,
@@ -778,10 +858,10 @@ export async function handleAttendanceScan(req: Request) {
           id: updatedRecord.id,
           shiftName: shift.name,
           shiftDate,
-          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime),
-          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime),
-          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime),
-          actualCheckOut: formatJakartaDateTime(now),
+          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime, orgTimeZone),
+          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime, orgTimeZone),
+          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime, orgTimeZone),
+          actualCheckOut: formatJakartaDateTime(now, orgTimeZone),
           lateMinutes: updatedRecord.lateMinutes,
           dailySalary: updatedRecord.dailySalarySnapshot,
           lateDeduction: updatedRecord.lateDeduction,
@@ -794,10 +874,10 @@ export async function handleAttendanceScan(req: Request) {
           shiftName: shift.name,
           shiftDate,
           dailySalary: updatedRecord.dailySalarySnapshot,
-          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime),
-          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime),
-          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime),
-          actualCheckOut: formatJakartaDateTime(now),
+          scheduledCheckIn: formatJakartaDateTime(updatedRecord.scheduledStartTime, orgTimeZone),
+          actualCheckIn: formatJakartaDateTime(updatedRecord.checkInTime, orgTimeZone),
+          scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime, orgTimeZone),
+          actualCheckOut: formatJakartaDateTime(now, orgTimeZone),
           lateDurationMinutes: updatedRecord.lateMinutes,
           deductionPolicy: `${policyConfig.mode === "PER_HOUR" ? "Rp" + policyConfig.rate.toLocaleString() + "/hour" : "Rp" + policyConfig.rate.toLocaleString() + "/min"}`,
           lateDeduction: updatedRecord.lateDeduction,
@@ -840,24 +920,7 @@ export async function handleAttendanceScan(req: Request) {
     );
 
     const newRecord = await prisma.$transaction(async (tx) => {
-      // Lock payroll period for this shiftDate to prevent check-ins into an already finalized month
-      const [ciYearStr, ciMonthStr] = shiftDate.split("-");
-      const ciYear = parseInt(ciYearStr, 10);
-      const ciMonth = parseInt(ciMonthStr, 10);
-      if (employeeOrgId && !isNaN(ciYear) && !isNaN(ciMonth)) {
-        if (typeof tx.$executeRaw === "function") {
-          const lockKey = `payroll:${employeeOrgId}:${ciYear}:${ciMonth}`;
-          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockKey}))`;
-        }
-        if (tx.payrollPeriod && typeof tx.payrollPeriod.findFirst === "function") {
-          const finalizedPeriod = await tx.payrollPeriod.findFirst({
-            where: { organizationId: employeeOrgId, year: ciYear, month: ciMonth },
-          });
-          if (finalizedPeriod?.status === "FINALIZED") {
-            throw new Error("PAYROLL_PERIOD_FINALIZED");
-          }
-        }
-      }
+      await assertPayrollPeriodUnlocked(tx, employeeOrgId, shiftDate);
 
       // Record scan log
       await tx.qRScanLog.create({
@@ -883,8 +946,8 @@ export async function handleAttendanceScan(req: Request) {
           lateMinutes: latePreview.lateMinutes,
           dailySalarySnapshot: employee.dailySalary,
           deductionPolicySnapshot: JSON.stringify(policyConfig),
-          lateDeduction: latePreview.lateDeduction,
-          netDailyEarnings: latePreview.netDailyEarnings,
+          lateDeduction: 0,
+          netDailyEarnings: 0,
           checkInDeviceFingerprint: deviceFingerprint || null,
           checkInLatitude: latitude ?? null,
           checkInLongitude: longitude ?? null,
@@ -930,15 +993,19 @@ export async function handleAttendanceScan(req: Request) {
       action: "CHECK_IN",
       status: "CHECKED_IN",
       message: latePreview.isLate
-        ? `Berhasil Check-In kehadiran (Terlambat ${latePreview.lateMinutes} menit). Potongan: -Rp${latePreview.lateDeduction.toLocaleString()}.`
-        : "Berhasil Check-In kehadiran.",
+        ? `Absen masuk tercatat (terlambat ${
+            latePreview.lateMinutes >= 60
+              ? `${Math.floor(latePreview.lateMinutes / 60)}j ${latePreview.lateMinutes % 60 ? `${latePreview.lateMinutes % 60}m` : ""}`.trim()
+              : `${latePreview.lateMinutes} menit`
+          }).`
+        : "Absen masuk berhasil dicatat.",
       attendance: {
         id: newRecord.id,
         shiftName: shift.name,
         shiftDate,
-        scheduledCheckIn: formatJakartaDateTime(scheduledStart),
-        actualCheckIn: formatJakartaDateTime(now),
-        scheduledCheckOut: formatJakartaDateTime(scheduledEnd),
+        scheduledCheckIn: formatJakartaDateTime(scheduledStart, orgTimeZone),
+        actualCheckIn: formatJakartaDateTime(now, orgTimeZone),
+        scheduledCheckOut: formatJakartaDateTime(scheduledEnd, orgTimeZone),
         isLate: latePreview.isLate,
         lateMinutes: latePreview.lateMinutes,
         dailySalary: employee.dailySalary,

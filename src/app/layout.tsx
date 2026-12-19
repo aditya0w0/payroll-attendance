@@ -1,16 +1,10 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
-import { PwaRegister } from "@/components/PwaRegister";
 
 export const metadata: Metadata = {
-  title: "AiraPay — Presensi QR & Penggajian Harian",
-  description: "Sistem presensi QR anti-spoofing, biometrik Passkey, dan kalkulasi penggajian harian karyawan.",
-  manifest: "/manifest.webmanifest",
-  appleWebApp: {
-    capable: true,
-    title: "AiraPay",
-    statusBarStyle: "black-translucent",
-  },
+  title: "AiraPay: Presensi Native & Penggajian Harian",
+  description:
+    "Pusat distribusi aplikasi native AiraPay Admin Desktop (macOS/Windows) dan AiraPay Employee (Android).",
   icons: {
     icon: [
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
@@ -22,52 +16,17 @@ export const metadata: Metadata = {
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#f8fafc" },
-    { media: "(prefers-color-scheme: dark)", color: "#0b0f19" },
+    { media: "(prefers-color-scheme: light)", color: "#f5f5f7" },
+    { media: "(prefers-color-scheme: dark)", color: "#000000" },
   ],
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
-  viewportFit: "cover",
 };
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="id" suppressHydrationWarning>
-      <head>
-        <script
-          dangerouslySetInnerHTML={{
-            __html: `
-              (function() {
-                try {
-                  var mql = window.matchMedia('(prefers-color-scheme: dark)');
-                  function updateTheme(e) {
-                    if (e.matches) {
-                      document.documentElement.classList.add('dark');
-                      document.documentElement.classList.remove('light');
-                    } else {
-                      document.documentElement.classList.remove('dark');
-                      document.documentElement.classList.add('light');
-                    }
-                  }
-                  updateTheme(mql);
-                  if (mql.addEventListener) {
-                    mql.addEventListener('change', updateTheme);
-                  } else if (mql.addListener) {
-                    mql.addListener(updateTheme);
-                  }
-                } catch (err) {}
-              })();
-            `,
-          }}
-        />
-      </head>
-      <body className="antialiased selection:bg-blue-600/10 bg-slate-50 dark:bg-[#0b0f19] text-neutral-900 dark:text-neutral-100 min-h-screen relative">
-        <PwaRegister />
+    <html lang="id">
+      <body className="antialiased bg-[#f5f5f7] dark:bg-black text-[#1d1d1f] dark:text-[#f5f5f7] min-h-screen">
         {children}
       </body>
     </html>

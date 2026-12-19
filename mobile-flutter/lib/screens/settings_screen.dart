@@ -1,11 +1,13 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:permission_handler/permission_handler.dart';
+import '../core/api_client.dart';
 import '../services/attendance_service.dart';
 import '../services/auth_service.dart';
 import '../services/update_service.dart';
 import '../services/wifi_hardware_service.dart';
+import '../theme/apple_hig.dart';
 
 class SettingsScreen extends StatefulWidget {
   final AuthService auth;
@@ -30,7 +32,9 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  String _version = '1.0.6';
+  String _version = '';
+  bool _signingOut = false;
+  String _channel = 'stable';
   MobileUpdateInfo? _updateInfo;
   bool _checkingUpdate = false;
   bool _downloading = false;
@@ -52,17 +56,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadStatus() async {
-    final ver = await widget.updater.getInstalledVersion();
-    final cam = await Permission.camera.status;
-    final loc = await Permission.locationWhenInUse.status;
-    final gps = await Geolocator.isLocationServiceEnabled();
-    final wifi = await widget.attendance.captureWifiHardware();
-    final dash = await widget.attendance.getDashboard().catchError((_) => <String, dynamic>{});
+    final results = await Future.wait<dynamic>([
+      widget.updater.getInstalledVersion(),
+      widget.updater.getChannel(),
+      Permission.camera.status,
+      Permission.locationWhenInUse.status,
+      Geolocator.isLocationServiceEnabled(),
+      widget.attendance.captureWifiHardware(),
+      widget.attendance.getDashboard(useMemoryTtl: true).catchError((_) => <String, dynamic>{}),
+    ]);
+
+    final ver = results[0] as String;
+    final savedChannel = results[1] as String;
+    final cam = results[2] as PermissionStatus;
+    final loc = results[3] as PermissionStatus;
+    final gps = results[4] as bool;
+    final wifi = results[5] as WifiHardwareSnapshot;
+    final dash = results[6] as Map<String, dynamic>;
     final hasPk = (dash['security'] as Map<String, dynamic>?)?['hasPasskey'] == true;
 
     if (!mounted) return;
     setState(() {
       _version = ver;
+      _channel = savedChannel;
       _cameraGranted = cam.isGranted;
       _locationGranted = loc.isGranted;
       _gpsEnabled = gps;
@@ -71,24 +87,35 @@ class _SettingsScreenState extends State<SettingsScreen> {
     });
   }
 
-  Future<void> _checkForUpdates() async {
+  Future<void> _switchChannel(String next) async {
+    if (next == _channel) return;
+    setState(() {
+      _channel = next;
+      _updateStatus = null;
+    });
+    await widget.updater.setChannel(next);
+    await _checkForUpdates(channelOverride: next);
+  }
+
+  Future<void> _checkForUpdates({String? channelOverride}) async {
+    final targetChannel = channelOverride ?? _channel;
     setState(() {
       _checkingUpdate = true;
       _updateStatus = null;
     });
     try {
-      final info = await widget.updater.checkForUpdate();
+      final info = await widget.updater.checkForUpdate(channelOverride: targetChannel);
       widget.onUpdateStateChanged(info);
       if (!mounted) return;
       setState(() {
         _updateInfo = info;
         _updateStatus = info.hasUpdate
-            ? 'Pembaruan v${info.latestVersion} tersedia!'
-            : 'Aplikasi sudah versi terbaru (v${info.currentVersion}).';
+            ? 'Pembaruan ${targetChannel == 'beta' ? 'Beta' : 'Stabil'} ${formatVersionTag(info.latestVersion)} tersedia!'
+            : 'Aplikasi sudah versi terbaru (${formatVersionTag(info.currentVersion)}).';
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _updateStatus = 'Gagal cek pembaruan: $e');
+      setState(() => _updateStatus = 'Gagal cek pembaruan: ${friendlyErrorMessage(e)}');
     } finally {
       if (mounted) setState(() => _checkingUpdate = false);
     }
@@ -100,7 +127,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
-      _updateStatus = 'Mengunduh AiraPay v${info.latestVersion}...';
+      _updateStatus = 'Mengunduh AiraPay ${formatVersionTag(info.latestVersion)}...';
     });
     try {
       await widget.updater.downloadAndInstall(
@@ -110,10 +137,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
         },
       );
       if (!mounted) return;
-      setState(() => _updateStatus = 'Installer dibuka — ketuk Pasang untuk memperbarui aplikasi.');
+      setState(() => _updateStatus = 'Installer dibuka. Ketuk Pasang untuk melanjutkan.');
     } catch (e) {
       if (!mounted) return;
-      setState(() => _updateStatus = e.toString());
+      setState(() => _updateStatus = friendlyErrorMessage(e));
     } finally {
       if (mounted) setState(() => _downloading = false);
     }
@@ -130,8 +157,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
       await _loadStatus();
     } catch (e) {
       if (!mounted) return;
+      final isNoOption = e is ApiException && e.code == 'PASSKEY_NO_CREATE_OPTION';
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
+        SnackBar(
+          duration: Duration(seconds: isNoOption ? 10 : 5),
+          content: Text(friendlyErrorMessage(e)),
+          action: isNoOption
+              ? SnackBarAction(
+                  label: 'Pengaturan',
+                  onPressed: () => widget.auth.openPasskeySettings(),
+                )
+              : null,
+        ),
       );
     } finally {
       if (mounted) setState(() => _enrollingPasskey = false);
@@ -156,186 +193,299 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final p = HigPalette.of(context);
     final info = _updateInfo;
     final hasUpdate = info?.hasUpdate == true;
 
-    return RefreshIndicator(
+    return RefreshIndicator.adaptive(
       onRefresh: _loadStatus,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 32),
         children: [
-          // 1. In-App Android OTA Update Card
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      const Icon(Icons.system_update_rounded, size: 22),
-                      const SizedBox(width: 8),
-                      const Expanded(
-                        child: Text(
-                          'Pembaruan Aplikasi (OTA)',
-                          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
-                        ),
-                      ),
-                      Chip(
-                        label: Text('v$_version', style: const TextStyle(fontSize: 12)),
-                        visualDensity: VisualDensity.compact,
-                      ),
-                    ],
-                  ),
-                  if (_updateStatus != null) ...[
-                    const SizedBox(height: 8),
-                    Text(_updateStatus!, style: const TextStyle(fontSize: 12.5)),
-                  ],
-                  if (hasUpdate && info!.notes.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      info.notes,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  if (_downloading) ...[
-                    const SizedBox(height: 12),
-                    LinearProgressIndicator(value: _downloadProgress > 0 ? _downloadProgress : null),
-                    const SizedBox(height: 4),
-                    Text(
-                      '${(_downloadProgress * 100).round()}%',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: (_checkingUpdate || _downloading) ? null : _checkForUpdates,
-                          icon: _checkingUpdate
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.refresh, size: 18),
-                          label: const Text('Cek Pembaruan'),
-                        ),
-                      ),
-                      if (hasUpdate) ...[
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: _downloading ? null : _downloadAndInstall,
-                            icon: const Icon(Icons.download_rounded, size: 18),
-                            label: Text('Pasang v${info!.latestVersion}'),
-                          ),
+          const HigSectionHeader('Pembaruan Aplikasi'),
+          HigCard(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 10,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  alignment: WrapAlignment.spaceBetween,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        HigIconBadge(icon: Icons.system_update_rounded, color: p.accentSolid, size: 32),
+                        const SizedBox(width: 12),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Versi',
+                              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
+                            ),
+                            Text(
+                              _version.isNotEmpty ? formatVersionTag(_version) : 'Memuat...',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: p.muted,
+                                fontFeatures: const [FontFeature.tabularFigures()],
+                              ),
+                            ),
+                          ],
                         ),
                       ],
-                    ],
+                    ),
+                    HigSegmentedControl<String>(
+                      value: _channel,
+                      enabled: !_checkingUpdate && !_downloading,
+                      options: const [
+                        (value: 'stable', label: 'Stabil'),
+                        (value: 'beta', label: 'Beta'),
+                      ],
+                      onChanged: (next) => _switchChannel(next),
+                    ),
+                  ],
+                ),
+                if (_updateStatus != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    decoration: BoxDecoration(
+                      color: hasUpdate ? p.accentTint : p.surfaceAlt,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      _updateStatus!,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: hasUpdate ? p.accent : p.ink,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
                   ),
                 ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 12),
-
-          // 2. Permissions & Hardware Diagnostics Card
-          Card(
-            child: Column(
-              children: [
-                ListTile(
-                  leading: Icon(
-                    _cameraGranted ? Icons.check_circle : Icons.camera_alt_outlined,
-                    color: _cameraGranted ? const Color(0xFF16A34A) : Colors.orange,
+                if (hasUpdate && info!.notes.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    cleanReleaseNotes(info.notes),
+                    style: TextStyle(fontSize: 12, color: p.muted, height: 1.4),
                   ),
-                  title: const Text('Izin Kamera (Scan QR)'),
-                  subtitle: Text(_cameraGranted ? 'Aktif' : 'Belum diizinkan'),
-                  trailing: _cameraGranted
-                      ? null
-                      : TextButton(onPressed: _requestCamera, child: const Text('Izinkan')),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    (_locationGranted && _gpsEnabled) ? Icons.check_circle : Icons.location_off,
-                    color: (_locationGranted && _gpsEnabled) ? const Color(0xFF16A34A) : Colors.orange,
+                ],
+                if (_downloading) ...[
+                  const SizedBox(height: 12),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(99),
+                    child: LinearProgressIndicator(
+                      minHeight: 6,
+                      value: _downloadProgress > 0 ? _downloadProgress : null,
+                      color: p.accent,
+                      backgroundColor: p.pill,
+                    ),
                   ),
-                  title: const Text('Izin Lokasi & GPS (Absensi + BSSID)'),
-                  subtitle: Text(
-                    !_locationGranted
-                        ? 'Izin lokasi belum diberikan'
-                        : !_gpsEnabled
-                            ? 'GPS perangkat mati'
-                            : 'Aktif & Siap',
+                  const SizedBox(height: 4),
+                  Text(
+                    '${(_downloadProgress * 100).round()}%',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: p.muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
                   ),
-                  trailing: (_locationGranted && _gpsEnabled)
-                      ? null
-                      : TextButton(onPressed: _requestLocation, child: const Text('Aktifkan')),
-                ),
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(Icons.wifi),
-                  title: const Text('Wi-Fi Hardware BSSID'),
-                  subtitle: Text(
-                    _wifi?.hasWifiBssid == true
-                        ? '${_wifi?.wifiSsid ?? "Wi-Fi"} • ${_wifi!.wifiBssid}'
-                        : 'Tidak terdeteksi (pastikan terhubung Wi-Fi & izin Lokasi aktif)',
-                  ),
-                  trailing: _wifi?.hasWifiBssid == true
-                      ? IconButton(
-                          icon: const Icon(Icons.copy, size: 18),
-                          onPressed: () async {
-                            await Clipboard.setData(ClipboardData(text: _wifi!.wifiBssid!));
-                            if (!context.mounted) return;
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(content: Text('BSSID disalin: ${_wifi!.wifiBssid}')),
-                            );
-                          },
-                        )
-                      : null,
+                ],
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: (_checkingUpdate || _downloading) ? null : _checkForUpdates,
+                        child: Text(_checkingUpdate ? 'Memeriksa...' : 'Cek Pembaruan'),
+                      ),
+                    ),
+                    if (hasUpdate) ...[
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: FilledButton(
+                          onPressed: _downloading ? null : _downloadAndInstall,
+                          child: Text('Pasang ${formatVersionTag(info!.latestVersion)}'),
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 12),
 
-          // 3. Passkey Recovery Card
-          Card(
-            child: ListTile(
-              leading: Icon(
-                _hasPasskey ? Icons.verified_user_rounded : Icons.fingerprint_rounded,
-                color: _hasPasskey ? const Color(0xFF16A34A) : null,
+          const SizedBox(height: 22),
+          const HigSectionHeader('Izin Perangkat'),
+          HigGroupedSection(
+            children: [
+              _SettingsRow(
+                icon: Icons.camera_alt_rounded,
+                iconColor: _cameraGranted ? p.greenSolid : p.orangeSolid,
+                title: 'Kamera',
+                subtitle: _cameraGranted ? 'Aktif' : 'Belum diizinkan',
+                trailing: _cameraGranted
+                    ? Icon(Icons.check_circle_rounded, color: p.green, size: 20)
+                    : TextButton(onPressed: _requestCamera, child: const Text('Izinkan')),
               ),
-              title: Text(_hasPasskey ? 'Passkey Pemulihan Aktif' : 'Aktifkan Passkey Pemulihan'),
-              subtitle: Text(
-                _hasPasskey
-                    ? 'Akun dapat dipulihkan langsung jika aplikasi tidak sengaja terhapus.'
-                    : 'Simpan Passkey di Google Password Manager / perangkat ini.',
+              _SettingsRow(
+                icon: Icons.my_location_rounded,
+                iconColor: (_locationGranted && _gpsEnabled) ? p.greenSolid : p.orangeSolid,
+                title: 'Lokasi & GPS',
+                subtitle: !_locationGranted
+                    ? 'Belum diizinkan'
+                    : !_gpsEnabled
+                        ? 'GPS mati'
+                        : 'Aktif',
+                trailing: (_locationGranted && _gpsEnabled)
+                    ? Icon(Icons.check_circle_rounded, color: p.green, size: 20)
+                    : TextButton(onPressed: _requestLocation, child: const Text('Aktifkan')),
               ),
-              trailing: _hasPasskey
-                  ? null
-                  : TextButton(
-                      onPressed: _enrollingPasskey ? null : _enrollPasskey,
-                      child: Text(_enrollingPasskey ? 'Memproses...' : 'Aktifkan'),
-                    ),
-            ),
+              _SettingsRow(
+                icon: Icons.wifi_rounded,
+                iconColor: (_wifi?.hasWifiBssid == true || _wifi?.hasLocalLanIp == true)
+                    ? p.accentSolid
+                    : p.subtle,
+                title: 'Wi-Fi Kantor',
+                subtitle: _wifi?.hasWifiBssid == true
+                    ? '${_wifi?.wifiSsid ?? "Wi-Fi"} · ${_wifi!.wifiBssid}'
+                    : _wifi?.hasLocalLanIp == true
+                        ? 'Wi-Fi LAN · ${_wifi!.localLanIp}'
+                        : 'Belum terdeteksi',
+                trailing: _wifi?.hasWifiBssid == true
+                    ? IconButton(
+                        tooltip: 'Salin BSSID',
+                        icon: Icon(Icons.copy_rounded, size: 18, color: p.muted),
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: _wifi!.wifiBssid!));
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('Disalin: ${_wifi!.wifiBssid}')),
+                          );
+                        },
+                      )
+                    : null,
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
 
-          // 4. Sign Out
+          const SizedBox(height: 22),
+          const HigSectionHeader('Keamanan'),
+          HigGroupedSection(
+            children: [
+              _SettingsRow(
+                icon: _hasPasskey ? Icons.verified_user_rounded : Icons.fingerprint_rounded,
+                iconColor: _hasPasskey ? p.greenSolid : p.accentSolid,
+                title: 'Passkey',
+                subtitle: _hasPasskey ? 'Aktif' : 'Belum aktif',
+                trailing: _hasPasskey
+                    ? Icon(Icons.check_circle_rounded, color: p.green, size: 20)
+                    : TextButton(
+                        onPressed: _enrollingPasskey ? null : _enrollPasskey,
+                        child: Text(_enrollingPasskey ? 'Proses...' : 'Aktifkan'),
+                      ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 24),
           SizedBox(
-            height: 46,
+            width: double.infinity,
+            height: 48,
             child: OutlinedButton.icon(
-              onPressed: () async {
-                await widget.auth.logout();
-                widget.onSignedOut();
-              },
-              icon: const Icon(Icons.logout_rounded),
-              label: const Text('Keluar dari Akun'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: p.red,
+                side: BorderSide(color: p.red),
+              ),
+              onPressed: _signingOut
+                  ? null
+                  : () async {
+                      final confirm = await showDialog<bool>(
+                        context: context,
+                        builder: (ctx) => AlertDialog(
+                          title: const Text('Keluar dari Akun?'),
+                          content: const Text(
+                            'Anda perlu masuk kembali menggunakan QR, kode, atau Passkey untuk presensi.',
+                          ),
+                          actions: [
+                            TextButton(
+                              onPressed: () => Navigator.pop(ctx, false),
+                              child: const Text('Batal'),
+                            ),
+                            FilledButton(
+                              style: FilledButton.styleFrom(backgroundColor: p.redSolid),
+                              onPressed: () => Navigator.pop(ctx, true),
+                              child: const Text('Keluar'),
+                            ),
+                          ],
+                        ),
+                      );
+                      if (confirm != true || !mounted) return;
+                      setState(() => _signingOut = true);
+                      try {
+                        await widget.auth.logout();
+                        widget.attendance.invalidateAttendanceCaches();
+                        if (mounted) widget.onSignedOut();
+                      } finally {
+                        if (mounted) setState(() => _signingOut = false);
+                      }
+                    },
+              icon: const Icon(Icons.logout_rounded, size: 18),
+              label: Text(_signingOut ? 'Keluar...' : 'Keluar dari Akun'),
             ),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SettingsRow extends StatelessWidget {
+  final IconData icon;
+  final Color iconColor;
+  final String title;
+  final String subtitle;
+  final Widget? trailing;
+
+  const _SettingsRow({
+    required this.icon,
+    required this.iconColor,
+    required this.title,
+    required this.subtitle,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = HigPalette.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      child: Row(
+        children: [
+          HigIconBadge(icon: icon, color: iconColor),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600, color: p.ink),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: TextStyle(fontSize: 12, color: p.muted),
+                ),
+              ],
+            ),
+          ),
+          if (trailing != null) trailing!,
         ],
       ),
     );

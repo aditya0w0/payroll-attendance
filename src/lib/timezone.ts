@@ -4,11 +4,38 @@
 
 export const BUSINESS_TIMEZONE = "Asia/Jakarta";
 
+const tzValidityCache = new Map<string, boolean>([[BUSINESS_TIMEZONE, true]]);
+const dateFmtCache = new Map<string, Intl.DateTimeFormat>();
+const timeFmtCache = new Map<string, Intl.DateTimeFormat>();
+const dateTimeFmtCache = new Map<string, Intl.DateTimeFormat>();
+const timeSecFmtCache = new Map<string, Intl.DateTimeFormat>();
+const wallPartsFmtCache = new Map<string, Intl.DateTimeFormat>();
+
+function getOrCreateFormatter(
+  cache: Map<string, Intl.DateTimeFormat>,
+  tz: string,
+  factory: () => Intl.DateTimeFormat
+): Intl.DateTimeFormat {
+  let fmt = cache.get(tz);
+  if (!fmt) {
+    fmt = factory();
+    if (cache.size > 64) cache.clear();
+    cache.set(tz, fmt);
+  }
+  return fmt;
+}
+
 export function isValidIanaTimeZone(tz: string): boolean {
+  const cached = tzValidityCache.get(tz);
+  if (cached !== undefined) return cached;
   try {
     new Intl.DateTimeFormat("en-US", { timeZone: tz });
+    if (tzValidityCache.size > 128) tzValidityCache.clear();
+    tzValidityCache.set(tz, true);
     return true;
   } catch {
+    if (tzValidityCache.size > 128) tzValidityCache.clear();
+    tzValidityCache.set(tz, false);
     return false;
   }
 }
@@ -32,12 +59,18 @@ export function getJakartaDateString(
   date: Date = new Date(),
   timeZone: string = BUSINESS_TIMEZONE
 ): string {
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: resolveTimeZone(timeZone),
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  });
+  const tz = resolveTimeZone(timeZone);
+  const formatter = getOrCreateFormatter(
+    dateFmtCache,
+    tz,
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      })
+  );
   return formatter.format(date);
 }
 
@@ -48,13 +81,19 @@ export function getJakartaTimeString(
   date: Date = new Date(),
   timeZone: string = BUSINESS_TIMEZONE
 ): string {
-  const formatter = new Intl.DateTimeFormat("en-GB", {
-    timeZone: resolveTimeZone(timeZone),
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-    hourCycle: "h23",
-  });
+  const tz = resolveTimeZone(timeZone);
+  const formatter = getOrCreateFormatter(
+    timeFmtCache,
+    tz,
+    () =>
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+        hourCycle: "h23",
+      })
+  );
   return formatter.format(date);
 }
 
@@ -67,17 +106,23 @@ export function formatJakartaDateTime(
 ): string {
   if (!date) return "--";
   const d = typeof date === "string" ? new Date(date) : date;
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: resolveTimeZone(timeZone),
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-    hourCycle: "h23",
-  }).formatToParts(d);
+  const tz = resolveTimeZone(timeZone);
+  const parts = getOrCreateFormatter(
+    dateTimeFmtCache,
+    tz,
+    () =>
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+        hourCycle: "h23",
+      })
+  ).formatToParts(d);
 
   const p: Record<string, string> = {};
   for (const part of parts) {
@@ -96,14 +141,23 @@ export function formatJakartaTime(
 ): string {
   if (!date) return "--";
   const d = typeof date === "string" ? new Date(date) : date;
-  return new Intl.DateTimeFormat("en-GB", {
-    timeZone: resolveTimeZone(timeZone),
-    hour: "2-digit",
-    minute: "2-digit",
-    second: includeSeconds ? "2-digit" : undefined,
-    hour12: false,
-    hourCycle: "h23",
-  }).format(d);
+  const tz = resolveTimeZone(timeZone);
+  if (!includeSeconds) {
+    return getJakartaTimeString(d, tz);
+  }
+  return getOrCreateFormatter(
+    timeSecFmtCache,
+    tz,
+    () =>
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: tz,
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+        hourCycle: "h23",
+      })
+  ).format(d);
 }
 
 /**
@@ -119,19 +173,25 @@ function zonedWallTimeToUtc(
 ): Date {
   const tz = resolveTimeZone(timeZone);
   const utcGuess = Date.UTC(year, month - 1, day, hour, minute, 0);
+  const wallFmt = getOrCreateFormatter(
+    wallPartsFmtCache,
+    tz,
+    () =>
+      new Intl.DateTimeFormat("en-CA", {
+        timeZone: tz,
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+        hourCycle: "h23",
+      })
+  );
 
   const getOffsetMs = (instantMs: number): number => {
-    const parts = new Intl.DateTimeFormat("en-CA", {
-      timeZone: tz,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "2-digit",
-      minute: "2-digit",
-      second: "2-digit",
-      hour12: false,
-      hourCycle: "h23",
-    }).formatToParts(new Date(instantMs));
+    const parts = wallFmt.formatToParts(new Date(instantMs));
     const p: Record<string, number> = {};
     for (const part of parts) {
       if (part.type !== "literal") p[part.type] = parseInt(part.value, 10);

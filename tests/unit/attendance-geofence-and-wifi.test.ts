@@ -1,0 +1,595 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const {
+  getCurrentUserMock,
+  validateAndConsumeQRTokenMock,
+  recordAuditLogMock,
+  recordTransactionalAuditLogMock,
+  triggerBackgroundFlushMock,
+  prismaMock,
+} = vi.hoisted(() => {
+  const txMock = {
+    attendanceRecord: {
+      findUnique: vi.fn(),
+      create: vi.fn(),
+      updateMany: vi.fn(),
+    },
+    qRScanLog: { create: vi.fn() },
+  };
+  return {
+    getCurrentUserMock: vi.fn(),
+    validateAndConsumeQRTokenMock: vi.fn(),
+    recordAuditLogMock: vi.fn(),
+    recordTransactionalAuditLogMock: vi.fn(),
+    triggerBackgroundFlushMock: vi.fn(),
+    prismaMock: {
+      organization: { findUnique: vi.fn() },
+      officeConfig: { findFirst: vi.fn() },
+      deviceRegistration: { findFirst: vi.fn() },
+      attendanceRecord: { findUnique: vi.fn(), findFirst: vi.fn() },
+      $transaction: vi.fn(async (cb: (tx: typeof txMock) => Promise<unknown>) => cb(txMock)),
+      __tx: txMock,
+    },
+  };
+});
+
+vi.mock("@/lib/auth", () => ({
+  getCurrentUser: getCurrentUserMock,
+}));
+vi.mock("@/lib/db", () => ({
+  prisma: prismaMock,
+}));
+vi.mock("@/lib/qr", () => ({
+  validateAndConsumeQRToken: validateAndConsumeQRTokenMock,
+}));
+vi.mock("@/lib/audit", () => ({
+  recordAuditLog: recordAuditLogMock,
+  recordTransactionalAuditLog: recordTransactionalAuditLogMock,
+}));
+vi.mock("@/lib/audit-outbox", () => ({
+  triggerBackgroundFlush: triggerBackgroundFlushMock,
+}));
+
+import { handleAttendanceScan } from "@/lib/attendance-scan-handler";
+import { GET as getEmployeeDashboard } from "@/app/api/employee/dashboard/route";
+
+const OFFICE_LAT = -6.930549;
+const OFFICE_LNG = 109.658312;
+
+function buildEmployeeSession() {
+  return {
+    sessionToken: "tok_emp_live",
+    user: {
+      id: "emp_user_geo",
+      username: "aditya",
+      role: "EMPLOYEE",
+      organizationId: "org_geo",
+      deviceRegistration: {
+        id: "dev_geo_1",
+        deviceFingerprint: "fp_nubia_1",
+        deviceName: "nubia NX729J",
+        isActive: true,
+        credentialId: "cred_geo_1",
+      },
+      employeeProfile: {
+        id: "emp_prof_geo",
+        organizationId: "org_geo",
+        fullName: "Aditya Galang",
+        employeeId: "EMP-007",
+        dailySalary: 150_000,
+        shiftId: "shift_pagi",
+        shift: {
+          id: "shift_pagi",
+          name: "Shift Pagi",
+          startTime: "08:00",
+          endTime: "17:00",
+          isOvernight: false,
+          gracePeriodMinutes: 10,
+          deductionPolicy: {
+            mode: "PER_MINUTE",
+            rate: 500,
+            gracePeriodMinutes: 10,
+            maxDeductionPercent: 100,
+          },
+        },
+      },
+    },
+  };
+}
+
+function buildOfficeConfig(overrides: Record<string, unknown> = {}) {
+  return {
+    id: "cfg_1",
+    organizationId: "org_geo",
+    officeName: "Kantor Pekalongan",
+    latitude: OFFICE_LAT,
+    longitude: OFFICE_LNG,
+    radiusMeters: 50,
+    maxGpsAccuracy: 80,
+    officePublicIp: "36.68.53.55",
+    officeWifiBssids: "aa:bb:cc:11:22:33, aa:bb:cc:11:22:34",
+    allowBssidFallback: true,
+    enforceGeofence: true,
+    enforceWifiIp: true,
+    ...overrides,
+  };
+}
+
+function buildScanRequest(body: Record<string, unknown>, clientIp = "36.68.53.55") {
+  return new Request("http://localhost:3001/api/qr/scan", {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-forwarded-for": clientIp,
+    },
+    body: JSON.stringify({
+      token: "qr_valid_live",
+      deviceFingerprint: "fp_nubia_1",
+      clientPlatform: "FLUTTER_NATIVE",
+      ...body,
+    }),
+  });
+}
+
+describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard contract", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    getCurrentUserMock.mockResolvedValue(buildEmployeeSession());
+    prismaMock.organization.findUnique.mockResolvedValue({
+      timezone: "Asia/Jakarta",
+      name: "AiraPay Workspace",
+    });
+    prismaMock.deviceRegistration.findFirst.mockResolvedValue(null);
+    prismaMock.attendanceRecord.findUnique.mockResolvedValue(null);
+    prismaMock.attendanceRecord.findFirst.mockResolvedValue(null);
+    validateAndConsumeQRTokenMock.mockResolvedValue({ valid: true, challengeId: "chal_ok" });
+    prismaMock.__tx.attendanceRecord.create.mockResolvedValue({
+      id: "att_created_1",
+      status: "CHECKED_IN",
+      checkInTime: new Date("2026-12-15T01:00:00.000Z"),
+      lateMinutes: 0,
+      lateDeduction: 0,
+      netDailyEarnings: 150_000,
+    });
+  });
+
+  describe("GPS accuracy thresholds & indoor Wi-Fi balancing", () => {
+    it("rejects GPS accuracy > 80m when employee is NOT on office Wi-Fi", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(
+        buildOfficeConfig({ enforceWifiIp: false })
+      );
+
+      const res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + 0.0001,
+            longitude: OFFICE_LNG,
+            accuracy: 85,
+            isMockLocation: false,
+          },
+          "198.51.100.44" // mobile cellular IP, does not match office IP
+        )
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("GPS_LOW_ACCURACY");
+      expect(body.accuracy).toBe(85);
+      expect(body.maxAllowedAccuracy).toBe(80);
+      expect(body.error).toContain("±85m");
+      expect(body.error).toContain("80m");
+    });
+
+    it("allows indoor GPS accuracy up to 150m whenever office Wi-Fi matches (even if enforceWifiIp is false)", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(
+        buildOfficeConfig({ enforceWifiIp: false })
+      );
+
+      const res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + 0.0002, // ~22m north
+            longitude: OFFICE_LNG,
+            accuracy: 120,
+            isMockLocation: false,
+          },
+          "36.68.53.55" // matches officePublicIp
+        )
+      );
+
+      expect(res.status).toBe(200);
+      expect(prismaMock.__tx.attendanceRecord.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects indoor GPS accuracy > 150m even when connected to office Wi-Fi", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 155,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("GPS_LOW_ACCURACY");
+      expect(body.maxAllowedAccuracy).toBe(150);
+    });
+  });
+
+  describe("Geofence radius boundaries & measurement uncertainty buffer", () => {
+    it.each([
+      {
+        label: "outside 50m radius on cellular (~90m away, ±12m -> effective ~84m > 50m)",
+        latOffset: 0.00081, // ~90m
+        accuracy: 12,
+        clientIp: "198.51.100.20",
+        enforceWifiIp: false,
+        expectedStatus: 403,
+        expectedCode: "GEO_OUT_OF_BOUNDS",
+      },
+      {
+        label: "indoor drift ~85m with ±90m accuracy rescued by 50m Wi-Fi buffer (effective 35m <= 50m)",
+        latOffset: 0.00076, // ~84.5m
+        accuracy: 90,
+        clientIp: "36.68.53.55",
+        enforceWifiIp: true,
+        expectedStatus: 200,
+        expectedCode: undefined,
+      },
+      {
+        label: "far outside (~130m) rejected even with 50m Wi-Fi buffer (effective 80m > 50m)",
+        latOffset: 0.00117, // ~130m
+        accuracy: 100,
+        clientIp: "36.68.53.55",
+        enforceWifiIp: true,
+        expectedStatus: 403,
+        expectedCode: "GEO_OUT_OF_BOUNDS",
+      },
+    ])("$label", async ({ latOffset, accuracy, clientIp, enforceWifiIp, expectedStatus, expectedCode }) => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig({ enforceWifiIp }));
+
+      const res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + latOffset,
+            longitude: OFFICE_LNG,
+            accuracy,
+            isMockLocation: false,
+          },
+          clientIp
+        )
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(expectedStatus);
+      if (expectedCode) {
+        expect(body.code).toBe(expectedCode);
+        expect(body.accuracy).toBe(accuracy);
+        expect(body.maxRadius).toBe(50);
+        expect(body.error).toContain(`±${accuracy}m`);
+      }
+    });
+  });
+
+  describe("Anti-spoofing exact pin-copy & hardware Wi-Fi BSSID fallback", () => {
+    it("blocks remote exact pin-copy (< 1e-7) when NOT on office Wi-Fi", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(
+        buildOfficeConfig({ enforceWifiIp: false })
+      );
+
+      const res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT,
+            longitude: OFFICE_LNG,
+            accuracy: 12,
+            isMockLocation: false,
+          },
+          "198.51.100.88"
+        )
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("GPS_SPOOFING_DETECTED");
+      expect(recordAuditLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({ action: "CHEATING_ALERT_GPS_SPOOFING" })
+      );
+    });
+
+    it("does NOT false-positive exact pin coordinates when physically on verified office Wi-Fi", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+
+      expect(res.status).toBe(200);
+      expect(prismaMock.__tx.attendanceRecord.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("still blocks OS-reported isMockLocation:true even when on office Wi-Fi", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: true,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("GPS_SPOOFING_DETECTED");
+    });
+
+    it("passes attendance via native Wi-Fi BSSID fallback when dynamic ISP WAN IP rotates", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + 0.00015,
+            longitude: OFFICE_LNG,
+            accuracy: 15,
+            isMockLocation: false,
+            wifiBssid: "AA-BB-CC-11-22-34", // matches normalized 5G AP BSSID
+            wifiSsid: "Kantor-5G",
+            localLanIp: "192.168.1.44",
+          },
+          "36.68.99.200" // rotated ISP WAN IP
+        )
+      );
+
+      expect(res.status).toBe(200);
+      expect(recordAuditLogMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          action: "WIFI_BSSID_FALLBACK_USED",
+          newValues: expect.objectContaining({ matchedBssid: "aa:bb:cc:11:22:34" }),
+        })
+      );
+    });
+
+    it("matches dual-stack IPv4-mapped IPv6 and multi-IP allowlists seamlessly", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(
+        buildOfficeConfig({ officePublicIp: "36.68.53.55, 2404:8000::1" })
+      );
+
+      const ipv6Res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + 0.0001,
+            longitude: OFFICE_LNG,
+            accuracy: 15,
+            isMockLocation: false,
+          },
+          "2404:8000::1"
+        )
+      );
+      expect(ipv6Res.status).toBe(200);
+
+      const mappedRes = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + 0.0001,
+            longitude: OFFICE_LNG,
+            accuracy: 15,
+            isMockLocation: false,
+          },
+          "::ffff:36.68.53.55"
+        )
+      );
+      expect(mappedRes.status).toBe(200);
+    });
+
+    it("returns 403 WIFI_NOT_CONFIGURED when enforceWifiIp is true but neither IP nor BSSID is set", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(
+        buildOfficeConfig({
+          officePublicIp: null,
+          officeWifiBssids: null,
+          enforceWifiIp: true,
+        })
+      );
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("WIFI_NOT_CONFIGURED");
+    });
+
+    it("rejects missing GPS coordinates (400 GPS_REQUIRED) and Null Island (403 GPS_SPOOFING_DETECTED)", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const missingRes = await handleAttendanceScan(buildScanRequest({}));
+      expect(missingRes.status).toBe(400);
+      expect((await missingRes.json()).code).toBe("GPS_REQUIRED");
+
+      const nullIslandRes = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: 0,
+          longitude: 0,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      expect(nullIslandRes.status).toBe(403);
+      expect((await nullIslandRes.json()).code).toBe("GPS_SPOOFING_DETECTED");
+    });
+  });
+
+  describe("Field shift edge cases: past-midnight overtime, abandoned shifts, duplicate & early checkout", () => {
+    it("closes yesterday's open overtime shift (<= 18h old) instead of creating duplicate check-in", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+      const openYesterday = {
+        id: "att_overtime_yest",
+        status: "CHECKED_IN",
+        checkInTime: new Date(Date.now() - 8 * 60 * 60 * 1000), // 8h ago
+        scheduledStartTime: new Date(Date.now() - 8 * 60 * 60 * 1000),
+        scheduledEndTime: new Date(Date.now() - 30 * 60 * 1000), // already past end time
+        lateMinutes: 0,
+        lateDeduction: 0,
+        dailySalarySnapshot: 150_000,
+        netDailyEarnings: 150_000,
+        deductionPolicySnapshot: JSON.stringify({
+          mode: "PER_MINUTE",
+          rate: 500,
+          gracePeriodMinutes: 10,
+        }),
+      };
+      // First lookup (today) -> null; second lookup (yesterday) -> openYesterday
+      prismaMock.attendanceRecord.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(openYesterday);
+      prismaMock.__tx.attendanceRecord.updateMany.mockResolvedValue({ count: 1 });
+      prismaMock.__tx.attendanceRecord.findUnique.mockResolvedValue({
+        ...openYesterday,
+        status: "COMPLETED",
+      });
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 12,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.action).toBe("CHECK_OUT");
+      expect(prismaMock.__tx.attendanceRecord.create).not.toHaveBeenCalled();
+      expect(prismaMock.__tx.attendanceRecord.updateMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { id: "att_overtime_yest", status: "CHECKED_IN" },
+        })
+      );
+    });
+
+    it("ignores abandoned yesterday shift (> 18h old) so employee is never locked out of today's check-in", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+      prismaMock.attendanceRecord.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({
+          id: "att_abandoned",
+          status: "CHECKED_IN",
+          checkInTime: new Date(Date.now() - 22 * 60 * 60 * 1000), // 22h ago (> 18h)
+          scheduledEndTime: new Date(Date.now() - 14 * 60 * 60 * 1000),
+        });
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 12,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.action).toBe("CHECK_IN");
+      expect(prismaMock.__tx.attendanceRecord.create).toHaveBeenCalledTimes(1);
+    });
+
+    it("blocks duplicate scan when today's attendance is already COMPLETED", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+      prismaMock.attendanceRecord.findUnique.mockResolvedValueOnce({
+        id: "att_done",
+        status: "COMPLETED",
+        checkInTime: new Date(Date.now() - 9 * 60 * 60 * 1000),
+        checkOutTime: new Date(Date.now() - 5 * 60 * 1000),
+      });
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 12,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(409);
+      expect(body.code).toBe("SHIFT_ALREADY_COMPLETED");
+    });
+
+    it("requires forceEarlyCheckout + non-empty reason when checking out before scheduled shift end", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+      const openRecord = {
+        id: "att_early_req",
+        status: "CHECKED_IN",
+        checkInTime: new Date(Date.now() - 120_000),
+        scheduledStartTime: new Date(Date.now() - 120_000),
+        scheduledEndTime: new Date(Date.now() + 3 * 60 * 60 * 1000), // 3h left
+        lateMinutes: 0,
+        lateDeduction: 0,
+        dailySalarySnapshot: 150_000,
+        netDailyEarnings: 150_000,
+      };
+      prismaMock.attendanceRecord.findUnique.mockResolvedValue(openRecord);
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT + 0.0001,
+          longitude: OFFICE_LNG,
+          accuracy: 12,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("EARLY_CHECKOUT_RESTRICTED");
+      expect(validateAndConsumeQRTokenMock).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("GET /api/employee/dashboard officeGeofence telemetry contract", () => {
+    it("returns 401 when unauthenticated", async () => {
+      getCurrentUserMock.mockResolvedValue(null);
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      expect(res.status).toBe(401);
+    });
+
+    it("exposes officeGeofence coordinates & accuracy ceiling for Flutter live distance gauge", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.security).toEqual({
+        enforceGeofence: true,
+        enforceWifiIp: true,
+        hasBssidFallback: true,
+        hasPasskey: true,
+        officeGeofence: {
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          radiusMeters: 50,
+          maxGpsAccuracy: 80,
+        },
+      });
+    });
+  });
+});

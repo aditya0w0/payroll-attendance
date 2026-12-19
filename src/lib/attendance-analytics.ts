@@ -168,25 +168,54 @@ export function computeAttendanceAnalytics(params: {
 }): AttendanceAnalyticsResult {
   const { range, employees, attendanceRecords, targetDates } = params;
 
-  // Build lookup maps for O(1) matching:
-  // Map<"employeeId_shiftDate", AttendanceAnalyticsRecord>
-  const recordMap = new Map<string, AttendanceAnalyticsRecord>();
-  // Map<shiftDate, AttendanceAnalyticsRecord[]>
+  // Build lookup maps for O(1) matching
   const dateRecordsMap = new Map<string, AttendanceAnalyticsRecord[]>();
-  // Map<employeeId, AttendanceAnalyticsRecord[]>
   const empRecordsMap = new Map<string, AttendanceAnalyticsRecord[]>();
 
   for (const rec of attendanceRecords) {
-    recordMap.set(`${rec.employeeId}_${rec.shiftDate}`, rec);
-
-    const byDate = dateRecordsMap.get(rec.shiftDate) || [];
+    let byDate = dateRecordsMap.get(rec.shiftDate);
+    if (!byDate) {
+      byDate = [];
+      dateRecordsMap.set(rec.shiftDate, byDate);
+    }
     byDate.push(rec);
-    dateRecordsMap.set(rec.shiftDate, byDate);
 
-    const byEmp = empRecordsMap.get(rec.employeeId) || [];
+    let byEmp = empRecordsMap.get(rec.employeeId);
+    if (!byEmp) {
+      byEmp = [];
+      empRecordsMap.set(rec.employeeId, byEmp);
+    }
     byEmp.push(rec);
-    empRecordsMap.set(rec.employeeId, byEmp);
   }
+
+  // Precompute per-employee join date string and applicable day-of-week set once (O(E) instead of O(E * D * 2))
+  const precomputedEmployees = employees.map((emp) => {
+    const joinedDateStr =
+      typeof emp.joinedAt === "string"
+        ? /^\d{4}-\d{2}-\d{2}$/.test(emp.joinedAt)
+          ? emp.joinedAt
+          : getJakartaDateString(new Date(emp.joinedAt))
+        : getJakartaDateString(emp.joinedAt);
+    const daysSet = new Set<number>(
+      (emp.shift?.applicableDays || "1,2,3,4,5")
+        .split(",")
+        .map((s) => Number(s.trim()))
+        .filter((n) => !Number.isNaN(n))
+    );
+    return { emp, joinedDateStr, daysSet };
+  });
+
+  // Precompute dayOfWeek and display labels for targetDates once
+  const parsedDates = targetDates.map((dateStr) => {
+    const [y, m, d] = dateStr.split("-").map(Number);
+    const dayOfWeek = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    return {
+      dateStr,
+      dayOfWeek,
+      dayName: DAY_NAMES_ID[dayOfWeek] || "",
+      displayDate: `${d} ${MONTH_NAMES_ID[m - 1] || ""}`,
+    };
+  });
 
   // 1. Compute Daily Trends
   const dailyTrends: DailyTrendPoint[] = [];
@@ -197,18 +226,17 @@ export function computeAttendanceAnalytics(params: {
   let totalLateDeductions = 0;
   let totalAccumulatedWages = 0;
 
-  for (const dateStr of targetDates) {
-    const [y, m, d] = dateStr.split("-").map(Number);
-    const dateObj = new Date(Date.UTC(y, m - 1, d));
-    const dayOfWeek = dateObj.getUTCDay();
-    const dayName = DAY_NAMES_ID[dayOfWeek] || "";
-    const displayDate = `${d} ${MONTH_NAMES_ID[m - 1] || ""}`;
+  // Track assignedShiftCount per employee in the same pass (eliminates second O(E * D) loop)
+  const empAssignedCounts = new Int32Array(precomputedEmployees.length);
 
+  for (const { dateStr, dayOfWeek, dayName, displayDate } of parsedDates) {
     // Scheduled active employees on this date
     let scheduledOnDate = 0;
-    for (const emp of employees) {
-      if (isEmployeeScheduledOnDate(emp, dateStr)) {
+    for (let idx = 0; idx < precomputedEmployees.length; idx++) {
+      const pe = precomputedEmployees[idx];
+      if (dateStr >= pe.joinedDateStr && pe.daysSet.has(dayOfWeek)) {
         scheduledOnDate++;
+        empAssignedCounts[idx]++;
       }
     }
     totalScheduledShifts += scheduledOnDate;
@@ -227,8 +255,8 @@ export function computeAttendanceAnalytics(params: {
         totalPresentOnTime++;
       }
       totalLateMinutes += rec.lateMinutes || 0;
-      totalLateDeductions += rec.lateDeduction || 0;
       if (rec.status === "COMPLETED" || rec.status === "LATE_COMPLETED") {
+        totalLateDeductions += rec.lateDeduction || 0;
         totalAccumulatedWages += rec.netDailyEarnings || 0;
       }
     }
@@ -260,13 +288,8 @@ export function computeAttendanceAnalytics(params: {
       : 0;
 
   // 2. Compute Employee Performance Roster
-  const employeeRoster: EmployeeRosterItem[] = employees.map((emp) => {
-    let empAssignedCount = 0;
-    for (const dateStr of targetDates) {
-      if (isEmployeeScheduledOnDate(emp, dateStr)) {
-        empAssignedCount++;
-      }
-    }
+  const employeeRoster: EmployeeRosterItem[] = precomputedEmployees.map(({ emp }, idx) => {
+    const empAssignedCount = empAssignedCounts[idx];
 
     const empRecords = empRecordsMap.get(emp.id) || [];
     let empOnTime = 0;
@@ -324,7 +347,7 @@ export function computeAttendanceAnalytics(params: {
       name: emp.fullName,
       employeeCode: emp.employeeId,
       dailySalary: emp.dailySalary,
-      shiftName: emp.shift?.name || "General Shift",
+      shiftName: emp.shift?.name || "Shift Reguler",
       assignedShiftCount: empAssignedCount,
       presentCount: empPresentCount,
       onTimeCount: empOnTime,

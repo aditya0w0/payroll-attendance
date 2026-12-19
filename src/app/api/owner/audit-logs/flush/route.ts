@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
  * of buffered audit records to the configured external archive.
  */
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req);
+  const current = await getCurrentUser(req, { lean: true });
   if (!current || current.user.role !== "OWNER") {
     return NextResponse.json(
       { error: "Owner authorization required" },

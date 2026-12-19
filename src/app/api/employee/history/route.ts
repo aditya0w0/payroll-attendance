@@ -15,8 +15,23 @@ export async function GET(req: Request) {
 
   const [records, org] = await Promise.all([
     prisma.attendanceRecord.findMany({
+      relationLoadStrategy: "join",
       where: { employeeId: employee.id },
-      include: {
+      select: {
+        id: true,
+        shiftDate: true,
+        checkInTime: true,
+        checkOutTime: true,
+        scheduledStartTime: true,
+        scheduledEndTime: true,
+        status: true,
+        lateMinutes: true,
+        dailySalarySnapshot: true,
+        lateDeduction: true,
+        netDailyEarnings: true,
+        isEarlyCheckOut: true,
+        earlyCheckOutMinutes: true,
+        earlyCheckOutApproved: true,
         shift: {
           select: { name: true, startTime: true, endTime: true },
         },

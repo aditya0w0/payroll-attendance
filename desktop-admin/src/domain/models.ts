@@ -33,7 +33,39 @@ export type EmploymentStatus = "PERMANENT" | "CONTRACT" | "PROBATION";
 export type AccountStatus = "ACTIVE" | "INACTIVE" | "SUSPENDED";
 export type DeductionMode = "PER_MINUTE" | "PER_HOUR";
 export type HourlyRounding = "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST";
-export type AttendanceStatus = "CHECKED_IN" | "COMPLETED" | "LATE_COMPLETED" | "EXCEPTION";
+export type AttendanceStatus =
+  | "CHECKED_IN"
+  | "COMPLETED"
+  | "LATE_COMPLETED"
+  | "EXCEPTION"
+  | "REJECTED";
+
+export function isAttendanceRejected(rec: Pick<AttendanceRecordItem, "status" | "manualCorrectionNote">): boolean {
+  if (rec.status === "REJECTED") return true;
+  if (rec.status === "EXCEPTION" && rec.manualCorrectionNote && /rejected|ditolak/i.test(rec.manualCorrectionNote)) {
+    return true;
+  }
+  return false;
+}
+
+export function isAttendancePendingApproval(
+  rec: Pick<
+    AttendanceRecordItem,
+    "status" | "checkOutTime" | "shiftDate" | "isEarlyCheckOut" | "earlyCheckOutApproved" | "manualCorrectionNote"
+  >,
+  todayDate: string
+): boolean {
+  if (isAttendanceRejected(rec)) return false;
+  if (rec.status === "EXCEPTION") return true;
+  if (rec.status === "CHECKED_IN" && !rec.checkOutTime && rec.shiftDate < todayDate) return true;
+  if (rec.isEarlyCheckOut && !rec.earlyCheckOutApproved) {
+    if (rec.manualCorrectionNote && /rejected|ditolak/i.test(rec.manualCorrectionNote)) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 export interface OrganizationInfo {
   id: string;
@@ -139,6 +171,7 @@ export interface EmployeeItem {
   bankAccount?: string | null;
   dailySalary: number;
   shiftId: string;
+  branchId?: string | null;
   employmentStatus: EmploymentStatus;
   joinedAt: string;
   user: {
@@ -169,6 +202,10 @@ export interface AttendanceRecordItem {
   netDailyEarnings: number;
   checkInDistanceMeters?: number | null;
   checkOutDistanceMeters?: number | null;
+  isEarlyCheckOut?: boolean;
+  earlyCheckOutMinutes?: number;
+  earlyCheckOutReason?: string | null;
+  earlyCheckOutApproved?: boolean;
   manualCorrectionNote?: string | null;
   employee: {
     fullName: string;
@@ -201,7 +238,7 @@ export interface AnalyticsRosterEntry {
   code: string;
   fullName: string;
   shiftName: string;
-  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN";
+  status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" | "EXCEPTION";
   checkInTime: string | null;
   checkOutTime: string | null;
   lateMinutes: number;
@@ -268,6 +305,176 @@ export interface LocalNetworkInfo {
   gatewayMac?: string | null;
 }
 
+export type AdminRole =
+  | "OWNER"
+  | "ORG_MANAGER"
+  | "REGIONAL_MANAGER"
+  | "BRANCH_MANAGER"
+  | "SUPERVISOR";
+
+export type AdminScopeType = "ORGANIZATION" | "SELECTED_BRANCHES" | "SINGLE_BRANCH";
+
+export interface AdminAccessInfo {
+  userId: string;
+  role: AdminRole;
+  scopeType: AdminScopeType;
+  permissions: string[];
+  branchIds: string[] | null;
+  isOwner: boolean;
+  isPlatformOwner: boolean;
+  tenantType: "PLATFORM_OWNER" | "PARTNER" | "STANDARD";
+  licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";
+  partnerStatus: "NONE" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED";
+  planCode: string;
+  maxEmployees: number;
+  licenseExpiresAt: string | null;
+}
+
+export interface BranchItem {
+  id: string;
+  name: string;
+  code: string;
+  address?: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  officeConfigs?: Array<{
+    id: string;
+    officeName: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    enforceGeofence: boolean;
+  }>;
+  _count?: {
+    employees: number;
+    adminScopes: number;
+  };
+}
+
+export interface DelegatedAdminItem {
+  id: string;
+  userId: string;
+  email: string;
+  username: string;
+  userStatus: string;
+  role: AdminRole;
+  scopeType: AdminScopeType;
+  permissions: string[];
+  status: "ACTIVE" | "SUSPENDED" | "REVOKED";
+  branchIds: string[];
+  branches: Array<{ id: string; name: string; code: string }>;
+  createdAt: string;
+}
+
+export interface OwnerAccountItem {
+  id: string;
+  email: string;
+  username: string;
+  role: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface PartnerLicenseSummary {
+  id: string;
+  codePrefix: string;
+  status: string;
+  unlimited?: boolean;
+  maxSubTenants: number | null;
+  usedSubTenants: number;
+  remainingSubTenants: number | null;
+  maxSeatPool: number | null;
+  allocatedSeats: number;
+  remainingSeatPool: number | null;
+  expiresAt: string | null;
+  activatedAt: string | null;
+}
+
+export interface TenantLicenseKeyItem {
+  id: string;
+  keyPrefix: string;
+  label?: string | null;
+  targetTenantType: "STANDARD" | "PARTNER";
+  planCode: string;
+  maxEmployees: number;
+  partnerMaxSubTenants?: number | null;
+  partnerMaxSeatPool?: number | null;
+  durationDays: number;
+  status: "AVAILABLE" | "REDEEMED" | "REVOKED" | "EXPIRED";
+  redeemedByOrgId?: string | null;
+  redeemedByEmail?: string | null;
+  redeemedAt?: string | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+}
+
+export interface SubTenantSummary {
+  id: string;
+  name: string;
+  slug: string;
+  tenantType?: "PLATFORM_OWNER" | "PARTNER" | "STANDARD";
+  planCode: string;
+  maxEmployees: number;
+  licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";
+  licenseExpiresAt: string | null;
+  createdAt: string;
+}
+
+export interface FranchiseNetworkItem {
+  id: string;
+  name: string;
+  code: string;
+  description?: string | null;
+  createdAt: string;
+  members: Array<{
+    id: string;
+    organizationId: string;
+    organizationName: string;
+    locationLabel?: string | null;
+    status: string;
+    shareAggregateMetrics: boolean;
+    joinedAt: string;
+  }>;
+}
+
+export interface FranchiseJoinedItem {
+  id: string;
+  networkId: string;
+  networkName: string;
+  networkCode: string;
+  description?: string | null;
+  status: string;
+  shareAggregateMetrics: boolean;
+  joinedAt: string;
+}
+
+export interface FranchiseReportOutlet {
+  organizationId: string;
+  name: string;
+  locationLabel?: string | null;
+  activeBranches: number;
+  activeHeadcount: number;
+  presentToday: number;
+  lateToday: number;
+  attendanceRatePercent: number;
+}
+
+export interface FranchiseReportResponse {
+  network: { id: string; name: string; code: string };
+  privacyMode: "AGGREGATE_ONLY";
+  summary: {
+    totalOutlets: number;
+    consentedOutlets: number;
+    totalHeadcount: number;
+    totalPresentToday: number;
+    totalLateToday: number;
+    averageAttendanceRatePercent: number;
+  };
+  outlets: FranchiseReportOutlet[];
+}
+
 export interface OfficeConfig {
   id: string;
   officeName: string;
@@ -300,6 +507,7 @@ export interface AuditLogItem {
 
 export interface AuditHealthResponse {
   healthy: boolean;
+  chainValid?: boolean;
   pendingOutboxCount?: number;
   lastFlushedAt?: string | null;
 }
@@ -309,16 +517,22 @@ export interface QrChallengeResponse {
   token: string;
   issuedAt: string;
   expiresAt: string;
+  qrDataUrl?: string;
   consumed: boolean;
   serverTime: string;
 }
 
+export type UpdateChannel = "stable" | "beta";
+
 export interface UpdateInfo {
   available: boolean;
   currentVersion: string;
+  channel?: UpdateChannel;
   version?: string | null;
   notes?: string | null;
   pubDate?: string | null;
+  releaseUrl?: string | null;
+  canAutoInstall?: boolean;
 }
 
 export interface UpdateProgress {

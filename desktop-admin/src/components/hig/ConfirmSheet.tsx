@@ -1,5 +1,12 @@
-import { Button } from "@/components/hig/Button";
-import { Sheet } from "@/components/hig/Sheet";
+import {
+  AlertDialog,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Button } from "@/components/ui/button";
 
 interface ConfirmSheetProps {
   open: boolean;
@@ -25,12 +32,13 @@ export function ConfirmSheet({
   onClose,
 }: ConfirmSheetProps) {
   return (
-    <Sheet
-      open={open}
-      onClose={onClose}
-      title={title}
-      footer={
-        <>
+    <AlertDialog open={open} onOpenChange={(next) => !next && !loading && onClose()}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{description}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
           <Button variant="secondary" onClick={onClose} disabled={loading}>
             {cancelLabel}
           </Button>
@@ -41,12 +49,8 @@ export function ConfirmSheet({
           >
             {confirmLabel}
           </Button>
-        </>
-      }
-    >
-      <p className="text-[13px] text-[var(--hig-text-secondary)] leading-relaxed">
-        {description}
-      </p>
-    </Sheet>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   );
 }

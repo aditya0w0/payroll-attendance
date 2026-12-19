@@ -8,7 +8,7 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
 const MAX_CACHE_ENTRIES = 500;
 
 export async function GET(req: Request) {
-  const current = await getCurrentUser(req);
+  const current = await getCurrentUser(req, { lean: true });
   if (!current) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
@@ -32,7 +32,10 @@ export async function GET(req: Request) {
     const cacheKey = `${lat.toFixed(4)},${lon.toFixed(4)}`;
     const cached = reverseCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return NextResponse.json({ address: cached.address });
+      return NextResponse.json(
+        { address: cached.address },
+        { headers: { "Cache-Control": "private, max-age=86400" } }
+      );
     }
 
     const controller = new AbortController();
@@ -62,7 +65,10 @@ export async function GET(req: Request) {
     }
     reverseCache.set(cacheKey, { address, timestamp: Date.now() });
 
-    return NextResponse.json({ address, details: data?.address || null });
+    return NextResponse.json(
+      { address, details: data?.address || null },
+      { headers: { "Cache-Control": "private, max-age=86400" } }
+    );
   } catch (error: any) {
     console.error("Reverse geocode API error:", error?.message);
     return NextResponse.json({ address: null, error: "Gagal mendeteksi nama alamat" }, { status: 500 });

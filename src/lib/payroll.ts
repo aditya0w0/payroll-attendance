@@ -3,6 +3,9 @@
  * Strict Integer IDR Currency calculations.
  */
 
+const IDR_FORMATTER = new Intl.NumberFormat("id-ID");
+const fmtIdr = (n: number) => IDR_FORMATTER.format(Math.round(n));
+
 export interface DeductionPolicyConfig {
   mode: "PER_MINUTE" | "PER_HOUR" | string;
   rate: number; // e.g. 500 for Rp500/min or 10000 for Rp10,000/hr
@@ -81,24 +84,24 @@ export function calculateLateDeduction(
     if (rounding === "ROUND_UP") {
       const units = Math.ceil(hoursFraction);
       lateDeduction = units * safeRate;
-      policyDesc = `Hourly (Round Up): ${units} hr(s) x Rp${safeRate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
+      policyDesc = `Per Jam (Bulat Atas): ${units} jam x Rp${fmtIdr(safeRate)} = Rp${fmtIdr(lateDeduction)}`;
     } else if (rounding === "ROUND_DOWN") {
       const units = Math.floor(hoursFraction);
       lateDeduction = units * safeRate;
-      policyDesc = `Hourly (Round Down): ${units} hr(s) x Rp${safeRate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
+      policyDesc = `Per Jam (Bulat Bawah): ${units} jam x Rp${fmtIdr(safeRate)} = Rp${fmtIdr(lateDeduction)}`;
     } else if (rounding === "ROUND_NEAREST") {
       const units = Math.round(hoursFraction);
       lateDeduction = units * safeRate;
-      policyDesc = `Hourly (Round Nearest): ${units} hr(s) x Rp${safeRate.toLocaleString()} = Rp${lateDeduction.toLocaleString()}`;
+      policyDesc = `Per Jam (Terdekat): ${units} jam x Rp${fmtIdr(safeRate)} = Rp${fmtIdr(lateDeduction)}`;
     } else {
       // EXACT
       lateDeduction = Math.round(hoursFraction * safeRate);
-      policyDesc = `Hourly (Exact): ${lateMinutes}m x Rp${safeRate.toLocaleString()}/hr = Rp${lateDeduction.toLocaleString()}`;
+      policyDesc = `Per Jam (Proporsional): ${lateMinutes} mnt x Rp${fmtIdr(safeRate)}/jam = Rp${fmtIdr(lateDeduction)}`;
     }
   } else {
     // Mode A: PER_MINUTE (Default)
     lateDeduction = lateMinutes * safeRate;
-    policyDesc = `Per-Minute: ${lateMinutes} mins late x Rp${safeRate.toLocaleString()}/min = Rp${lateDeduction.toLocaleString()}`;
+    policyDesc = `Per Menit: ${lateMinutes} mnt x Rp${fmtIdr(safeRate)}/mnt = Rp${fmtIdr(lateDeduction)}`;
   }
 
   // Cap maximum deduction cleanly inside [0, 100]% of daily salary
@@ -109,7 +112,7 @@ export function calculateLateDeduction(
   lateDeduction = Math.max(0, Math.round(lateDeduction));
   if (lateDeduction > maxDeductionLimit) {
     lateDeduction = maxDeductionLimit;
-    policyDesc += ` (Capped at maximum daily limit: Rp${maxDeductionLimit.toLocaleString()})`;
+    policyDesc += ` (Maksimal harian: Rp${fmtIdr(maxDeductionLimit)})`;
   }
 
   const netDailyEarnings = Math.max(0, safeSalary - lateDeduction);

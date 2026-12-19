@@ -4,10 +4,17 @@
  */
 
 import { prisma } from "./db";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import { computeEventHash, signEventHash } from "./audit-crypto";
 import fs from "node:fs";
 import path from "node:path";
+
+export function isS3ArchiveConfigured(): boolean {
+  return Boolean(
+    process.env.S3_ARCHIVE_ACCESS_KEY_ID &&
+      process.env.S3_ARCHIVE_SECRET_ACCESS_KEY &&
+      (process.env.S3_ARCHIVE_BUCKET || "payroll-audit-archive")
+  );
+}
 
 export interface OutboxBatchManifest {
   batchKey: string;
@@ -38,30 +45,23 @@ export interface IAuditArchiveProvider {
  * Cloudflare R2 / AWS S3 Provider with WORM Object Lock support
  */
 export class S3CompatibleWormProvider implements IAuditArchiveProvider {
-  private client: S3Client | null = null;
+  private client: any = null;
   private bucket: string;
+  private endpoint?: string;
+  private region: string;
+  private accessKeyId?: string;
+  private secretAccessKey?: string;
 
   constructor() {
     this.bucket = process.env.S3_ARCHIVE_BUCKET || "payroll-audit-archive";
-    const endpoint = process.env.S3_ARCHIVE_ENDPOINT;
-    const region = process.env.S3_ARCHIVE_REGION || "auto";
-    const accessKeyId = process.env.S3_ARCHIVE_ACCESS_KEY_ID;
-    const secretAccessKey = process.env.S3_ARCHIVE_SECRET_ACCESS_KEY;
-
-    if (accessKeyId && secretAccessKey) {
-      this.client = new S3Client({
-        region,
-        endpoint: endpoint || undefined,
-        credentials: {
-          accessKeyId,
-          secretAccessKey,
-        },
-      });
-    }
+    this.endpoint = process.env.S3_ARCHIVE_ENDPOINT;
+    this.region = process.env.S3_ARCHIVE_REGION || "auto";
+    this.accessKeyId = process.env.S3_ARCHIVE_ACCESS_KEY_ID;
+    this.secretAccessKey = process.env.S3_ARCHIVE_SECRET_ACCESS_KEY;
   }
 
   isConfigured(): boolean {
-    return Boolean(this.client && this.bucket);
+    return Boolean(this.accessKeyId && this.secretAccessKey && this.bucket);
   }
 
   async archiveBatch(
@@ -69,7 +69,7 @@ export class S3CompatibleWormProvider implements IAuditArchiveProvider {
     jsonlContent: string,
     manifest: OutboxBatchManifest
   ): Promise<ArchiveResult> {
-    if (!this.client) {
+    if (!this.isConfigured()) {
       return {
         success: false,
         provider: "NONE",
@@ -78,6 +78,17 @@ export class S3CompatibleWormProvider implements IAuditArchiveProvider {
     }
 
     try {
+      const { S3Client, PutObjectCommand } = await import("@aws-sdk/client-s3");
+      if (!this.client) {
+        this.client = new S3Client({
+          region: this.region,
+          endpoint: this.endpoint || undefined,
+          credentials: {
+            accessKeyId: this.accessKeyId!,
+            secretAccessKey: this.secretAccessKey!,
+          },
+        });
+      }
       const putParams: any = {
         Bucket: this.bucket,
         Key: `audit-batches/${batchKey}`,
@@ -183,36 +194,60 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
   // Strict batch limit cap for serverless execution budget
   const effectiveLimit = Math.max(1, Math.min(limit, 50));
 
-  // Serialize concurrent outbox flush workers using a non-blocking PostgreSQL session advisory lock
-  let lockAcquired = false;
-  try {
-    const lockRows = await prisma.$queryRaw<Array<{ locked: boolean }>>`
-      SELECT pg_try_advisory_lock(74839202) AS locked
-    `;
-    lockAcquired = Boolean(lockRows?.[0]?.locked);
-    if (!lockAcquired) {
+  // Claim a batch using a PgBouncer-safe transaction-scoped advisory lock + 60s lease
+  // so no session-level advisory lock can ever leak across pooled connections.
+  const leaseNow = new Date();
+  const leaseUntil = new Date(leaseNow.getTime() + 60_000);
+  let pendingItems: Array<any> = [];
+
+  if (typeof prisma.$transaction === "function") {
+    const claimed = await prisma.$transaction(async (tx) => {
+      if (typeof tx.$queryRaw === "function") {
+        const lockRows = await tx.$queryRaw<Array<{ locked: boolean }>>`
+          SELECT pg_try_advisory_xact_lock(74839202) AS locked
+        `;
+        if (!lockRows?.[0]?.locked) {
+          return null;
+        }
+      }
+      const rows = await tx.auditOutbox.findMany({
+        where: {
+          status: "PENDING",
+          nextAttemptAt: { lte: leaseNow },
+        },
+        include: {
+          auditLog: true,
+        },
+        orderBy: { sequenceNumber: "asc" },
+        take: effectiveLimit,
+      });
+      if (rows.length > 0) {
+        await tx.auditOutbox.updateMany({
+          where: { id: { in: rows.map((r) => r.id) }, status: "PENDING" },
+          data: { nextAttemptAt: leaseUntil },
+        });
+      }
+      return rows;
+    });
+    if (claimed === null || claimed.length === 0) {
       return { processedCount: 0, batchKey: null, status: "NO_PENDING" };
     }
-  } catch {
-    // Proceed best-effort if advisory lock is unavailable in unit-test mocks
-  }
-
-  try {
-  // 1. Fetch pending items ordered by sequenceNumber
-  const pendingItems = await prisma.auditOutbox.findMany({
-    where: {
-      status: "PENDING",
-      nextAttemptAt: { lte: new Date() },
-    },
-    include: {
-      auditLog: true,
-    },
-    orderBy: { sequenceNumber: "asc" },
-    take: effectiveLimit,
-  });
-
-  if (pendingItems.length === 0) {
-    return { processedCount: 0, batchKey: null, status: "NO_PENDING" };
+    pendingItems = claimed;
+  } else {
+    pendingItems = await prisma.auditOutbox.findMany({
+      where: {
+        status: "PENDING",
+        nextAttemptAt: { lte: leaseNow },
+      },
+      include: {
+        auditLog: true,
+      },
+      orderBy: { sequenceNumber: "asc" },
+      take: effectiveLimit,
+    });
+    if (pendingItems.length === 0) {
+      return { processedCount: 0, batchKey: null, status: "NO_PENDING" };
+    }
   }
 
   const startSeq = pendingItems[0].sequenceNumber;
@@ -280,19 +315,21 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
       status: "DELIVERED",
     };
   } else {
-    // Retry with exponential backoff (only mutate rows still PENDING; never touch DELIVERED rows)
-    for (const p of pendingItems) {
-      const nextDelaySec = Math.min(3600, Math.pow(2, p.retryCount + 1) * 30);
-      await prisma.auditOutbox.updateMany({
-        where: { id: p.id, status: "PENDING" },
-        data: {
-          retryCount: p.retryCount + 1,
-          nextAttemptAt: new Date(now.getTime() + nextDelaySec * 1000),
-          lastError: archiveResult.error || "Delivery failure",
-          status: p.retryCount >= 5 ? "FAILED" : "PENDING",
-        },
-      });
-    }
+    // Batch retry updates in parallel instead of N+1 sequential queries
+    await Promise.all(
+      pendingItems.map((p) => {
+        const nextDelaySec = Math.min(3600, Math.pow(2, p.retryCount + 1) * 30);
+        return prisma.auditOutbox.updateMany({
+          where: { id: p.id, status: "PENDING" },
+          data: {
+            retryCount: p.retryCount + 1,
+            nextAttemptAt: new Date(now.getTime() + nextDelaySec * 1000),
+            lastError: archiveResult.error || "Delivery failure",
+            status: p.retryCount >= 5 ? "FAILED" : "PENDING",
+          },
+        });
+      })
+    );
 
     return {
       processedCount: 0,
@@ -300,11 +337,6 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
       status: "FAILED",
       error: archiveResult.error,
     };
-  }
-  } finally {
-    if (lockAcquired) {
-      await prisma.$queryRaw`SELECT pg_advisory_unlock(74839202)`.catch(() => {});
-    }
   }
 }
 
@@ -315,6 +347,11 @@ export async function flushAuditOutbox(limit: number = 50): Promise<{
  * or falls back to detached asynchronous setImmediate.
  */
 export function triggerBackgroundFlush(): void {
+  // On read-only serverless runtimes (Vercel/production), avoid firing a guaranteed-EROFS
+  // local filesystem flush (and up to 50 retry DB writes) when external S3/R2 archival isn't configured.
+  if (!isS3ArchiveConfigured() && (process.env.VERCEL === "1" || process.env.NODE_ENV === "production")) {
+    return;
+  }
   try {
     const nextServer = require("next/server");
     const scheduleFn = nextServer.after || nextServer.unstable_after;

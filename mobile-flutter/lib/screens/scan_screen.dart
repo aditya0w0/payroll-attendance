@@ -1,5 +1,5 @@
 import 'dart:async';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
@@ -8,6 +8,7 @@ import '../core/api_client.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../services/wifi_hardware_service.dart';
+import '../theme/apple_hig.dart';
 
 class ScanScreen extends StatefulWidget {
   final AuthService auth;
@@ -34,7 +35,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   bool _locationGranted = false;
   bool _locationPermanentlyDenied = false;
   bool _locationServiceEnabled = true;
+  bool _isApproximateLocation = false;
   Position? _cachedPosition;
+  StreamSubscription<Position>? _gpsSub;
+  double? _officeLat;
+  double? _officeLng;
+  int _officeRadiusMeters = 50;
+  int _maxGpsAccuracy = 80;
+  bool _enforceGeofence = true;
   bool _torchOn = false;
   bool _submitting = false;
   String? _statusMessage;
@@ -86,6 +94,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
       // Request Location permission sequentially AFTER Camera dialog closes
       await _requestLocationPermission(promptUser: true);
+      unawaited(_loadOfficeGeofenceMeta());
       if (!mounted) return;
 
       final prev = _scanner;
@@ -110,42 +119,105 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _requestLocationPermission({bool promptUser = true}) async {
+  Future<void> _loadOfficeGeofenceMeta() async {
+    try {
+      final dash = await widget.attendance.getDashboard(useMemoryTtl: true);
+      final sec = dash['security'];
+      if (sec is! Map<String, dynamic> || !mounted) return;
+      final geo = sec['officeGeofence'];
+      setState(() {
+        _enforceGeofence = sec['enforceGeofence'] != false;
+        if (geo is Map<String, dynamic>) {
+          final lat = (geo['latitude'] as num?)?.toDouble();
+          final lng = (geo['longitude'] as num?)?.toDouble();
+          final rad = (geo['radiusMeters'] as num?)?.toInt();
+          final maxAcc = (geo['maxGpsAccuracy'] as num?)?.toInt();
+          if (lat != null && lng != null) {
+            _officeLat = lat;
+            _officeLng = lng;
+          }
+          if (rad != null && rad > 0) _officeRadiusMeters = rad;
+          if (maxAcc != null && maxAcc > 0) _maxGpsAccuracy = maxAcc;
+        }
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _requestLocationPermission({bool promptUser = true, bool resetFix = false}) async {
     try {
       var locStatus = await Permission.locationWhenInUse.status;
       if (!locStatus.isGranted && promptUser && !locStatus.isPermanentlyDenied) {
         locStatus = await Permission.locationWhenInUse.request();
       }
       final serviceOn = await Geolocator.isLocationServiceEnabled();
+      final reduced = locStatus.isGranted
+          ? await widget.attendance.isReducedLocationAccuracy()
+          : false;
       if (!mounted) return;
       setState(() {
         _locationGranted = locStatus.isGranted;
         _locationPermanentlyDenied = locStatus.isPermanentlyDenied;
         _locationServiceEnabled = serviceOn;
+        _isApproximateLocation = reduced;
+        if (resetFix || reduced || !locStatus.isGranted || !serviceOn) {
+          _cachedPosition = null;
+        }
       });
 
       await _refreshWifiHardware();
-      if (locStatus.isGranted && serviceOn) {
-        unawaited(_warmUpGps());
+      if (locStatus.isGranted && serviceOn && !reduced) {
+        unawaited(_startLiveGpsStream());
+      } else {
+        await _stopLiveGpsStream();
       }
     } catch (_) {}
   }
 
-  Future<void> _warmUpGps() async {
+  Future<void> _stopLiveGpsStream() async {
+    final sub = _gpsSub;
+    _gpsSub = null;
+    await sub?.cancel();
+  }
+
+  Future<void> _startLiveGpsStream() async {
+    await _stopLiveGpsStream();
     try {
+      // Only pre-seed from OS last known position if it is genuinely fresh & precise (<= 35m)
       final last = await Geolocator.getLastKnownPosition();
-      if (last != null && mounted && _cachedPosition == null) {
+      if (mounted &&
+          _cachedPosition == null &&
+          AttendanceService.isCachedPositionUsable(last, maxAccuracyMeters: 35.0, maxAgeSeconds: 20)) {
         setState(() => _cachedPosition = last);
       }
-      final fresh = await Geolocator.getCurrentPosition(
-        locationSettings: const LocationSettings(
-          accuracy: LocationAccuracy.high,
-          timeLimit: Duration(seconds: 10),
-        ),
+
+      if (!mounted) return;
+      _gpsSub = widget.attendance.watchHighPrecisionGps().listen(
+        (pos) {
+          if (!mounted) return;
+          final prev = _cachedPosition;
+          if (!AttendanceService.isPositionBetter(prev, pos)) return;
+          // Skip redundant full-screen setState rebuilds when already tightly locked & stationary
+          if (prev != null &&
+              !pos.isMocked &&
+              prev.accuracy <= 25.0 &&
+              pos.accuracy <= 25.0 &&
+              pos.timestamp.difference(prev.timestamp).inSeconds < 10) {
+            final moved = Geolocator.distanceBetween(
+              prev.latitude,
+              prev.longitude,
+              pos.latitude,
+              pos.longitude,
+            );
+            final accImproved = (prev.accuracy - pos.accuracy).abs() >= 2.0;
+            if (moved < 2.0 && !accImproved) {
+              _cachedPosition = pos;
+              return;
+            }
+          }
+          setState(() => _cachedPosition = pos);
+        },
+        onError: (_) {},
       );
-      if (mounted) {
-        setState(() => _cachedPosition = fresh);
-      }
     } catch (_) {}
   }
 
@@ -172,18 +244,28 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     final ctrl = _scanner;
-    if (!_cameraGranted || ctrl == null) return;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      unawaited(ctrl.stop().catchError((_) {}));
+      unawaited(_stopLiveGpsStream());
+      if (_cameraGranted && ctrl != null) {
+        unawaited(ctrl.stop().catchError((_) {}));
+      }
     } else if (state == AppLifecycleState.resumed && mounted) {
+      if (!_cameraGranted) {
+        unawaited(_initPermissionsAndMountScanner());
+        return;
+      }
       unawaited(_requestLocationPermission(promptUser: false));
-      unawaited(ctrl.start().catchError((_) {}));
+      unawaited(_loadOfficeGeofenceMeta());
+      if (ctrl != null) {
+        unawaited(ctrl.start().catchError((_) {}));
+      }
     }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_stopLiveGpsStream());
     final ctrl = _scanner;
     _scanner = null;
     if (ctrl != null) {
@@ -197,11 +279,14 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     final raw = capture.barcodes.isEmpty ? null : capture.barcodes.first.rawValue;
     if (raw == null || raw.trim().isEmpty) return;
 
-    // 3.5s anti-spam cooldown so 30fps camera frames never fire duplicate scans
+    // 3.5s anti-spam cooldown for the SAME QR token only; rotated new tokens scan immediately
     final now = DateTime.now();
-    if (_lastAttemptAt != null &&
-        now.difference(_lastAttemptAt!) < const Duration(milliseconds: 3500) &&
-        (_lastAttemptToken == raw.trim() || _pendingEarlyReason == null)) {
+    if (AttendanceService.shouldThrottleQrScan(
+      lastAttemptAt: _lastAttemptAt,
+      lastAttemptToken: _lastAttemptToken,
+      incomingToken: raw,
+      now: now,
+    )) {
       return;
     }
     _lastAttemptAt = now;
@@ -212,22 +297,40 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       _statusMessage = 'Memverifikasi lokasi GPS & Wi-Fi kantor...';
     });
 
+    // Pause camera ML Kit pipeline while verifying & submitting so GPU/battery aren't burned behind scrim
+    final ctrl = _scanner;
+    if (ctrl != null) {
+      unawaited(ctrl.stop().catchError((_) {}));
+    }
+    var scanSucceeded = false;
+
     try {
       // No biometric/fingerprint gate on QR scan: phone is already hardware-bound,
       // and avoiding the OS fingerprint popup ensures 15s dynamic QR tokens never expire mid-scan.
       Position? pos;
       try {
-        // Use freshly warmed position if < 12 seconds old for instant check-in, otherwise fetch fresh GPS
+        // Reuse live GNSS position ONLY when fresh (<= 15s) and genuinely precise (<= 35m)
         final cached = _cachedPosition;
-        if (cached != null && DateTime.now().difference(cached.timestamp).inSeconds <= 12) {
+        if (!_isApproximateLocation &&
+            AttendanceService.isCachedPositionUsable(
+              cached,
+              maxAccuracyMeters: 35.0,
+              maxAgeSeconds: 15,
+            )) {
           pos = cached;
         } else {
-          pos = await widget.attendance.acquireVerifiedGps();
+          if (mounted) {
+            setState(() => _statusMessage = 'Mengunci sinyal GPS presisi...');
+          }
+          pos = await widget.attendance.acquireVerifiedGps(
+            targetAccuracyMeters: 25.0,
+            maxWait: const Duration(seconds: 4),
+          );
           if (mounted) setState(() => _cachedPosition = pos);
         }
       } catch (gpsErr) {
         // Check if workspace actually requires GPS geofencing before failing closed
-        final dash = await widget.attendance.getDashboard().catchError((_) => <String, dynamic>{});
+        final dash = await widget.attendance.getDashboard(useMemoryTtl: true).catchError((_) => <String, dynamic>{});
         final enforceGeo = (dash['security'] as Map<String, dynamic>?)?['enforceGeofence'] != false;
         if (enforceGeo) {
           await _requestLocationPermission(promptUser: false);
@@ -249,6 +352,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       );
 
       _pendingEarlyReason = null;
+      scanSucceeded = true;
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(res['message']?.toString() ?? 'Presensi berhasil dicatat.')),
@@ -262,49 +366,76 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             _pendingEarlyReason = reason.trim();
             _lastAttemptToken = null;
             _lastAttemptAt = null;
-            _statusMessage = 'Alasan tersimpan — arahkan kamera ke QR terbaru untuk Check-Out.';
+            _statusMessage = 'Alasan tersimpan. Arahkan kamera ke QR terbaru untuk absen pulang.';
           });
+        } else if (mounted) {
+          setState(() => _statusMessage = null);
         }
       } else if (mounted) {
         setState(() => _statusMessage = e.message);
       }
     } catch (e) {
-      if (mounted) setState(() => _statusMessage = e.toString());
+      if (mounted) setState(() => _statusMessage = friendlyErrorMessage(e));
     } finally {
-      if (mounted) setState(() => _submitting = false);
+      if (mounted) {
+        setState(() => _submitting = false);
+        if (!scanSucceeded && _cameraGranted && _scanner != null) {
+          unawaited(_scanner!.start().catchError((_) {}));
+        }
+      }
     }
   }
 
   Future<String?> _promptEarlyReason(String promptMessage) async {
     final ctrl = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Pulang Lebih Awal'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(promptMessage, style: const TextStyle(fontSize: 13)),
-            const SizedBox(height: 12),
-            TextField(
-              controller: ctrl,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Alasan wajib diisi',
-                border: OutlineInputBorder(),
+    String? err;
+    try {
+      return await showDialog<String>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setDialogState) => AlertDialog(
+            title: const Text('Pulang Lebih Awal'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(promptMessage, style: const TextStyle(fontSize: 13)),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: ctrl,
+                    maxLines: 2,
+                    decoration: InputDecoration(
+                      labelText: 'Alasan pulang lebih awal',
+                      errorText: err,
+                    ),
+                    onChanged: (_) {
+                      if (err != null) setDialogState(() => err = null);
+                    },
+                  ),
+                ],
               ),
             ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, ctrl.text),
-            child: const Text('Simpan & Pindai Ulang'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Batal')),
+              FilledButton(
+                onPressed: () {
+                  final text = ctrl.text.trim();
+                  if (text.isEmpty) {
+                    setDialogState(() => err = 'Alasan wajib diisi sebelum melanjutkan.');
+                    return;
+                  }
+                  Navigator.pop(ctx, text);
+                },
+                child: const Text('Simpan & Pindai Ulang'),
+              ),
+            ],
           ),
-        ],
-      ),
-    );
+        ),
+      );
+    } finally {
+      ctrl.dispose();
+    }
   }
 
   Widget _buildCameraBody(BuildContext context) {
@@ -378,18 +509,16 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                 children: [
                   const Icon(Icons.videocam_off, color: Colors.redAccent, size: 44),
                   const SizedBox(height: 10),
-                  Text(
-                    'Kamera Error (${error.errorCode.name})',
-                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
+                  const Text(
+                    'Kamera Tidak Tersedia',
+                    style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600),
                   ),
-                  if (error.errorDetails?.message != null) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      error.errorDetails!.message!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white70, fontSize: 12),
-                    ),
-                  ],
+                  const SizedBox(height: 6),
+                  Text(
+                    formatScannerErrorCode(error.errorCode.name),
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.white70, fontSize: 12.5),
+                  ),
                   const SizedBox(height: 14),
                   FilledButton.icon(
                     onPressed: _restartCamera,
@@ -402,22 +531,37 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           },
         ),
         IgnorePointer(
-          child: Center(
-            child: Container(
-              width: 230,
-              height: 230,
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
-                borderRadius: BorderRadius.circular(18),
-              ),
-            ),
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final boxSize = (constraints.biggest.shortestSide * 0.68).clamp(140.0, 230.0);
+              return Center(
+                child: Container(
+                  width: boxSize,
+                  height: boxSize,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white.withValues(alpha: 0.85), width: 2.5),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                ),
+              );
+            },
           ),
         ),
         if (_submitting)
           Container(
             color: Colors.black54,
             alignment: Alignment.center,
-            child: const CircularProgressIndicator(color: Colors.white),
+            child: const Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                CircularProgressIndicator(color: Colors.white),
+                SizedBox(height: 12),
+                Text(
+                  'Memproses presensi...',
+                  style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w500),
+                ),
+              ],
+            ),
           ),
       ],
     );
@@ -425,127 +569,192 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
+    final p = HigPalette.of(context);
     final wifi = _wifiSnapshot;
     final wifiLabel = wifi?.hasWifiBssid == true
-        ? 'Wi-Fi: ${wifi?.wifiSsid ?? "Terhubung"} • ${wifi!.wifiBssid}'
+        ? 'Wi-Fi: ${wifi?.wifiSsid ?? "Terhubung"} · ${wifi!.wifiBssid}'
         : wifi?.hasLocalLanIp == true
             ? 'Wi-Fi LAN: ${wifi!.localLanIp}'
             : 'Seluler / Non-Wi-Fi';
 
-    final gpsReady = _locationGranted && _locationServiceEnabled;
-    final gpsLabel = !gpsReady
-        ? (!_locationGranted ? 'Izin Lokasi belum aktif' : 'GPS perangkat mati')
-        : _cachedPosition != null
-            ? 'GPS Siap (±${_cachedPosition!.accuracy.round()}m)'
-            : 'Mencari sinyal GPS...';
+    final gpsReady = _locationGranted && _locationServiceEnabled && !_isApproximateLocation;
+    final pos = _cachedPosition;
+    final posAcc = pos?.accuracy.round();
+    final int? distanceToOffice =
+        (pos != null && _officeLat != null && _officeLng != null)
+            ? Geolocator.distanceBetween(
+                pos.latitude,
+                pos.longitude,
+                _officeLat!,
+                _officeLng!,
+              ).round()
+            : null;
+    final bool hasOfficeWifiSignal =
+        wifi?.hasWifiBssid == true || wifi?.hasLocalLanIp == true;
+    final int effectiveMaxAccuracy = hasOfficeWifiSignal && _maxGpsAccuracy < 150
+        ? 150
+        : _maxGpsAccuracy;
+    final double effectiveBuffer = pos != null
+        ? (pos.accuracy * 0.5).clamp(0, hasOfficeWifiSignal ? 50 : 25).toDouble()
+        : 0.0;
+    final bool gpsPreciseLocked =
+        gpsReady && pos != null && pos.accuracy > 0 && pos.accuracy <= effectiveMaxAccuracy;
+    final bool outOfOfficeRange = _enforceGeofence &&
+        gpsPreciseLocked &&
+        distanceToOffice != null &&
+        (distanceToOffice - effectiveBuffer) > _officeRadiusMeters;
+
+    final String gpsLabel;
+    final Color gpsColor;
+    if (!_locationGranted) {
+      gpsLabel = 'Izin Lokasi belum aktif';
+      gpsColor = p.orange;
+    } else if (!_locationServiceEnabled) {
+      gpsLabel = 'GPS perangkat mati';
+      gpsColor = p.orange;
+    } else if (_isApproximateLocation) {
+      gpsLabel = 'Lokasi perkiraan aktif. Wajib Lokasi Tepat (Precise).';
+      gpsColor = p.red;
+    } else if (pos == null) {
+      gpsLabel = 'Mengunci sinyal satelit GPS...';
+      gpsColor = p.orange;
+    } else if (!gpsPreciseLocked) {
+      gpsLabel = 'GPS masih kasar (±${posAcc}m), tunggu stabil...';
+      gpsColor = p.orange;
+    } else if (outOfOfficeRange) {
+      gpsLabel =
+          'GPS ±${posAcc}m · ${formatDistanceLabel(distanceToOffice)} dari kantor (batas ${formatDistanceLabel(_officeRadiusMeters)})';
+      gpsColor = p.red;
+    } else if (_enforceGeofence && distanceToOffice != null) {
+      gpsLabel = 'GPS Presisi (±${posAcc}m) · ${formatDistanceLabel(distanceToOffice)} dari kantor';
+      gpsColor = p.green;
+    } else {
+      gpsLabel = 'GPS Presisi (±${posAcc}m)';
+      gpsColor = p.green;
+    }
 
     return Column(
       children: [
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
-          child: Column(
-            children: [
-              Row(
-                children: [
-                  Icon(
-                    gpsReady ? Icons.gps_fixed : Icons.location_off,
-                    size: 16,
-                    color: gpsReady ? const Color(0xFF16A34A) : Colors.orange,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      gpsLabel,
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                      overflow: TextOverflow.ellipsis,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: HigCard(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(color: gpsColor, shape: BoxShape.circle),
                     ),
-                  ),
-                  if (!gpsReady)
-                    TextButton(
-                      onPressed: _locationPermanentlyDenied
-                          ? openAppSettings
-                          : (!_locationServiceEnabled
-                              ? Geolocator.openLocationSettings
-                              : () => _requestLocationPermission(promptUser: true)),
-                      style: TextButton.styleFrom(
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                      ),
+                    const SizedBox(width: 9),
+                    Expanded(
                       child: Text(
-                        _locationPermanentlyDenied
-                            ? 'Pengaturan'
-                            : (!_locationServiceEnabled ? 'Aktifkan GPS' : 'Izinkan Lokasi'),
-                        style: const TextStyle(fontSize: 12),
+                        gpsLabel,
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, color: p.ink),
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                ],
-              ),
-              Row(
-                children: [
-                  Icon(
-                    wifi?.hasWifiBssid == true ? Icons.wifi : Icons.wifi_find,
-                    size: 16,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      wifiLabel,
-                      style: const TextStyle(fontSize: 12),
-                      overflow: TextOverflow.ellipsis,
+                    if (!gpsReady)
+                      TextButton(
+                        onPressed: (_locationPermanentlyDenied || _isApproximateLocation)
+                            ? openAppSettings
+                            : (!_locationServiceEnabled
+                                ? Geolocator.openLocationSettings
+                                : () => _requestLocationPermission(promptUser: true)),
+                        style: TextButton.styleFrom(
+                          minimumSize: const Size(44, 44),
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                        ),
+                        child: Text(
+                          (_locationPermanentlyDenied || _isApproximateLocation)
+                              ? 'Pengaturan'
+                              : (!_locationServiceEnabled ? 'Aktifkan GPS' : 'Izinkan'),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Divider(height: 0.75, thickness: 0.75, color: p.separator),
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Icon(
+                      wifi?.hasWifiBssid == true ? Icons.wifi_rounded : Icons.wifi_find_rounded,
+                      size: 15,
+                      color: wifi?.hasWifiBssid == true ? p.accent : p.muted,
                     ),
-                  ),
-                  if (wifi?.hasWifiBssid == true)
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        wifiLabel,
+                        style: TextStyle(fontSize: 12, color: p.muted),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    if (wifi?.hasWifiBssid == true)
+                      IconButton(
+                        tooltip: 'Salin BSSID',
+                        icon: Icon(Icons.copy_rounded, size: 17, color: p.muted),
+                        onPressed: () async {
+                          await Clipboard.setData(ClipboardData(text: wifi!.wifiBssid!));
+                          if (!context.mounted) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text('BSSID disalin: ${wifi.wifiBssid}')),
+                          );
+                        },
+                      ),
+                    const SizedBox(width: 4),
                     IconButton(
-                      tooltip: 'Salin BSSID',
-                      icon: const Icon(Icons.copy, size: 16),
-                      visualDensity: VisualDensity.compact,
-                      onPressed: () async {
-                        await Clipboard.setData(ClipboardData(text: wifi!.wifiBssid!));
-                        if (!context.mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(content: Text('BSSID disalin: ${wifi.wifiBssid}')),
-                        );
+                      tooltip: 'Segarkan Wi-Fi & GPS',
+                      icon: Icon(Icons.refresh_rounded, size: 18, color: p.muted),
+                      onPressed: () {
+                        unawaited(_loadOfficeGeofenceMeta());
+                        unawaited(_requestLocationPermission(promptUser: false, resetFix: true));
                       },
                     ),
-                  IconButton(
-                    tooltip: 'Segarkan Wi-Fi & GPS',
-                    icon: const Icon(Icons.refresh, size: 16),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: () => _requestLocationPermission(promptUser: false),
-                  ),
-                ],
-              ),
-            ],
+                  ],
+                ),
+              ],
+            ),
           ),
         ),
-        Expanded(child: _buildCameraBody(context)),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+        Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: _buildCameraBody(context),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                _statusMessage ?? 'Arahkan kamera ke QR dinamis di layar Kiosk AiraPay Admin.',
+                _statusMessage ?? 'Arahkan kamera ke kode QR di layar Kiosk Admin.',
                 textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 13),
+                style: TextStyle(fontSize: 12.5, color: p.muted, fontWeight: FontWeight.w500),
               ),
               const SizedBox(height: 10),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.center,
+              Wrap(
+                alignment: WrapAlignment.center,
+                spacing: 10,
+                runSpacing: 8,
                 children: [
                   OutlinedButton.icon(
                     onPressed: _cameraGranted ? _toggleTorch : null,
-                    icon: Icon(_torchOn ? Icons.flash_on : Icons.flash_off, size: 18),
-                    label: Text(_torchOn ? 'Senter ON' : 'Senter'),
+                    icon: Icon(_torchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded, size: 17),
+                    label: Text(_torchOn ? 'Senter Aktif' : 'Senter'),
                   ),
-                  const SizedBox(width: 10),
                   OutlinedButton.icon(
                     onPressed: _restartCamera,
-                    icon: const Icon(Icons.cameraswitch_outlined, size: 18),
-                    label: const Text('Muat Ulang Kamera'),
+                    icon: const Icon(Icons.cameraswitch_rounded, size: 17),
+                    label: const Text('Segarkan Kamera'),
                   ),
                 ],
               ),

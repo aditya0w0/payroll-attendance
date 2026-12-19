@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 import '../services/attendance_service.dart';
+import '../theme/apple_hig.dart';
 
 class HistoryScreen extends StatefulWidget {
   final AttendanceService attendance;
@@ -24,13 +25,29 @@ class _HistoryScreenState extends State<HistoryScreen> {
     _load();
   }
 
-  Future<void> _load() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
+  Future<void> _load({bool forceRefresh = false}) async {
+    if (_records.isEmpty) {
+      final cached = await widget.attendance.getCachedHistory();
+      if (cached != null && mounted) {
+        setState(() {
+          _records = (cached['records'] as List<dynamic>?) ?? [];
+          _summary = (cached['summary'] as Map<String, dynamic>?) ?? {};
+          _loading = false;
+        });
+      }
+    }
+
+    if (_records.isEmpty && mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    } else if (mounted) {
+      setState(() => _error = null);
+    }
+
     try {
-      final res = await widget.attendance.getHistory();
+      final res = await widget.attendance.getHistory(useMemoryTtl: !forceRefresh);
       if (mounted) {
         setState(() {
           _records = (res['records'] as List<dynamic>?) ?? [];
@@ -38,7 +55,9 @@ class _HistoryScreenState extends State<HistoryScreen> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (mounted && _records.isEmpty) {
+        setState(() => _error = friendlyErrorMessage(e));
+      }
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -46,80 +65,223 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    final p = HigPalette.of(context);
+
+    if (_loading) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const CircularProgressIndicator.adaptive(),
+            const SizedBox(height: 12),
+            Text('Memuat riwayat presensi...', style: TextStyle(fontSize: 13, color: p.muted)),
+          ],
+        ),
+      );
+    }
     if (_error != null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(_error!, textAlign: TextAlign.center),
-              const SizedBox(height: 12),
-              FilledButton(onPressed: _load, child: const Text('Coba Lagi')),
-            ],
+          child: HigCard(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.cloud_off_rounded, size: 36, color: p.muted),
+                const SizedBox(height: 10),
+                Text(
+                  'Gagal Memuat Riwayat',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: p.ink, fontSize: 15, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: p.muted, fontSize: 13)),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(onPressed: _load, child: const Text('Coba Lagi')),
+                ),
+              ],
+            ),
           ),
         ),
       );
     }
-    return RefreshIndicator(
-      onRefresh: _load,
+
+    return RefreshIndicator.adaptive(
+      onRefresh: () => _load(forceRefresh: true),
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(16),
+          if (((_summary['totalCompletedDays'] as num?)?.toInt() ?? 0) > 0) ...[
+            HigCard(
+              padding: const EdgeInsets.all(20),
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text('Total Hari Selesai', style: TextStyle(fontSize: 12)),
-                      Text('${_summary['totalCompletedDays'] ?? 0} hari',
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-                    ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Total Upah Bersih', style: TextStyle(fontSize: 12.5, color: p.muted)),
+                        const SizedBox(height: 4),
+                        FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            _idr.format(_summary['totalEarned'] ?? 0),
+                            style: TextStyle(
+                              fontSize: 24,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: -0.6,
+                              color: p.green,
+                              fontFeatures: const [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 12),
+                  Container(width: 0.75, height: 42, color: p.separator),
+                  const SizedBox(width: 16),
                   Column(
                     crossAxisAlignment: CrossAxisAlignment.end,
                     children: [
-                      const Text('Total Upah Bersih', style: TextStyle(fontSize: 12)),
-                      Text(_idr.format(_summary['totalEarned'] ?? 0),
-                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Color(0xFF16A34A))),
+                      Text('Hari Selesai', style: TextStyle(fontSize: 12.5, color: p.muted)),
+                      const SizedBox(height: 4),
+                      Text(
+                        '${_summary['totalCompletedDays'] ?? 0} hari',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.4,
+                          color: p.ink,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
                     ],
                   ),
                 ],
               ),
             ),
-          ),
-          const SizedBox(height: 12),
+            const SizedBox(height: 20),
+          ],
+          const HigSectionHeader('Riwayat Shift & Slip Harian'),
+
           if (_records.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(32),
-              child: Center(child: Text('Belum ada riwayat presensi.')),
+            HigCard(
+              padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 20),
+              child: Column(
+                children: [
+                  Icon(Icons.event_note_rounded, size: 36, color: p.subtle),
+                  const SizedBox(height: 10),
+                  Text(
+                    'Belum ada riwayat presensi.',
+                    style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600, color: p.ink),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Catat kehadiran lewat tab Pindai untuk mulai melihat rekap shift dan upah harian.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12.5, color: p.muted, height: 1.4),
+                  ),
+                ],
+              ),
             )
           else
-            ..._records.map((raw) {
-              final r = raw as Map<String, dynamic>;
-              final lateMins = (r['lateMinutes'] as num?)?.toInt() ?? 0;
-              final lateDed = (r['lateDeduction'] as num?)?.toInt() ?? 0;
-              final subtitleParts = <String>[
-                '${r['shift']?['name'] ?? ''}',
-                if (lateMins > 0) 'Terlambat ${lateMins}m (-${_idr.format(lateDed)})' else 'Tepat Waktu',
-              ];
-              return Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                child: ListTile(
-                  title: Text('${r['shiftDate'] ?? '--'} • ${r['status'] ?? ''}'),
-                  subtitle: Text(subtitleParts.join(' • ')),
-                  trailing: Text(
-                    _idr.format(r['netDailyEarnings'] ?? 0),
-                    style: const TextStyle(fontWeight: FontWeight.w700),
+            HigGroupedSection(
+              dividerIndent: 16,
+              children: _records.map((raw) {
+                final r = raw as Map<String, dynamic>;
+                final lateMins = (r['lateMinutes'] as num?)?.toInt() ?? 0;
+                final isEarlyOut = r['isEarlyCheckOut'] == true;
+                final earlyMins = (r['earlyCheckOutMinutes'] as num?)?.toInt() ?? 0;
+                final rawStatus = (r['status']?.toString() ?? '').toUpperCase();
+                final isCompleted = rawStatus == 'COMPLETED' || rawStatus == 'LATE_COMPLETED';
+                final isCheckedIn = rawStatus == 'CHECKED_IN';
+                final shiftName = cleanShiftName(r['shift']?['name']?.toString());
+                final statusMeta = formatAttendanceStatus(rawStatus);
+                final Color badgeColor = statusMeta.isGood
+                    ? p.green
+                    : statusMeta.isWarn
+                        ? p.orange
+                        : statusMeta.isBad
+                            ? p.red
+                            : p.accent;
+                final Color badgeBg = statusMeta.isGood
+                    ? p.greenTint
+                    : statusMeta.isWarn
+                        ? p.orangeTint
+                        : statusMeta.isBad
+                            ? p.redTint
+                            : p.accentTint;
+
+                final details = <String>[shiftName];
+                if (lateMins > 0) details.add('Terlambat ${formatLateDuration(lateMins)}');
+                if (isEarlyOut && earlyMins > 0) {
+                  details.add('Pulang awal ${formatLateDuration(earlyMins)}');
+                }
+                final rightLabel = isCompleted
+                    ? _idr.format(r['netDailyEarnings'] ?? 0)
+                    : isCheckedIn
+                        ? 'Berjalan'
+                        : rawStatus == 'EXCEPTION'
+                            ? 'Ditinjau'
+                            : '--';
+
+                return Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  formatShortIndoDate(r['shiftDate']?.toString()),
+                                  style: TextStyle(
+                                    fontSize: 14.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: p.ink,
+                                    fontFeatures: const [FontFeature.tabularFigures()],
+                                  ),
+                                ),
+                                HigPillBadge(
+                                  label: statusMeta.label,
+                                  color: badgeColor,
+                                  background: badgeBg,
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              details.join(' · '),
+                              style: TextStyle(fontSize: 12.5, color: p.muted),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Text(
+                        rightLabel,
+                        style: TextStyle(
+                          fontSize: isCompleted ? 14.5 : 12.5,
+                          fontWeight: isCompleted ? FontWeight.w700 : FontWeight.w500,
+                          color: isCompleted ? p.ink : p.muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-              );
-            }),
+                );
+              }).toList(),
+            ),
         ],
       ),
     );

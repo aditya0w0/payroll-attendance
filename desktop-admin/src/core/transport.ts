@@ -4,10 +4,24 @@ import type {
   AppConfig,
   AuthSession,
   LocalNetworkInfo,
+  UpdateChannel,
   UpdateInfo,
   UpdateProgress,
 } from "@/domain/models";
 import { DomainError } from "./errors";
+import { ResilientRequestCache, type NetworkHealth } from "./resilientCache";
+
+export type { NetworkHealth };
+
+const sharedRequestCache = new ResilientRequestCache();
+
+export function subscribeNetworkHealth(listener: (status: NetworkHealth) => void): () => void {
+  return sharedRequestCache.subscribeHealth(listener);
+}
+
+export function clearDesktopRequestCache(): void {
+  sharedRequestCache.invalidateAll();
+}
 
 export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -34,10 +48,12 @@ export interface ITransport {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    positionSource?: string | null;
+    denied?: boolean | null;
   }>;
-  checkForUpdate(): Promise<UpdateInfo>;
-  downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean>;
+  checkForUpdate(channel?: UpdateChannel): Promise<UpdateInfo>;
+  downloadAndInstallUpdate(autoRelaunch: boolean, channel?: UpdateChannel): Promise<boolean>;
   relaunchApp(): Promise<void>;
   onUpdateProgress(cb: (progress: UpdateProgress) => void): Promise<() => void>;
 }
@@ -67,6 +83,7 @@ function maybeEmitSessionExpired(err: DomainError): void {
     err.status === 401 ||
     (err.status === 403 && /owner authorization required|unauthorized|session/i.test(err.message));
   if (isAuthExpired) {
+    sharedRequestCache.invalidateAll();
     for (const listener of sessionExpiredListeners) {
       listener(err.message);
     }
@@ -85,6 +102,7 @@ export class TauriTransport implements ITransport {
   }
 
   async saveConfig(config: AppConfig): Promise<AppConfig> {
+    sharedRequestCache.invalidateAll();
     try {
       return await invoke<AppConfig>("config_save", { config });
     } catch (err) {
@@ -101,6 +119,7 @@ export class TauriTransport implements ITransport {
   }
 
   async loginWithGoogle(): Promise<AuthSession> {
+    sharedRequestCache.invalidateAll();
     try {
       return await invoke<AuthSession>("auth_login_google");
     } catch (err) {
@@ -109,6 +128,7 @@ export class TauriTransport implements ITransport {
   }
 
   async activateOwner(activationToken: string, activationCode: string): Promise<AuthSession> {
+    sharedRequestCache.invalidateAll();
     try {
       return await invoke<AuthSession>("auth_activate_owner", {
         activationToken,
@@ -120,6 +140,7 @@ export class TauriTransport implements ITransport {
   }
 
   async loginWithCredentials(identifier: string, password: string): Promise<AuthSession> {
+    sharedRequestCache.invalidateAll();
     try {
       return await invoke<AuthSession>("auth_login_credentials", { identifier, password });
     } catch (err) {
@@ -128,6 +149,7 @@ export class TauriTransport implements ITransport {
   }
 
   async logout(): Promise<void> {
+    sharedRequestCache.invalidateAll();
     try {
       await invoke<void>("auth_logout");
     } catch (err) {
@@ -136,16 +158,18 @@ export class TauriTransport implements ITransport {
   }
 
   async request<T>(req: ProxyRequest): Promise<T> {
-    try {
-      const response = await invoke<{ status: number; data: T }>("admin_api_request", {
-        request: req,
-      });
-      return response.data;
-    } catch (err) {
-      const domainErr = DomainError.fromUnknown(err);
-      maybeEmitSessionExpired(domainErr);
-      throw domainErr;
-    }
+    return sharedRequestCache.run(req.method, req.path, async () => {
+      try {
+        const response = await invoke<{ status: number; data: T }>("admin_api_request", {
+          request: req,
+        });
+        return response.data;
+      } catch (err) {
+        const domainErr = DomainError.fromUnknown(err);
+        maybeEmitSessionExpired(domainErr);
+        throw domainErr;
+      }
+    });
   }
 
   async detectPublicIp(): Promise<string> {
@@ -182,7 +206,9 @@ export class TauriTransport implements ITransport {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    positionSource?: string | null;
+    denied?: boolean | null;
   }> {
     try {
       return await invoke<{
@@ -191,23 +217,28 @@ export class TauriTransport implements ITransport {
         label?: string | null;
         accuracyMeters?: number | null;
         source?: string;
+        positionSource?: string | null;
+        denied?: boolean | null;
       }>("network_detect_location");
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
   }
 
-  async checkForUpdate(): Promise<UpdateInfo> {
+  async checkForUpdate(channel: UpdateChannel = "stable"): Promise<UpdateInfo> {
     try {
-      return await invoke<UpdateInfo>("update_check");
+      return await invoke<UpdateInfo>("update_check", { channel });
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
   }
 
-  async downloadAndInstallUpdate(autoRelaunch: boolean): Promise<boolean> {
+  async downloadAndInstallUpdate(
+    autoRelaunch: boolean,
+    channel: UpdateChannel = "stable"
+  ): Promise<boolean> {
     try {
-      return await invoke<boolean>("update_download_and_install", { autoRelaunch });
+      return await invoke<boolean>("update_download_and_install", { autoRelaunch, channel });
     } catch (err) {
       throw DomainError.fromUnknown(err);
     }
@@ -264,6 +295,7 @@ export class BrowserPreviewTransport implements ITransport {
   }
 
   async saveConfig(config: AppConfig): Promise<AppConfig> {
+    sharedRequestCache.invalidateAll();
     this.configCache = {
       ...config,
       apiBaseUrl: config.apiBaseUrl.trim().replace(/\/+$/, ""),
@@ -305,6 +337,7 @@ export class BrowserPreviewTransport implements ITransport {
   }
 
   async activateOwner(activationToken: string, activationCode: string): Promise<AuthSession> {
+    sharedRequestCache.invalidateAll();
     const payload = await this.request<{ token?: string; user?: AuthSession["user"] }>({
       method: "POST",
       path: "/api/auth/auth0/activate",
@@ -319,6 +352,7 @@ export class BrowserPreviewTransport implements ITransport {
   }
 
   async loginWithCredentials(identifier: string, password: string): Promise<AuthSession> {
+    sharedRequestCache.invalidateAll();
     const base = this.configCache.apiBaseUrl.replace(/\/+$/, "");
     let res: Response;
     try {
@@ -363,6 +397,7 @@ export class BrowserPreviewTransport implements ITransport {
   }
 
   async logout(): Promise<void> {
+    sharedRequestCache.invalidateAll();
     if (this.memoryToken) {
       try {
         await this.request({ method: "POST", path: "/api/auth/logout" });
@@ -374,45 +409,47 @@ export class BrowserPreviewTransport implements ITransport {
   }
 
   async request<T>(req: ProxyRequest): Promise<T> {
-    const base = this.configCache.apiBaseUrl.replace(/\/+$/, "");
-    const path = req.path.startsWith("/") ? req.path : `/${req.path}`;
-    const headers: Record<string, string> = {
-      Accept: "application/json",
-    };
-    if (this.memoryToken) {
-      headers.Authorization = `Bearer ${this.memoryToken}`;
-    }
-    if (req.body !== undefined) {
-      headers["Content-Type"] = "application/json";
-    }
+    return sharedRequestCache.run(req.method, req.path, async () => {
+      const base = this.configCache.apiBaseUrl.replace(/\/+$/, "");
+      const path = req.path.startsWith("/") ? req.path : `/${req.path}`;
+      const headers: Record<string, string> = {
+        Accept: "application/json",
+      };
+      if (this.memoryToken) {
+        headers.Authorization = `Bearer ${this.memoryToken}`;
+      }
+      if (req.body !== undefined) {
+        headers["Content-Type"] = "application/json";
+      }
 
-    let res: Response;
-    try {
-      res = await fetch(`${base}${path}`, {
-        method: req.method,
-        headers,
-        body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
-      });
-    } catch (err) {
-      throw new DomainError(
-        err instanceof Error ? err.message : "Failed to connect to server",
-        "NETWORK_ERROR",
-        true
-      );
-    }
+      let res: Response;
+      try {
+        res = await fetch(`${base}${path}`, {
+          method: req.method,
+          headers,
+          body: req.body !== undefined ? JSON.stringify(req.body) : undefined,
+        });
+      } catch (err) {
+        throw new DomainError(
+          err instanceof Error ? err.message : "Failed to connect to server",
+          "NETWORK_ERROR",
+          true
+        );
+      }
 
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-      const domainErr = new DomainError(
-        data.error || data.message || `Request failed (${res.status})`,
-        res.status === 401 || res.status === 403 ? "AUTH_ERROR" : "API_ERROR",
-        res.status >= 500,
-        res.status
-      );
-      maybeEmitSessionExpired(domainErr);
-      throw domainErr;
-    }
-    return data as T;
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const domainErr = new DomainError(
+          data.error || data.message || `Request failed (${res.status})`,
+          res.status === 401 || res.status === 403 ? "AUTH_ERROR" : "API_ERROR",
+          res.status >= 500,
+          res.status
+        );
+        maybeEmitSessionExpired(domainErr);
+        throw domainErr;
+      }
+      return data as T;
+    });
   }
 
   async detectPublicIp(): Promise<string> {
@@ -440,7 +477,8 @@ export class BrowserPreviewTransport implements ITransport {
     longitude: number;
     label?: string | null;
     accuracyMeters?: number | null;
-    source?: "corelocation" | "ip" | string;
+    source?: "corelocation" | "winrt" | "ip" | string;
+    denied?: boolean | null;
   }> {
     const res = await this.request<{ latitude: number; longitude: number; city?: string }>({
       method: "GET",
@@ -452,14 +490,15 @@ export class BrowserPreviewTransport implements ITransport {
       label: res.city ?? null,
       accuracyMeters: 15000,
       source: "ip",
+      denied: false,
     };
   }
 
-  async checkForUpdate(): Promise<UpdateInfo> {
-    return { available: false, currentVersion: "1.0.0" };
+  async checkForUpdate(channel: UpdateChannel = "stable"): Promise<UpdateInfo> {
+    return { available: false, currentVersion: "1.0.0", channel, canAutoInstall: false };
   }
 
-  async downloadAndInstallUpdate(_autoRelaunch: boolean): Promise<boolean> {
+  async downloadAndInstallUpdate(_autoRelaunch: boolean, _channel?: UpdateChannel): Promise<boolean> {
     return false;
   }
 

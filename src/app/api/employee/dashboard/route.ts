@@ -21,64 +21,143 @@ export async function GET(req: Request) {
   const shift = employee.shift;
   const now = new Date();
   const orgId = employee.organizationId ?? current.user.organizationId ?? null;
-  const [org, officeCfg] = orgId
-    ? await Promise.all([
-        prisma.organization.findUnique({
+
+  // Speculative WIB fast-path: run org, officeCfg, today, yesterday, and latest in 1 parallel DB wave
+  const defaultShiftDate = determineActiveShiftDate(
+    now,
+    shift.startTime,
+    shift.endTime,
+    shift.isOvernight,
+    BUSINESS_TIMEZONE
+  );
+  const defaultYesterdayShiftDate = subtractCalendarDay(defaultShiftDate);
+
+  const activeRecordSelect = {
+    id: true,
+    shiftDate: true,
+    checkInTime: true,
+    checkOutTime: true,
+    status: true,
+    lateMinutes: true,
+    lateDeduction: true,
+    netDailyEarnings: true,
+    dailySalarySnapshot: true,
+  } as const;
+
+  const [org, officeCfg, initialToday, initialYesterday, latestCompleted] = await Promise.all([
+    orgId
+      ? prisma.organization.findUnique({
           where: { id: orgId },
           select: { timezone: true, name: true },
-        }),
-        prisma.officeConfig.findFirst({
+        })
+      : Promise.resolve(null),
+    orgId
+      ? prisma.officeConfig.findFirst({
           where: { organizationId: orgId },
           orderBy: { updatedAt: "desc" },
           select: {
+            latitude: true,
+            longitude: true,
+            radiusMeters: true,
+            maxGpsAccuracy: true,
             enforceGeofence: true,
             enforceWifiIp: true,
             allowBssidFallback: true,
             officeWifiBssids: true,
           },
-        }),
-      ])
-    : [null, null];
-  const orgTimeZone = org?.timezone || BUSINESS_TIMEZONE;
-
-  // Determine active shift date in the organization's configured timezone
-  let shiftDate = determineActiveShiftDate(
-    now,
-    shift.startTime,
-    shift.endTime,
-    shift.isOvernight,
-    orgTimeZone
-  );
-
-  // Find attendance for this active shift session
-  let activeRecord = await prisma.attendanceRecord.findUnique({
-    where: {
-      employeeId_shiftDate: {
-        employeeId: employee.id,
-        shiftDate,
-      },
-    },
-  });
-
-  // Past-midnight overtime guard: match scan handler so open shifts from yesterday show CHECKED_IN
-  if (!activeRecord) {
-    const yesterdayShiftDate = subtractCalendarDay(shiftDate);
-    const openYesterday = await prisma.attendanceRecord.findUnique({
+        })
+      : Promise.resolve(null),
+    prisma.attendanceRecord.findUnique({
       where: {
         employeeId_shiftDate: {
           employeeId: employee.id,
-          shiftDate: yesterdayShiftDate,
+          shiftDate: defaultShiftDate,
         },
       },
-    });
-    if (
-      openYesterday &&
-      openYesterday.status === "CHECKED_IN" &&
-      now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
-    ) {
-      activeRecord = openYesterday;
-      shiftDate = yesterdayShiftDate;
-    }
+      select: activeRecordSelect,
+    }),
+    prisma.attendanceRecord.findUnique({
+      where: {
+        employeeId_shiftDate: {
+          employeeId: employee.id,
+          shiftDate: defaultYesterdayShiftDate,
+        },
+      },
+      select: activeRecordSelect,
+    }),
+    prisma.attendanceRecord.findFirst({
+      where: {
+        employeeId: employee.id,
+        status: { in: ["COMPLETED", "LATE_COMPLETED"] },
+      },
+      select: {
+        shiftDate: true,
+        dailySalarySnapshot: true,
+        scheduledStartTime: true,
+        checkInTime: true,
+        scheduledEndTime: true,
+        checkOutTime: true,
+        lateMinutes: true,
+        lateDeduction: true,
+        netDailyEarnings: true,
+        status: true,
+        shift: { select: { name: true } },
+      },
+      orderBy: { checkOutTime: "desc" },
+    }),
+  ]);
+
+  const orgTimeZone = org?.timezone || BUSINESS_TIMEZONE;
+  let shiftDate =
+    orgTimeZone === BUSINESS_TIMEZONE
+      ? defaultShiftDate
+      : determineActiveShiftDate(
+          now,
+          shift.startTime,
+          shift.endTime,
+          shift.isOvernight,
+          orgTimeZone
+        );
+  const yesterdayShiftDate =
+    shiftDate === defaultShiftDate
+      ? defaultYesterdayShiftDate
+      : subtractCalendarDay(shiftDate);
+
+  let todayRecord = initialToday;
+  let openYesterday = initialYesterday;
+  if (shiftDate !== defaultShiftDate) {
+    [todayRecord, openYesterday] = await Promise.all([
+      prisma.attendanceRecord.findUnique({
+        where: {
+          employeeId_shiftDate: {
+            employeeId: employee.id,
+            shiftDate,
+          },
+        },
+        select: activeRecordSelect,
+      }),
+      prisma.attendanceRecord.findUnique({
+        where: {
+          employeeId_shiftDate: {
+            employeeId: employee.id,
+            shiftDate: yesterdayShiftDate,
+          },
+        },
+        select: activeRecordSelect,
+      }),
+    ]);
+  }
+
+  let activeRecord = todayRecord;
+  // Past-midnight overtime guard: match scan handler so open shifts from yesterday show CHECKED_IN
+  if (
+    !activeRecord &&
+    openYesterday &&
+    openYesterday.status === "CHECKED_IN" &&
+    now.getTime() - new Date(openYesterday.checkInTime).getTime() <= 18 * 60 * 60 * 1000
+  ) {
+    activeRecord = openYesterday;
+    shiftDate = yesterdayShiftDate;
   }
 
   const { scheduledStart, scheduledEnd } = computeShiftTimestamps(
@@ -89,24 +168,16 @@ export async function GET(req: Request) {
     orgTimeZone
   );
 
-  let attendanceState: "NOT_CHECKED_IN" | "CHECKED_IN" | "COMPLETED" = "NOT_CHECKED_IN";
+  let attendanceState: "NOT_CHECKED_IN" | "CHECKED_IN" | "COMPLETED" | "EXCEPTION" = "NOT_CHECKED_IN";
   if (activeRecord) {
     if (activeRecord.status === "COMPLETED" || activeRecord.status === "LATE_COMPLETED") {
       attendanceState = "COMPLETED";
+    } else if (activeRecord.status === "EXCEPTION") {
+      attendanceState = "EXCEPTION";
     } else {
       attendanceState = "CHECKED_IN";
     }
   }
-
-  // Find latest completed payslip (either today's or most recent completed)
-  const latestCompleted = await prisma.attendanceRecord.findFirst({
-    where: {
-      employeeId: employee.id,
-      status: { in: ["COMPLETED", "LATE_COMPLETED"] },
-    },
-    include: { shift: true },
-    orderBy: { checkOutTime: "desc" },
-  });
 
   return NextResponse.json({
     security: {
@@ -119,6 +190,14 @@ export async function GET(req: Request) {
         current.user.deviceRegistration?.credentialId &&
           current.user.deviceRegistration?.isActive
       ),
+      officeGeofence: officeCfg
+        ? {
+            latitude: officeCfg.latitude,
+            longitude: officeCfg.longitude,
+            radiusMeters: officeCfg.radiusMeters,
+            maxGpsAccuracy: officeCfg.maxGpsAccuracy,
+          }
+        : null,
     },
     employee: {
       id: employee.id,
@@ -147,10 +226,16 @@ export async function GET(req: Request) {
             id: activeRecord.id,
             checkInTime: formatJakartaDateTime(activeRecord.checkInTime, orgTimeZone),
             checkOutTime: formatJakartaDateTime(activeRecord.checkOutTime, orgTimeZone),
+            checkInAtIso: activeRecord.checkInTime.toISOString(),
+            checkOutAtIso: activeRecord.checkOutTime
+              ? activeRecord.checkOutTime.toISOString()
+              : null,
             status: activeRecord.status,
             lateMinutes: activeRecord.lateMinutes,
-            lateDeduction: activeRecord.lateDeduction,
-            netDailyEarnings: activeRecord.netDailyEarnings,
+            lateDeduction:
+              attendanceState === "COMPLETED" ? activeRecord.lateDeduction : 0,
+            netDailyEarnings:
+              attendanceState === "COMPLETED" ? activeRecord.netDailyEarnings : 0,
             dailySalarySnapshot: activeRecord.dailySalarySnapshot,
           }
         : null,

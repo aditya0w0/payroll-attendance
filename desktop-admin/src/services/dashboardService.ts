@@ -24,15 +24,22 @@ export class DashboardService {
     const rosterList: Array<Record<string, any>> = Array.isArray(raw?.employeeRoster)
       ? raw.employeeRoster
       : [];
-    const todayStr: string = raw?.endDate || dailyTrends[dailyTrends.length - 1]?.date || "";
-    const todayTrend = dailyTrends.find((d) => d.date === todayStr) || dailyTrends[dailyTrends.length - 1];
+    const todayStr: string =
+      raw?.endDate ||
+      dailyTrends[dailyTrends.length - 1]?.rawDate ||
+      dailyTrends[dailyTrends.length - 1]?.date ||
+      "";
+    const todayTrend =
+      dailyTrends.find((d) => d.rawDate === todayStr || d.date === todayStr) ||
+      dailyTrends[dailyTrends.length - 1];
 
     const dailySeries = dailyTrends.map((d) => {
       const present = Number(d.hadir ?? 0) + Number(d.terlambat ?? 0);
       const scheduled = Number(d.scheduled ?? 0);
-      const rate = scheduled > 0 ? (present / scheduled) * 100 : 0;
+      const denom = scheduled > 0 ? scheduled : present > 0 ? Math.max(present, rosterList.length || 1) : 0;
+      const rate = denom > 0 ? Math.min(100, (present / denom) * 100) : 0;
       return {
-        date: String(d.date ?? ""),
+        date: String(d.rawDate ?? d.date ?? ""),
         label: String(d.label ?? d.date ?? ""),
         presentCount: present,
         onTimeCount: Number(d.hadir ?? 0),
@@ -47,11 +54,12 @@ export class DashboardService {
 
     const todayRoster = rosterList.map((emp) => {
       const todayRec = Array.isArray(emp.records)
-        ? emp.records.find((r: Record<string, any>) => r.shiftDate === todayStr) || emp.records[0]
+        ? emp.records.find((r: Record<string, any>) => r.shiftDate === todayStr) ?? null
         : null;
-      let status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" = "ABSENT";
+      let status: "ON_TIME" | "LATE" | "ABSENT" | "CHECKED_IN" | "EXCEPTION" = "ABSENT";
       if (todayRec) {
-        if (todayRec.status === "CHECKED_IN") status = "CHECKED_IN";
+        if (todayRec.status === "EXCEPTION") status = "EXCEPTION";
+        else if (todayRec.status === "CHECKED_IN") status = "CHECKED_IN";
         else if (Number(todayRec.lateMinutes ?? 0) > 0 || todayRec.status === "LATE_COMPLETED") status = "LATE";
         else status = "ON_TIME";
       }
@@ -59,18 +67,18 @@ export class DashboardService {
         employeeId: String(emp.employeeId ?? emp.id ?? ""),
         code: String(emp.employeeCode ?? emp.code ?? ""),
         fullName: String(emp.name ?? emp.fullName ?? ""),
-        shiftName: String(emp.shiftName ?? "—"),
+        shiftName: String(emp.shiftName ?? "-"),
         status,
         checkInTime: todayRec?.checkInTime ?? null,
         checkOutTime: todayRec?.checkOutTime ?? null,
-        lateMinutes: Number(todayRec?.lateMinutes ?? emp.totalLateMinutes ?? 0),
+        lateMinutes: Number(todayRec?.lateMinutes ?? 0),
         lateDeduction: Number(todayRec?.lateDeduction ?? 0),
       };
     });
 
-    const onTimeToday = Number(todayTrend?.hadir ?? kpi.totalPresentOnTime ?? 0);
-    const lateToday = Number(todayTrend?.terlambat ?? kpi.totalPresentLate ?? 0);
-    const absentToday = Number(todayTrend?.alpa ?? kpi.totalAbsent ?? 0);
+    const onTimeToday = Number(todayTrend?.hadir ?? 0);
+    const lateToday = Number(todayTrend?.terlambat ?? 0);
+    const absentToday = Number(todayTrend?.alpa ?? 0);
 
     return {
       success: Boolean(raw?.success ?? true),

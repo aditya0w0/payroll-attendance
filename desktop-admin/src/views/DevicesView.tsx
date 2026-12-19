@@ -8,6 +8,7 @@ import { useToast } from "@/state/ToastContext";
 import { formatDateTime } from "@/i18n";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/hig/Badge";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
@@ -15,13 +16,13 @@ import { ConfirmSheet } from "@/components/hig/ConfirmSheet";
 import { AuditLogsView } from "@/views/AuditLogsView";
 
 const AVATAR_BG = [
-  "bg-[#0071E3]",
-  "bg-[#FF9500]",
-  "bg-[#34C759]",
-  "bg-[#5856D6]",
-  "bg-[#AF52DE]",
-  "bg-[#FF2D55]",
-  "bg-[#00C7BE]",
+  "bg-[#0062C4]",
+  "bg-[#A65100]",
+  "bg-[#167934]",
+  "bg-[#4946B5]",
+  "bg-[#8934B5]",
+  "bg-[#C5221F]",
+  "bg-[#0E7490]",
 ];
 
 function avatarColor(name: string): string {
@@ -38,7 +39,7 @@ function initialsOf(name: string): string {
 
 function formatRelativeSeen(iso: string, locale: "en" | "id"): string {
   const dt = new Date(iso);
-  if (Number.isNaN(dt.getTime())) return "—";
+  if (Number.isNaN(dt.getTime())) return "-";
   const diffMin = Math.floor((Date.now() - dt.getTime()) / 60000);
   if (diffMin < 1) return locale === "id" ? "Baru saja" : "Just now";
   if (diffMin < 60) {
@@ -114,7 +115,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
     try {
       await fn();
       await load();
-      showToast(t.app.save, "success");
+      showToast(isId ? "Perubahan tersimpan." : "Changes saved.", "success");
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -129,7 +130,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
       await pendingConfirm.run();
       setPendingConfirm(null);
       await load();
-      showToast(t.app.save, "success");
+      showToast(isId ? "Perubahan tersimpan." : "Changes saved.", "success");
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -172,139 +173,111 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
           ) : devices.length === 0 ? (
             <EmptyState title={t.app.noData} />
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="border-b border-[var(--hig-separator)] text-[11px] font-semibold uppercase tracking-wider text-[var(--hig-text-tertiary)]">
-                    <th className="py-3 px-5">{isId ? "Karyawan" : t.dashboard.employee}</th>
-                    <th className="py-3 px-4">{isId ? "Perangkat" : t.devices.deviceName}</th>
-                    <th className="py-3 px-4">
-                      {isId ? "Sistem Operasi" : t.devices.platform}
-                    </th>
-                    <th className="py-3 px-4">{t.devices.lastSeen}</th>
-                    <th className="py-3 px-4">{t.app.status}</th>
-                    <th className="py-3 px-5 text-right">{t.app.actions}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[var(--hig-separator)] text-[13px]">
-                  {devices.map((d) => {
-                    const empName =
-                      d.user?.employeeProfile?.fullName || d.user?.username || d.userId;
-                    const empCode = d.user?.employeeProfile?.employeeId;
-                    const hasPendingSwap = pendingUserIds.has(d.userId);
-                    const isWarning =
-                      hasPendingSwap || d.status.toUpperCase() === "WARNING";
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>{isId ? "Karyawan" : t.dashboard.employee}</TableHead>
+                  <TableHead>{isId ? "Perangkat" : t.devices.deviceName}</TableHead>
+                  <TableHead>{isId ? "Sistem Operasi" : t.devices.platform}</TableHead>
+                  <TableHead>{t.devices.lastSeen}</TableHead>
+                  <TableHead>{t.app.status}</TableHead>
+                  <TableHead className="text-right">{t.app.actions}</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {devices.map((d) => {
+                  const empName =
+                    d.user?.employeeProfile?.fullName || d.user?.username || d.userId;
+                  const empCode = d.user?.employeeProfile?.employeeId;
+                  const hasPendingSwap = pendingUserIds.has(d.userId);
+                  const isWarning = hasPendingSwap || d.status.toUpperCase() === "WARNING";
 
-                    return (
-                      <tr
-                        key={d.id}
-                        className="hover:bg-[var(--hig-surface-alt)] transition-colors"
-                      >
-                        <td className="py-3.5 px-5">
-                          <div className="font-semibold text-[var(--hig-text)]">
-                            {empName}
+                  return (
+                    <TableRow key={d.id}>
+                      <TableCell>
+                        <div className="font-semibold text-ink">{empName}</div>
+                        <div className="text-[11px] text-muted">
+                          {empCode ? `${empCode} · ` : ""}
+                          {d.user?.email}
+                        </div>
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-8 h-8 rounded-lg bg-surface-alt border border-separator flex items-center justify-center shrink-0">
+                            <Smartphone className="w-4 h-4 text-muted" />
                           </div>
-                          <div className="text-[11px] text-[var(--hig-text-secondary)]">
-                            {empCode ? `${empCode} · ` : ""}
-                            {d.user?.email}
+                          <div>
+                            <div className="font-medium text-ink">{d.deviceName}</div>
                           </div>
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2.5">
-                            <div className="w-8 h-8 rounded-lg bg-[var(--hig-surface-alt)] border border-[var(--hig-separator)] flex items-center justify-center shrink-0">
-                              <Smartphone className="w-4 h-4 text-[var(--hig-text-secondary)]" />
-                            </div>
-                            <div>
-                              <div className="font-medium text-[var(--hig-text)]">
-                                {d.deviceName}
-                              </div>
-                              <div className="text-[11px] text-[var(--hig-text-tertiary)]">
-                                {d.assuranceTier || "STANDARD"}
-                              </div>
-                            </div>
-                          </div>
-                        </td>
-
-                        <td className="py-3.5 px-4 text-[var(--hig-text-secondary)]">
-                          {d.platform}
-                        </td>
-
-                        <td className="py-3.5 px-4 tabular-nums text-[12.5px] text-[var(--hig-text-secondary)]">
-                          {formatRelativeSeen(d.lastSeenAt, locale)}
-                        </td>
-
-                        <td className="py-3.5 px-4">
-                          {!d.isActive ? (
-                            <Badge tone="red">{isId ? "Dicabut" : "Revoked"}</Badge>
-                          ) : isWarning ? (
-                            <Badge tone="orange">
-                              {hasPendingSwap
-                                ? isId
-                                  ? "Minta Ganti"
-                                  : "Swap Pending"
-                                : isId
-                                ? "Waspada"
-                                : "Warning"}
-                            </Badge>
-                          ) : (
-                            <Badge tone="green">
-                              {isId ? "Terikat Aman" : "Securely Bound"}
-                            </Badge>
-                          )}
-                        </td>
-
-                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-muted">{d.platform}</TableCell>
+                      <TableCell className="tabular-nums text-[12.5px] text-muted">
+                        {formatRelativeSeen(d.lastSeenAt, locale)}
+                      </TableCell>
+                      <TableCell>
+                        {!d.isActive ? (
+                          <Badge tone="red">{isId ? "Dicabut" : "Revoked"}</Badge>
+                        ) : isWarning ? (
+                          <Badge tone="orange">
+                            {hasPendingSwap
+                              ? isId
+                                ? "Minta Ganti"
+                                : "Swap Pending"
+                              : isId
+                              ? "Waspada"
+                              : "Warning"}
+                          </Badge>
+                        ) : (
+                          <Badge tone="green">
+                            {isId ? "Aktif" : "Active"}
+                          </Badge>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() =>
+                              setPendingConfirm({
+                                title: isId ? "Reset Ikatan Perangkat" : "Reset Device Binding",
+                                description: t.devices.confirmReset,
+                                confirmLabel: t.devices.reset,
+                                destructive: false,
+                                run: () =>
+                                  deviceService.resetDevice(d.userId, "Owner desktop reset"),
+                              })
+                            }
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            <span>{t.devices.reset}</span>
+                          </Button>
+                          {d.isActive && (
                             <Button
                               size="sm"
-                              variant="secondary"
+                              variant="destructive"
                               onClick={() =>
                                 setPendingConfirm({
-                                  title: isId ? "Reset Ikatan Perangkat" : "Reset Device Binding",
-                                  description: t.devices.confirmReset,
-                                  confirmLabel: t.devices.reset,
-                                  destructive: false,
+                                  title: isId ? "Cabut Akses Perangkat" : "Revoke Device Access",
+                                  description: t.devices.confirmRevoke,
+                                  confirmLabel: t.devices.revoke,
+                                  destructive: true,
                                   run: () =>
-                                    deviceService.resetDevice(
-                                      d.userId,
-                                      "Owner desktop reset"
-                                    ),
+                                    deviceService.revokeAccess(d.userId, "Owner desktop revoke"),
                                 })
                               }
                             >
-                              <RotateCcw className="w-3 h-3" />
-                              <span>{t.devices.reset}</span>
+                              {t.devices.revoke}
                             </Button>
-                            {d.isActive && (
-                              <Button
-                                size="sm"
-                                variant="destructive"
-                                onClick={() =>
-                                  setPendingConfirm({
-                                    title: isId ? "Cabut Akses Perangkat" : "Revoke Device Access",
-                                    description: t.devices.confirmRevoke,
-                                    confirmLabel: t.devices.revoke,
-                                    destructive: true,
-                                    run: () =>
-                                      deviceService.revokeAccess(
-                                        d.userId,
-                                        "Owner desktop revoke"
-                                      ),
-                                  })
-                                }
-                              >
-                                {t.devices.revoke}
-                              </Button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          )}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
           )}
         </Card>
       ) : tab === "requests" ? (
@@ -348,7 +321,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
 
                       <div className="min-w-0 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-[14.5px] font-semibold text-[var(--hig-text)]">
+                          <span className="text-[14.5px] font-semibold text-ink">
                             {empName}
                           </span>
                           <Badge
@@ -364,24 +337,40 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
                               ? isId
                                 ? "Permintaan Reset Perangkat"
                                 : "Device Reset Request"
+                              : r.status === "APPROVED"
+                              ? isId
+                                ? "Disetujui"
+                                : "Approved"
+                              : r.status === "REJECTED"
+                              ? isId
+                                ? "Ditolak"
+                                : "Rejected"
+                              : r.status === "USED"
+                              ? isId
+                                ? "Terpakai"
+                                : "Used"
+                              : r.status === "EXPIRED"
+                              ? isId
+                                ? "Kedaluwarsa"
+                                : "Expired"
                               : r.status}
                           </Badge>
-                          <span className="text-[11.5px] text-[var(--hig-text-tertiary)] tabular-nums">
+                          <span className="text-[11.5px] text-subtle tabular-nums">
                             {formatDateTime(r.createdAt, locale)}
                           </span>
                         </div>
 
                         {/* Device Transition Line */}
                         <div className="flex flex-wrap items-center gap-2 text-[13px]">
-                          <span className="text-[var(--hig-text-secondary)]">
+                          <span className="text-muted">
                             {isId ? "Perpindahan:" : "Switch:"}
                           </span>
-                          <span className="font-medium text-[var(--hig-text)]">
+                          <span className="font-medium text-ink">
                             {r.previousDeviceName ||
                               (isId ? "Perangkat Sebelumnya" : "Previous Device")}
                           </span>
-                          <ArrowRight className="w-3.5 h-3.5 text-[var(--hig-text-tertiary)] shrink-0" />
-                          <span className="font-semibold text-[var(--hig-accent)]">
+                          <ArrowRight className="w-3.5 h-3.5 text-subtle shrink-0" />
+                          <span className="font-semibold text-accent">
                             {r.requestedDeviceName}
                           </span>
                           <Badge
@@ -400,7 +389,7 @@ export function DevicesView({ refreshSignal }: { refreshSignal: number }) {
 
                         {/* Reason Quote */}
                         {r.reason && (
-                          <p className="text-[12.5px] text-[var(--hig-text-secondary)] leading-relaxed">
+                          <p className="text-[12.5px] text-muted leading-relaxed">
                             "{r.reason}"
                           </p>
                         )}

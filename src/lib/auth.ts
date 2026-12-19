@@ -1,10 +1,10 @@
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import { prisma } from "./db";
-import { recordAuditLog } from "./audit";
 
 export const SESSION_COOKIE_NAME = "payroll_auth_token";
 export const SESSION_TTL_DAYS = 30;
+const SESSION_COOKIE_REGEX = new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`);
 
 /**
  * Creates an authoritative server-side session and sets secure HTTP-only cookie.
@@ -67,7 +67,10 @@ export async function createSession(userId: string, deviceFingerprint?: string):
 /**
  * Retrieves currently authenticated user and active session from server-side cookies or request headers.
  */
-export async function getCurrentUser(req?: Request) {
+export async function getCurrentUser(
+  req?: Request,
+  options?: { lean?: boolean }
+) {
   try {
     let token: string | undefined;
 
@@ -75,7 +78,7 @@ export async function getCurrentUser(req?: Request) {
     if (req) {
       const cookieHeader = req.headers.get("cookie");
       if (cookieHeader) {
-        const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+        const match = cookieHeader.match(SESSION_COOKIE_REGEX);
         if (match) {
           token = decodeURIComponent(match[1]);
         }
@@ -104,11 +107,62 @@ export async function getCurrentUser(req?: Request) {
 
     if (!token) return null;
 
+    if (options?.lean) {
+      const leanSession = await prisma.session.findUnique({
+        relationLoadStrategy: "join",
+        where: { sessionToken: token },
+        select: {
+          sessionToken: true,
+          deviceFingerprint: true,
+          expiresAt: true,
+          user: {
+            select: {
+              id: true,
+              organizationId: true,
+              email: true,
+              username: true,
+              role: true,
+              status: true,
+            },
+          },
+        },
+      });
+
+      if (!leanSession || new Date() > leanSession.expiresAt || leanSession.user.status !== "ACTIVE") {
+        return null;
+      }
+
+      // Lean fast-path is strictly for OWNER sessions; EMPLOYEE sessions fall through to full device-revocation checks
+      if (leanSession.user.role === "OWNER") {
+        return {
+          sessionToken: leanSession.sessionToken,
+          user: {
+            ...leanSession.user,
+            employeeProfile: null,
+            deviceRegistration: null,
+          },
+          deviceFingerprint: leanSession.deviceFingerprint,
+        };
+      }
+    }
+
     const session = await prisma.session.findUnique({
+      relationLoadStrategy: "join",
       where: { sessionToken: token },
-      include: {
+      select: {
+        sessionToken: true,
+        deviceFingerprint: true,
+        expiresAt: true,
         user: {
-          include: {
+          select: {
+            id: true,
+            organizationId: true,
+            email: true,
+            username: true,
+            role: true,
+            status: true,
+            createdAt: true,
+            updatedAt: true,
             employeeProfile: {
               include: {
                 shift: {
@@ -181,7 +235,7 @@ export async function destroySession(req?: Request): Promise<boolean> {
       if (!token) {
         const cookieHeader = req.headers.get("cookie");
         if (cookieHeader) {
-          const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE_NAME}=([^;]+)`));
+          const match = cookieHeader.match(SESSION_COOKIE_REGEX);
           if (match) token = decodeURIComponent(match[1]);
         }
       }
@@ -324,6 +378,7 @@ export async function enforceSingleDevicePolicy(
       },
     });
 
+    const { recordAuditLog } = await import("./audit");
     await recordAuditLog({
       actorId: user.id,
       actorRole: "EMPLOYEE",
