@@ -139,6 +139,7 @@ import {
 import { resetSigningKeysCacheForTesting } from "@/lib/audit-crypto";
 import { GET as getFranchiseReport } from "@/app/api/owner/franchise/report/route";
 import { GET as getPartnerOverview } from "@/app/api/owner/partner/overview/route";
+import { POST as createPartnerKey } from "@/app/api/owner/partner/keys/route";
 import { PATCH as patchSubTenant } from "@/app/api/owner/partner/sub-tenants/[id]/route";
 
 describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressions", () => {
@@ -386,6 +387,38 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
       expect(isConfiguredPlatformOwnerEmail("onlyhentai545@gmail.com")).toBe(true);
       expect(isConfiguredPlatformOwnerEmail("ONLYHENTAI545@GMAIL.COM")).toBe(true);
       expect(isConfiguredPlatformOwnerEmail("random-client@example.com")).toBe(false);
+    });
+
+    it("blocks PARTNER reseller from issuing PLATFORM_OWNER Master Owner keys", async () => {
+      getCurrentUserMock.mockResolvedValue({
+        user: { id: "u_reseller", email: "reseller@example.com", username: "reseller", role: "OWNER", organizationId: "org_reseller" },
+      });
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: "org_reseller",
+        tenantType: "PARTNER",
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt: null,
+        parentPartnerOrgId: "org_buyer",
+      });
+      prismaMock.partnerLicense.findFirst.mockResolvedValue({
+        id: "pl_reseller",
+        status: "ACTIVE",
+        expiresAt: null,
+      });
+
+      const res = await createPartnerKey(
+        new Request("http://localhost/api/owner/partner/keys", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            targetTenantType: "PLATFORM_OWNER",
+            planCode: "ENTERPRISE",
+            maxEmployees: 0,
+            durationDays: 0,
+          }),
+        })
+      );
+      expect(res.status).toBe(403);
     });
   });
 

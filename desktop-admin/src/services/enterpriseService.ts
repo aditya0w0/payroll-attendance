@@ -140,7 +140,7 @@ export class PartnerLicenseService {
 
   async generateKey(input: {
     label?: string;
-    targetTenantType: "STANDARD" | "PARTNER";
+    targetTenantType: "STANDARD" | "PARTNER" | "PLATFORM_OWNER";
     planCode: "STARTER" | "STANDARD" | "PRO" | "ENTERPRISE";
     maxEmployees: number;
     partnerMaxSubTenants?: number;

@@ -395,7 +395,7 @@ export interface TenantLicenseKeyItem {
   id: string;
   keyPrefix: string;
   label?: string | null;
-  targetTenantType: "STANDARD" | "PARTNER";
+  targetTenantType: "STANDARD" | "PARTNER" | "PLATFORM_OWNER";
   planCode: string;
   maxEmployees: number;
   partnerMaxSubTenants?: number | null;

@@ -302,14 +302,19 @@ export async function redeemTenantLicenseKeyAtomic(params: {
       }
     }
 
-    const licenseExpiresAt =
-      key.durationDays > 0
-        ? new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000)
-        : null; // 0 = lifetime
+    // Only Platform-Owner-issued keys (partnerLicenseId == null) may create PARTNER or PLATFORM_OWNER workspaces
+    const targetTenantType: "STANDARD" | "PARTNER" | "PLATFORM_OWNER" =
+      !isPartnerIssued && key.targetTenantType === "PLATFORM_OWNER"
+        ? "PLATFORM_OWNER"
+        : !isPartnerIssued && key.targetTenantType === "PARTNER"
+          ? "PARTNER"
+          : "STANDARD";
 
-    // Only Platform-Owner-issued keys may create a PARTNER reseller workspace
-    const targetTenantType: "STANDARD" | "PARTNER" =
-      !isPartnerIssued && key.targetTenantType === "PARTNER" ? "PARTNER" : "STANDARD";
+    const isSovereignOwner = targetTenantType === "PLATFORM_OWNER";
+    const licenseExpiresAt =
+      !isSovereignOwner && key.durationDays > 0
+        ? new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000)
+        : null; // Lifetime for PLATFORM_OWNER or durationDays === 0
 
     const org = await tx.organization.create({
       data: {
@@ -318,12 +323,13 @@ export async function redeemTenantLicenseKeyAtomic(params: {
         joinCode: generateJoinCode(businessName),
         timezone: params.timezone || "Asia/Jakarta",
         tenantType: targetTenantType,
-        planCode: key.planCode,
-        maxEmployees: key.maxEmployees,
+        planCode: isSovereignOwner ? "ENTERPRISE" : key.planCode,
+        maxEmployees: isSovereignOwner ? 0 : key.maxEmployees,
         licenseStatus: "ACTIVE",
         licenseExpiresAt,
-        parentPartnerOrgId: parentOrgId,
-        partnerLicenseId: key.partnerLicenseId ?? null,
+        // Sovereign Master Owner handover workspace is independent (cannot be suspended by anyone)
+        parentPartnerOrgId: isSovereignOwner ? null : parentOrgId,
+        partnerLicenseId: isSovereignOwner ? null : (key.partnerLicenseId ?? null),
       },
     });
 

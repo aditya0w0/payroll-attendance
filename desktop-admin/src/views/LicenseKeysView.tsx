@@ -69,7 +69,7 @@ export function LicenseKeysView({
 
   // Generate Key Sheet state
   const [genOpen, setGenOpen] = useState(false);
-  const [genTargetType, setGenTargetType] = useState<"STANDARD" | "PARTNER">("STANDARD");
+  const [genTargetType, setGenTargetType] = useState<"STANDARD" | "PARTNER" | "PLATFORM_OWNER">("STANDARD");
   const [genLabel, setGenLabel] = useState("");
   const [genPlan, setGenPlan] = useState<"STARTER" | "STANDARD" | "PRO" | "ENTERPRISE">("STANDARD");
   const [genSeats, setGenSeats] = useState("25");
@@ -113,16 +113,17 @@ export function LicenseKeysView({
     e.preventDefault();
     setGenerating(true);
     try {
+      const isMasterOwner = isPlatformOwner && genTargetType === "PLATFORM_OWNER";
       const isReseller = isPlatformOwner && genTargetType === "PARTNER";
       const parsedDuration = parseInt(genDuration, 10);
       const res = await partnerLicenseService.generateKey({
         label: genLabel.trim() || undefined,
-        targetTenantType: isReseller ? "PARTNER" : "STANDARD",
-        planCode: genPlan,
-        maxEmployees: Math.max(1, parseInt(genSeats, 10) || 25),
+        targetTenantType: isMasterOwner ? "PLATFORM_OWNER" : isReseller ? "PARTNER" : "STANDARD",
+        planCode: isMasterOwner ? "ENTERPRISE" : genPlan,
+        maxEmployees: isMasterOwner ? 0 : Math.max(1, parseInt(genSeats, 10) || 25),
         partnerMaxSubTenants: isReseller ? Math.max(1, parseInt(genPartnerMaxTenants, 10) || 10) : undefined,
         partnerMaxSeatPool: isReseller ? Math.max(1, parseInt(genPartnerMaxSeats, 10) || 250) : undefined,
-        durationDays: Number.isNaN(parsedDuration) ? 365 : Math.max(0, parsedDuration),
+        durationDays: isMasterOwner ? 0 : Number.isNaN(parsedDuration) ? 365 : Math.max(0, parsedDuration),
         keyExpiresInDays: Math.max(1, parseInt(genExpiry, 10) || 90),
       });
       setNewlyCreatedKey(res.plaintextKey);
@@ -343,13 +344,27 @@ export function LicenseKeysView({
                     <tr key={k.id} className="hover:bg-surface-alt/50">
                       <td className="px-4 py-3 font-mono text-[12px] font-medium">{k.keyPrefix}</td>
                       <td className="px-4 py-3">
-                        <Badge tone={k.targetTenantType === "PARTNER" ? "purple" : "neutral"}>
-                          {k.targetTenantType === "PARTNER" ? "RESELLER" : "CLIENT"}
+                        <Badge
+                          tone={
+                            k.targetTenantType === "PLATFORM_OWNER"
+                              ? "blue"
+                              : k.targetTenantType === "PARTNER"
+                                ? "purple"
+                                : "neutral"
+                          }
+                        >
+                          {k.targetTenantType === "PLATFORM_OWNER"
+                            ? "MASTER OWNER"
+                            : k.targetTenantType === "PARTNER"
+                              ? "RESELLER"
+                              : "CLIENT"}
                         </Badge>
                       </td>
                       <td className="px-4 py-3 text-muted">{k.label || k.redeemedByEmail || "-"}</td>
                       <td className="px-4 py-3">{k.planCode}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{k.maxEmployees}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {k.maxEmployees === 0 ? "Unlimited" : k.maxEmployees}
+                      </td>
                       <td className="px-4 py-3 text-muted">
                         {k.durationDays === 0
                           ? "Lifetime"
@@ -500,8 +515,9 @@ export function LicenseKeysView({
                 value={genTargetType}
                 onChange={setGenTargetType}
                 options={[
-                  { value: "STANDARD", label: isId ? "Key Client" : "Client Key" },
-                  { value: "PARTNER", label: isId ? "Key Reseller" : "Reseller Key" },
+                  { value: "STANDARD", label: isId ? "Client" : "Client" },
+                  { value: "PARTNER", label: isId ? "Reseller" : "Reseller" },
+                  { value: "PLATFORM_OWNER", label: "Master Owner" },
                 ]}
               />
             )}
@@ -509,80 +525,110 @@ export function LicenseKeysView({
               <Input
                 value={genLabel}
                 onChange={(e) => setGenLabel(e.target.value)}
-                placeholder={genTargetType === "PARTNER" ? "Reseller Jakarta" : "Kopi Senja Kemang"}
+                placeholder={
+                  genTargetType === "PLATFORM_OWNER"
+                    ? isId
+                      ? "Handover Buyer Utama"
+                      : "Buyer Handover"
+                    : genTargetType === "PARTNER"
+                      ? "Reseller Jakarta"
+                      : "Kopi Senja Kemang"
+                }
               />
             </Field>
-            <div className="grid grid-cols-2 gap-3">
-              <Field label={isId ? "Paket" : "Plan"}>
-                <Select
-                  value={genPlan}
-                  onChange={(e) =>
-                    setGenPlan(e.target.value as "STARTER" | "STANDARD" | "PRO" | "ENTERPRISE")
-                  }
-                >
-                  <option value="STARTER">STARTER</option>
-                  <option value="STANDARD">STANDARD</option>
-                  <option value="PRO">PRO</option>
-                  <option value="ENTERPRISE">ENTERPRISE</option>
-                </Select>
-              </Field>
-              <Field label={isId ? "Kuota Karyawan" : "Max Seats"}>
-                <Input
-                  type="number"
-                  min={1}
-                  max={10000}
-                  value={genSeats}
-                  onChange={(e) => setGenSeats(e.target.value)}
-                  required
-                />
-              </Field>
-            </div>
-            {isPlatformOwner && genTargetType === "PARTNER" && (
-              <div className="grid grid-cols-2 gap-3">
-                <Field label={isId ? "Kuota Client Reseller" : "Reseller Sub-Tenants"}>
+            {genTargetType === "PLATFORM_OWNER" ? (
+              <div className="space-y-3">
+                <div className="rounded-xl bg-accent-tint/60 border border-accent/20 px-3.5 py-2.5 text-[12px] text-ink">
+                  {isId
+                    ? "Hak Penuh (Handover): Unlimited Client, Unlimited Karyawan, Lifetime, akses penuh Key License."
+                    : "Full Handover Rights: Unlimited Clients, Unlimited Seats, Lifetime, full Key License access."}
+                </div>
+                <Field label={isId ? "Batas Klaim Key (hari)" : "Claim Expiry (days)"}>
                   <Input
                     type="number"
                     min={1}
-                    max={10000}
-                    value={genPartnerMaxTenants}
-                    onChange={(e) => setGenPartnerMaxTenants(e.target.value)}
-                    required
-                  />
-                </Field>
-                <Field label={isId ? "Pool Kursi Reseller" : "Reseller Seat Pool"}>
-                  <Input
-                    type="number"
-                    min={1}
-                    max={500000}
-                    value={genPartnerMaxSeats}
-                    onChange={(e) => setGenPartnerMaxSeats(e.target.value)}
+                    max={365}
+                    value={genExpiry}
+                    onChange={(e) => setGenExpiry(e.target.value)}
                     required
                   />
                 </Field>
               </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={isId ? "Paket" : "Plan"}>
+                    <Select
+                      value={genPlan}
+                      onChange={(e) =>
+                        setGenPlan(e.target.value as "STARTER" | "STANDARD" | "PRO" | "ENTERPRISE")
+                      }
+                    >
+                      <option value="STARTER">STARTER</option>
+                      <option value="STANDARD">STANDARD</option>
+                      <option value="PRO">PRO</option>
+                      <option value="ENTERPRISE">ENTERPRISE</option>
+                    </Select>
+                  </Field>
+                  <Field label={isId ? "Kuota Karyawan" : "Max Seats"}>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={10000}
+                      value={genSeats}
+                      onChange={(e) => setGenSeats(e.target.value)}
+                      required
+                    />
+                  </Field>
+                </div>
+                {isPlatformOwner && genTargetType === "PARTNER" && (
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label={isId ? "Kuota Client Reseller" : "Reseller Sub-Tenants"}>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={10000}
+                        value={genPartnerMaxTenants}
+                        onChange={(e) => setGenPartnerMaxTenants(e.target.value)}
+                        required
+                      />
+                    </Field>
+                    <Field label={isId ? "Pool Kursi Reseller" : "Reseller Seat Pool"}>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={500000}
+                        value={genPartnerMaxSeats}
+                        onChange={(e) => setGenPartnerMaxSeats(e.target.value)}
+                        required
+                      />
+                    </Field>
+                  </div>
+                )}
+                <div className="grid grid-cols-2 gap-3">
+                  <Field label={isId ? "Durasi (hari, 0 = Lifetime)" : "Duration (days, 0 = Lifetime)"}>
+                    <Input
+                      type="number"
+                      min={0}
+                      max={3650}
+                      value={genDuration}
+                      onChange={(e) => setGenDuration(e.target.value)}
+                      required
+                    />
+                  </Field>
+                  <Field label={isId ? "Batas Klaim Key (hari)" : "Claim Expiry (days)"}>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={genExpiry}
+                      onChange={(e) => setGenExpiry(e.target.value)}
+                      required
+                    />
+                  </Field>
+                </div>
+              </>
             )}
-            <div className="grid grid-cols-2 gap-3">
-              <Field label={isId ? "Durasi (hari, 0 = Lifetime)" : "Duration (days, 0 = Lifetime)"}>
-                <Input
-                  type="number"
-                  min={0}
-                  max={3650}
-                  value={genDuration}
-                  onChange={(e) => setGenDuration(e.target.value)}
-                  required
-                />
-              </Field>
-              <Field label={isId ? "Batas Klaim Key (hari)" : "Claim Expiry (days)"}>
-                <Input
-                  type="number"
-                  min={1}
-                  max={365}
-                  value={genExpiry}
-                  onChange={(e) => setGenExpiry(e.target.value)}
-                  required
-                />
-              </Field>
-            </div>
             <div className="flex justify-end gap-2 pt-2">
               <Button variant="secondary" onClick={() => setGenOpen(false)}>
                 {isId ? "Batal" : "Cancel"}

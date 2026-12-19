@@ -10,9 +10,9 @@ export const dynamic = "force-dynamic";
 
 const createKeySchema = z.object({
   label: z.string().trim().max(80).optional(),
-  targetTenantType: z.enum(["STANDARD", "PARTNER"]).default("STANDARD"),
+  targetTenantType: z.enum(["STANDARD", "PARTNER", "PLATFORM_OWNER"]).default("STANDARD"),
   planCode: z.enum(["STARTER", "STANDARD", "PRO", "ENTERPRISE"]).default("STANDARD"),
-  maxEmployees: z.number().int().min(1).max(10000).default(25),
+  maxEmployees: z.number().int().min(0).max(10000).default(25),
   partnerMaxSubTenants: z.number().int().min(1).max(10000).optional(),
   partnerMaxSeatPool: z.number().int().min(1).max(500000).optional(),
   durationDays: z.number().int().min(0).max(3650).default(365), // 0 = lifetime
@@ -66,11 +66,23 @@ export async function POST(req: Request) {
     );
   }
 
-  // Only Platform Owner (Buyer) may issue Reseller/Partner keys
-  if (parsed.data.targetTenantType === "PARTNER" && !auth.isPlatformOwner) {
+  // Only Platform Owner may issue Reseller (PARTNER) or Master Owner (PLATFORM_OWNER) keys
+  if (
+    (parsed.data.targetTenantType === "PARTNER" ||
+      parsed.data.targetTenantType === "PLATFORM_OWNER") &&
+    !auth.isPlatformOwner
+  ) {
     return NextResponse.json(
-      { error: "Only the Platform Owner can issue Reseller/Partner license keys" },
+      { error: "Only a Platform Owner can issue Reseller or Master Owner license keys" },
       { status: 403 }
+    );
+  }
+
+  const isMasterOwnerKey = auth.isPlatformOwner && parsed.data.targetTenantType === "PLATFORM_OWNER";
+  if (!isMasterOwnerKey && parsed.data.maxEmployees < 1) {
+    return NextResponse.json(
+      { error: "maxEmployees must be at least 1 for Client and Reseller keys" },
+      { status: 400 }
     );
   }
 
@@ -108,6 +120,11 @@ export async function POST(req: Request) {
   const generated = generateTenantLicenseKeyCode();
   const expiresAt = new Date(Date.now() + parsed.data.keyExpiresInDays * 24 * 60 * 60 * 1000);
   const isResellerKey = auth.isPlatformOwner && parsed.data.targetTenantType === "PARTNER";
+  const resolvedTargetType = isMasterOwnerKey
+    ? "PLATFORM_OWNER"
+    : isResellerKey
+      ? "PARTNER"
+      : "STANDARD";
 
   const created = await prisma.tenantLicenseKey.create({
     data: {
@@ -116,12 +133,12 @@ export async function POST(req: Request) {
       keyHash: generated.hash,
       keyPrefix: generated.prefix,
       label: parsed.data.label || null,
-      targetTenantType: isResellerKey ? "PARTNER" : "STANDARD",
-      planCode: parsed.data.planCode,
-      maxEmployees: parsed.data.maxEmployees,
+      targetTenantType: resolvedTargetType,
+      planCode: isMasterOwnerKey ? "ENTERPRISE" : parsed.data.planCode,
+      maxEmployees: isMasterOwnerKey ? 0 : parsed.data.maxEmployees,
       partnerMaxSubTenants: isResellerKey ? (parsed.data.partnerMaxSubTenants ?? 10) : null,
       partnerMaxSeatPool: isResellerKey ? (parsed.data.partnerMaxSeatPool ?? 250) : null,
-      durationDays: parsed.data.durationDays,
+      durationDays: isMasterOwnerKey ? 0 : parsed.data.durationDays,
       status: "AVAILABLE",
       expiresAt,
     },

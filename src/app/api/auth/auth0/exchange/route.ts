@@ -4,10 +4,14 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { createSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { ensureOwnerOrganization } from "@/lib/tenant";
+import { ensureOwnerOrganization, provisionGoogleOwnerInTx } from "@/lib/tenant";
 import { signActivationToken } from "@/lib/owner-activation";
 import { extractTrustedClientIp } from "@/lib/client-ip";
-import { checkOrganizationLicense, resolveAdminAccessForUser } from "@/lib/rbac";
+import {
+  checkOrganizationLicense,
+  isConfiguredPlatformOwnerEmail,
+  resolveAdminAccessForUser,
+} from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -227,25 +231,55 @@ export async function POST(req: Request) {
     });
 
     if (!user) {
-      // Gate brand-new Google emails behind an Owner Activation Code (AIRA-XXXX-XXXX)
-      // so general Google accounts work while preventing unauthorized workspace creation.
-      const activationToken = signActivationToken({
-        email: normalizedEmail,
-        name: userInfo.name ?? null,
-        picture: userInfo.picture ?? null,
-        ttlSeconds: 600,
-      });
+      // Fresh-system handover bootstrap:
+      // Auto-provision the first PLATFORM_OWNER without requiring an activation key if:
+      //  (a) the Google email is configured as a Platform Owner (PLATFORM_OWNER_EMAILS or dev), OR
+      //  (b) the database has zero OWNER accounts yet (brand-new clean Buyer deployment).
+      const isPlatformEmail = isConfiguredPlatformOwnerEmail(normalizedEmail);
+      const isFreshDatabase =
+        !isPlatformEmail &&
+        typeof prisma.user?.count === "function" &&
+        (await prisma.user.count({ where: { role: "OWNER" } })) === 0;
 
-      return NextResponse.json({
-        success: true,
-        activationRequired: true,
-        activationToken,
-        pendingProfile: {
+      if (isPlatformEmail || isFreshDatabase) {
+        user = await prisma.$transaction(async (tx) => {
+          const provisioned = await provisionGoogleOwnerInTx(tx, {
+            email: normalizedEmail,
+            name: userInfo.name ?? undefined,
+          });
+          if (provisioned.organizationId) {
+            await tx.organization.update({
+              where: { id: provisioned.organizationId },
+              data: {
+                tenantType: "PLATFORM_OWNER",
+                planCode: "ENTERPRISE",
+                maxEmployees: 0,
+                licenseStatus: "ACTIVE",
+              },
+            });
+          }
+          return provisioned;
+        });
+      } else {
+        // Gate all subsequent new Google emails behind a License Key (AIRA-XXXX-XXXX-XXXX)
+        const activationToken = signActivationToken({
           email: normalizedEmail,
-          name: userInfo.name || normalizedEmail.split("@")[0],
-          picture: userInfo.picture || null,
-        },
-      });
+          name: userInfo.name ?? null,
+          picture: userInfo.picture ?? null,
+          ttlSeconds: 600,
+        });
+
+        return NextResponse.json({
+          success: true,
+          activationRequired: true,
+          activationToken,
+          pendingProfile: {
+            email: normalizedEmail,
+            name: userInfo.name || normalizedEmail.split("@")[0],
+            picture: userInfo.picture || null,
+          },
+        });
+      }
     } else if (user.status !== "ACTIVE" || (user.role !== "OWNER" && user.role !== "MANAGER")) {
       return NextResponse.json(
         { error: "Akun Google ini tidak terdaftar sebagai Owner atau Manager aktif." },
