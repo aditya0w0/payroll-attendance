@@ -7,6 +7,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { ensureOwnerOrganization } from "@/lib/tenant";
 import { signActivationToken } from "@/lib/owner-activation";
 import { extractTrustedClientIp } from "@/lib/client-ip";
+import { checkOrganizationLicense, resolveAdminAccessForUser } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -245,14 +246,31 @@ export async function POST(req: Request) {
           picture: userInfo.picture || null,
         },
       });
-    } else if (user.role !== "OWNER" || user.status !== "ACTIVE") {
+    } else if (user.status !== "ACTIVE" || (user.role !== "OWNER" && user.role !== "MANAGER")) {
       return NextResponse.json(
-        { error: "This Google account is not authorized as an active Owner." },
+        { error: "Akun Google ini tidak terdaftar sebagai Owner atau Manager aktif." },
         { status: 403 }
       );
-    } else if (!user.organizationId) {
+    } else if (user.role === "OWNER" && !user.organizationId) {
       const orgId = await ensureOwnerOrganization(user.id, userInfo.name);
       user = { ...user, organizationId: orgId };
+    } else if (user.role === "MANAGER") {
+      const access = await resolveAdminAccessForUser(user);
+      if (!access) {
+        return NextResponse.json(
+          { error: "Akses Manager tidak aktif atau telah dicabut." },
+          { status: 403 }
+        );
+      }
+    }
+
+    // Enforce active workspace license (Platform Owner is exempt)
+    const licenseCheck = await checkOrganizationLicense(user.organizationId);
+    if (!licenseCheck.ok) {
+      return NextResponse.json(
+        { error: licenseCheck.message, code: `LICENSE_${licenseCheck.status}` },
+        { status: 403 }
+      );
     }
 
     const token = await createSession(user.id, "tauri_admin_desktop");

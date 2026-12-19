@@ -5,6 +5,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
+import { checkEmployeeSeatQuota } from "@/lib/rbac";
 
 const joinRateMap = new Map<string, { count: number; resetAt: number }>();
 const JOIN_RATE_LIMIT = 20;
@@ -106,6 +107,9 @@ export async function POST(req: NextRequest) {
     if (!org) {
       return NextResponse.json({ error: "Invalid store join code" }, { status: 404 });
     }
+
+    const seatCheck = await checkEmployeeSeatQuota(org.id);
+    if (!seatCheck.ok) return seatCheck.response;
 
     const targetShift =
       (shiftId ? org.shifts.find((s) => s.id === shiftId) : undefined) ?? org.shifts[0];

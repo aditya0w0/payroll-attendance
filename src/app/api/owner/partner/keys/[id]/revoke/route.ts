@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
-import { requireActivePartnerLicense } from "@/lib/rbac";
+import { requireActiveLicenseIssuer } from "@/lib/rbac";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 
@@ -10,12 +10,14 @@ export async function POST(
   req: Request,
   context: { params: Promise<{ id: string }> }
 ) {
-  const auth = await requireActivePartnerLicense(req);
+  const auth = await requireActiveLicenseIssuer(req);
   if (!auth.ok) return auth.response;
   const { id } = await context.params;
 
   const existing = await prisma.tenantLicenseKey.findFirst({
-    where: { id, partnerLicenseId: auth.partnerLicenseId },
+    where: auth.isPlatformOwner
+      ? { id, issuerOrgId: auth.access.organizationId }
+      : { id, partnerLicenseId: auth.partnerLicenseId! },
   });
   if (!existing) {
     return NextResponse.json({ error: "License key not found" }, { status: 404 });

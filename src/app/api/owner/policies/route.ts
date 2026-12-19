@@ -1,9 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireTenantPermission } from "@/lib/rbac";
 
 const policySchema = z.object({
   name: z.string().min(2).max(120),
@@ -18,12 +17,12 @@ const policySchema = z.object({
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "DASHBOARD_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const orgId = auth.access.organizationId;
   const policies = await prisma.deductionPolicy.findMany({
     where: { organizationId: orgId },
     include: {
@@ -38,10 +37,13 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "SHIFTS_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -54,7 +56,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = current.user.organizationId;
     const newPolicy = await prisma.deductionPolicy.create({
       data: {
         ...result.data,
@@ -81,10 +83,13 @@ export async function POST(req: NextRequest) {
 }
 
 export async function PUT(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "SHIFTS_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -99,7 +104,7 @@ export async function PUT(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = current.user.organizationId;
     const previous = await prisma.deductionPolicy.findUnique({ where: { id } });
     if (!previous || previous.organizationId !== orgId) {
       return NextResponse.json({ error: "Policy not found" }, { status: 404 });
@@ -130,10 +135,13 @@ export async function PUT(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "SHIFTS_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const url = new URL(req.url);
@@ -142,7 +150,7 @@ export async function DELETE(req: NextRequest) {
       return NextResponse.json({ error: "Policy ID is required" }, { status: 400 });
     }
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = current.user.organizationId;
     const policy = await prisma.deductionPolicy.findUnique({
       where: { id },
       include: {

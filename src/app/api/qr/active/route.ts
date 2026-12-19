@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getOrCreateActiveQRChallenge } from "@/lib/qr";
 import { getCurrentUser } from "@/lib/auth";
+import { checkOrganizationLicense, resolveAdminAccessForUser } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -9,7 +10,7 @@ export async function GET(req: Request) {
     const now = new Date();
 
     // Anti-Cheating & Defense-in-Depth:
-    // Only authenticated OWNER kiosk sessions may retrieve active dynamic QR challenge tokens.
+    // Only authenticated OWNER or delegated MANAGER kiosk sessions may retrieve active dynamic QR tokens.
     // Unauthenticated callers and EMPLOYEE sessions are strictly blocked.
     const current = await getCurrentUser(req, { lean: true });
     if (!current) {
@@ -18,9 +19,26 @@ export async function GET(req: Request) {
         { status: 401 }
       );
     }
-    if (current.user.role !== "OWNER") {
+    if (current.user.role !== "OWNER" && current.user.role !== "MANAGER") {
       return NextResponse.json(
         { error: "Presensi hanya dapat dilakukan dengan memindai kode QR fisik pada monitor kantor." },
+        { status: 403 }
+      );
+    }
+    if (current.user.role === "MANAGER") {
+      const access = await resolveAdminAccessForUser(current.user);
+      if (!access || !access.permissions.includes("DASHBOARD_VIEW")) {
+        return NextResponse.json(
+          { error: "Akses terminal QR tidak diizinkan." },
+          { status: 403 }
+        );
+      }
+    }
+
+    const licenseCheck = await checkOrganizationLicense(current.user.organizationId);
+    if (!licenseCheck.ok) {
+      return NextResponse.json(
+        { error: licenseCheck.message, code: `LICENSE_${licenseCheck.status}` },
         { status: 403 }
       );
     }

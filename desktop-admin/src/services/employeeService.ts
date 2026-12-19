@@ -18,6 +18,7 @@ export interface CreateEmployeeInput {
   initialPassword?: string;
   dailySalary: number;
   shiftId: string;
+  branchId?: string | null;
   employmentStatus: EmploymentStatus;
   position?: string | null;
   bankAccount?: string | null;
@@ -29,6 +30,7 @@ export interface UpdateEmployeeInput {
   bankAccount?: string | null;
   dailySalary?: number;
   shiftId?: string;
+  branchId?: string | null;
   employmentStatus?: EmploymentStatus;
   status?: AccountStatus;
   reason?: string;

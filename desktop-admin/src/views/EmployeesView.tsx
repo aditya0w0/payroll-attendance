@@ -2,12 +2,13 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronUp, Copy, KeyRound, Plus, RefreshCw, Search, Shield, SlidersHorizontal, Trash2 } from "lucide-react";
 import type {
   AccountStatus,
+  BranchItem,
   EmployeeItem,
   EmploymentStatus,
   OrganizationInfo,
   ShiftItem,
 } from "@/domain/models";
-import { employeeService, organizationService, shiftPolicyService } from "@/services";
+import { branchService, employeeService, organizationService, shiftPolicyService } from "@/services";
 import type { EmployeePairingCode } from "@/services/employeeService";
 import { DomainError } from "@/core/errors";
 import { useAuth } from "@/state/AuthContext";
@@ -90,6 +91,7 @@ export function EmployeesView({
 
   const [employees, setEmployees] = useState<EmployeeItem[]>([]);
   const [shifts, setShifts] = useState<ShiftItem[]>([]);
+  const [branches, setBranches] = useState<BranchItem[]>([]);
   const [org, setOrg] = useState<OrganizationInfo | null>(null);
   const [regeneratingCode, setRegeneratingCode] = useState(false);
   const [query, setQuery] = useState("");
@@ -115,6 +117,7 @@ export function EmployeesView({
   const [fullName, setFullName] = useState("");
   const [position, setPosition] = useState("");
   const [shiftId, setShiftId] = useState("");
+  const [branchId, setBranchId] = useState("");
   const [employeeCode, setEmployeeCode] = useState("");
   const [username, setUsername] = useState("");
   const [email, setEmail] = useState("");
@@ -125,6 +128,7 @@ export function EmployeesView({
   const [editName, setEditName] = useState("");
   const [editPosition, setEditPosition] = useState("");
   const [editShiftId, setEditShiftId] = useState("");
+  const [editBranchId, setEditBranchId] = useState("");
   const [editEmployment, setEditEmployment] = useState<EmploymentStatus>("PERMANENT");
   const [editStatus, setEditStatus] = useState<AccountStatus>("ACTIVE");
   const [editReason, setEditReason] = useState("");
@@ -160,15 +164,18 @@ export function EmployeesView({
           return empList;
         });
       } else {
-        const [empList, shiftList, orgInfo] = await Promise.all([
+        const [empList, shiftList, branchList, orgInfo] = await Promise.all([
           employeeService.list(),
           shiftPolicyService.listShifts(),
+          branchService.list().catch(() => []),
           organizationService.get().catch(() => null),
         ]);
         setEmployees(empList);
         setShifts(shiftList);
+        setBranches(branchList);
         if (orgInfo) setOrg(orgInfo);
         setShiftId((prev) => prev || shiftList[0]?.id || "");
+        setBranchId((prev) => prev || branchList.find((b) => b.isDefault)?.id || branchList[0]?.id || "");
       }
     } catch (err) {
       if (!silent) {
@@ -290,6 +297,7 @@ export function EmployeesView({
         ...(initialPassword.trim() ? { initialPassword: initialPassword.trim() } : {}),
         dailySalary: 100000,
         shiftId: shiftId || shifts[0]?.id || "",
+        ...(branchId ? { branchId } : {}),
         employmentStatus,
         position: position.trim() || null,
       });
@@ -325,6 +333,7 @@ export function EmployeesView({
     setEditName(emp.fullName);
     setEditPosition(emp.position ?? "");
     setEditShiftId(emp.shiftId);
+    setEditBranchId(emp.branchId ?? "");
     setEditEmployment(emp.employmentStatus);
     setEditStatus(emp.user.status);
     setEditReason("");
@@ -339,6 +348,7 @@ export function EmployeesView({
         fullName: editName.trim(),
         position: editPosition.trim() || null,
         shiftId: editShiftId,
+        ...(branches.length > 0 ? { branchId: editBranchId || null } : {}),
         employmentStatus: editEmployment,
         status: editStatus,
         reason: editReason.trim() || undefined,
@@ -681,6 +691,25 @@ export function EmployeesView({
                     <option value="PROBATION">{formatEmploymentStatus("PROBATION", isId)}</option>
                   </select>
                 </div>
+                {branches.length > 1 && (
+                  <div className="sm:col-span-2">
+                    <label htmlFor="create-emp-branch" className="block text-[12px] font-medium mb-1.5">
+                      {isId ? "Cabang" : "Branch"}
+                    </label>
+                    <select
+                      id="create-emp-branch"
+                      className="hig-input"
+                      value={branchId}
+                      onChange={(e) => setBranchId(e.target.value)}
+                    >
+                      {branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
               </div>
 
               {/* Optional Login Credentials Drawer */}
@@ -878,6 +907,26 @@ export function EmployeesView({
                 ))}
               </select>
             </div>
+            {branches.length > 1 && (
+              <div className="sm:col-span-2">
+                <label htmlFor="edit-emp-branch" className="block text-[12px] font-medium mb-1.5">
+                  {isId ? "Cabang" : "Branch"}
+                </label>
+                <select
+                  id="edit-emp-branch"
+                  className="hig-input"
+                  value={editBranchId}
+                  onChange={(e) => setEditBranchId(e.target.value)}
+                >
+                  <option value="">{isId ? "Semua / Default" : "Default"}</option>
+                  {branches.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             <div>
               <label className="block text-[12px] font-medium mb-1.5">
                 {isId ? "Status Kerja" : t.employees.employmentStatus}

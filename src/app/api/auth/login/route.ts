@@ -6,6 +6,7 @@ import { createSession, enforceSingleDevicePolicy } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 import { ensureOwnerOrganization } from "@/lib/tenant";
+import { checkOrganizationLicense, resolveAdminAccessForUser } from "@/lib/rbac";
 
 const loginSchema = z.object({
   identifier: z.string().min(1, "Email or username is required"),
@@ -122,8 +123,28 @@ export async function POST(req: Request) {
     }
 
     // 2.5 Ensure OWNER accounts are always bound to an isolated tenant organization
-    if (user.role === "OWNER" && !user.organizationId) {
-      await ensureOwnerOrganization(user.id, user.username);
+    let resolvedOrgId = user.organizationId;
+    if (user.role === "OWNER" && !resolvedOrgId) {
+      resolvedOrgId = await ensureOwnerOrganization(user.id, user.username);
+    }
+
+    // 2.6 Verify MANAGER assignment and enforce workspace license status
+    if (user.role === "MANAGER") {
+      const access = await resolveAdminAccessForUser(user);
+      if (!access) {
+        return NextResponse.json(
+          { error: "Akses Manager tidak aktif atau telah dicabut." },
+          { status: 403 }
+        );
+      }
+    }
+
+    const licenseCheck = await checkOrganizationLicense(resolvedOrgId);
+    if (!licenseCheck.ok) {
+      return NextResponse.json(
+        { error: licenseCheck.message, code: `LICENSE_${licenseCheck.status}` },
+        { status: 403 }
+      );
     }
 
     // 3. Enforce Single-Device Policy for Employee accounts

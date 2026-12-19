@@ -4,8 +4,8 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
-import { requireOwnerOrgId } from "@/lib/tenant";
 import { formatBssidList, formatIpList } from "@/lib/wifi-bssid";
+import { requireTenantPermission } from "@/lib/rbac";
 
 const configSchema = z.object({
   officeName: z.string().min(1, "Office name is required"),
@@ -24,12 +24,12 @@ const configSchema = z.object({
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "DASHBOARD_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const orgId = auth.access.organizationId;
   // Fast-path read without opening a locked transaction (99.99% of requests)
   const existingFast =
     typeof prisma.officeConfig?.findFirst === "function"
@@ -71,10 +71,13 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "OFFICE_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const current = {
+    user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
+  };
 
   try {
     const body = await req.json().catch(() => ({}));
@@ -114,7 +117,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = current.user.organizationId;
     const trimmedName = officeName.trim();
     const { updatedConfig, previousConfig } = await prisma.$transaction(async (tx) => {
       if (typeof tx.$executeRaw === "function") {

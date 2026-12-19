@@ -127,6 +127,7 @@ export class PartnerLicenseService {
   }
 
   async getOverview(): Promise<{
+    issuerMode: "PLATFORM_OWNER" | "PARTNER";
     partnerLicense: PartnerLicenseSummary;
     keys: TenantLicenseKeyItem[];
     subTenants: SubTenantSummary[];
@@ -139,8 +140,11 @@ export class PartnerLicenseService {
 
   async generateKey(input: {
     label?: string;
+    targetTenantType: "STANDARD" | "PARTNER";
     planCode: "STARTER" | "STANDARD" | "PRO" | "ENTERPRISE";
     maxEmployees: number;
+    partnerMaxSubTenants?: number;
+    partnerMaxSeatPool?: number;
     durationDays: number;
     keyExpiresInDays: number;
   }): Promise<{ key: TenantLicenseKeyItem; plaintextKey: string }> {
@@ -174,7 +178,11 @@ export class PartnerLicenseService {
 
   async updateSubTenant(
     id: string,
-    input: { licenseStatus?: "ACTIVE" | "SUSPENDED" | "EXPIRED"; extendDays?: number }
+    input: {
+      licenseStatus?: "ACTIVE" | "SUSPENDED" | "EXPIRED";
+      extendDays?: number;
+      maxEmployees?: number;
+    }
   ): Promise<{ subTenant: SubTenantSummary }> {
     return this.transport.request({
       method: "PATCH",

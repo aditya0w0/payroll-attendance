@@ -92,6 +92,7 @@ const {
       },
       employeeProfile: {
         groupBy: vi.fn(),
+        count: vi.fn(),
       },
       attendanceRecord: {
         groupBy: vi.fn(),
@@ -119,7 +120,10 @@ vi.mock("@/lib/audit", async () => {
 import {
   assertNoPrivilegeEscalation,
   canAccessBranch,
+  checkEmployeeSeatQuota,
+  checkOrganizationLicense,
   hasPermission,
+  requireActiveLicenseIssuer,
   requireActivePartnerLicense,
   requireBranchAccess,
   type ResolvedAdminAccess,
@@ -160,6 +164,7 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
       permissions: ["DASHBOARD_VIEW", "ATTENDANCE_VIEW", "EMPLOYEES_MANAGE"],
       branchIds: ["br_1"],
       isOwner: false,
+      isPlatformOwner: false,
       tenantType: "STANDARD",
       licenseStatus: "ACTIVE",
       partnerLicenseId: null,
@@ -309,6 +314,71 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
         { params: Promise.resolve({ id: "org_other" }) }
       );
       expect(res.status).toBe(404);
+    });
+
+    it("grants PLATFORM_OWNER unlimited key-issuer authority without needing a PartnerLicense row", async () => {
+      getCurrentUserMock.mockResolvedValue({
+        user: { id: "u_buyer", email: "buyer@airapay.id", username: "buyer", role: "OWNER", organizationId: "org_buyer" },
+      });
+      prismaMock.organization.findUnique.mockResolvedValue({
+        id: "org_buyer",
+        tenantType: "PLATFORM_OWNER",
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt: null,
+        parentPartnerOrgId: null,
+      });
+
+      const issuer = await requireActiveLicenseIssuer(
+        new Request("http://localhost/api/owner/partner/overview")
+      );
+      expect(issuer.ok).toBe(true);
+      if (issuer.ok) {
+        expect(issuer.isPlatformOwner).toBe(true);
+        expect(issuer.partnerLicenseId).toBeNull();
+      }
+    });
+
+    it("enforces suspended/expired workspace license and maxEmployees seat quota", async () => {
+      prismaMock.organization.findUnique.mockResolvedValueOnce({
+        tenantType: "STANDARD",
+        licenseStatus: "SUSPENDED",
+        licenseExpiresAt: null,
+        maxEmployees: 25,
+      });
+      const susp = await checkOrganizationLicense("org_susp");
+      expect(susp.ok).toBe(false);
+      if (!susp.ok) expect(susp.status).toBe("SUSPENDED");
+
+      prismaMock.organization.findUnique.mockResolvedValueOnce({
+        tenantType: "STANDARD",
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt: new Date(Date.now() - 60_000),
+        maxEmployees: 25,
+      });
+      const exp = await checkOrganizationLicense("org_exp");
+      expect(exp.ok).toBe(false);
+      if (!exp.ok) expect(exp.status).toBe("EXPIRED");
+
+      prismaMock.organization.findUnique.mockResolvedValueOnce({
+        tenantType: "STANDARD",
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt: null,
+        maxEmployees: 5,
+      });
+      prismaMock.employeeProfile.count.mockResolvedValueOnce(5);
+      const full = await checkEmployeeSeatQuota("org_full");
+      expect(full.ok).toBe(false);
+      if (!full.ok) expect(full.response.status).toBe(403);
+
+      // Platform owner has unlimited seats
+      prismaMock.organization.findUnique.mockResolvedValueOnce({
+        tenantType: "PLATFORM_OWNER",
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt: null,
+        maxEmployees: 5,
+      });
+      const unlimited = await checkEmployeeSeatQuota("org_platform");
+      expect(unlimited.ok).toBe(true);
     });
   });
 

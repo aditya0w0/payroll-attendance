@@ -129,12 +129,16 @@ END $$;
 
 CREATE TABLE IF NOT EXISTS "TenantLicenseKey" (
   "id" TEXT NOT NULL,
-  "partnerLicenseId" TEXT NOT NULL,
+  "issuerOrgId" TEXT,
+  "partnerLicenseId" TEXT,
   "keyHash" TEXT NOT NULL,
   "keyPrefix" TEXT NOT NULL,
   "label" TEXT,
+  "targetTenantType" TEXT NOT NULL DEFAULT 'STANDARD',
   "planCode" TEXT NOT NULL DEFAULT 'STANDARD',
   "maxEmployees" INTEGER NOT NULL DEFAULT 25,
+  "partnerMaxSubTenants" INTEGER,
+  "partnerMaxSeatPool" INTEGER,
   "durationDays" INTEGER NOT NULL DEFAULT 365,
   "status" TEXT NOT NULL DEFAULT 'AVAILABLE',
   "redeemedByOrgId" TEXT,
@@ -145,11 +149,21 @@ CREATE TABLE IF NOT EXISTS "TenantLicenseKey" (
   "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
   CONSTRAINT "TenantLicenseKey_pkey" PRIMARY KEY ("id"),
+  CONSTRAINT "TenantLicenseKey_issuerOrgId_fkey" FOREIGN KEY ("issuerOrgId") REFERENCES "Organization"("id") ON DELETE SET NULL ON UPDATE CASCADE,
   CONSTRAINT "TenantLicenseKey_partnerLicenseId_fkey" FOREIGN KEY ("partnerLicenseId") REFERENCES "PartnerLicense"("id") ON DELETE CASCADE ON UPDATE CASCADE,
   CONSTRAINT "TenantLicenseKey_redeemedByOrgId_fkey" FOREIGN KEY ("redeemedByOrgId") REFERENCES "Organization"("id") ON DELETE SET NULL ON UPDATE CASCADE
 );
 
+-- Safe additive alterations if TenantLicenseKey already existed from an earlier draft
+ALTER TABLE "TenantLicenseKey"
+  ADD COLUMN IF NOT EXISTS "issuerOrgId" TEXT,
+  ADD COLUMN IF NOT EXISTS "targetTenantType" TEXT NOT NULL DEFAULT 'STANDARD',
+  ADD COLUMN IF NOT EXISTS "partnerMaxSubTenants" INTEGER,
+  ADD COLUMN IF NOT EXISTS "partnerMaxSeatPool" INTEGER;
+ALTER TABLE "TenantLicenseKey" ALTER COLUMN "partnerLicenseId" DROP NOT NULL;
+
 CREATE UNIQUE INDEX IF NOT EXISTS "TenantLicenseKey_keyHash_key" ON "TenantLicenseKey"("keyHash");
+CREATE INDEX IF NOT EXISTS "TenantLicenseKey_issuerOrgId_status_idx" ON "TenantLicenseKey"("issuerOrgId", "status");
 CREATE INDEX IF NOT EXISTS "TenantLicenseKey_partnerLicenseId_status_idx" ON "TenantLicenseKey"("partnerLicenseId", "status");
 CREATE INDEX IF NOT EXISTS "TenantLicenseKey_redeemedByOrgId_idx" ON "TenantLicenseKey"("redeemedByOrgId");
 

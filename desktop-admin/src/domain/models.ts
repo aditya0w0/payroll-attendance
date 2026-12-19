@@ -139,6 +139,7 @@ export interface EmployeeItem {
   bankAccount?: string | null;
   dailySalary: number;
   shiftId: string;
+  branchId?: string | null;
   employmentStatus: EmploymentStatus;
   joinedAt: string;
   user: {
@@ -288,7 +289,8 @@ export interface AdminAccessInfo {
   permissions: string[];
   branchIds: string[] | null;
   isOwner: boolean;
-  tenantType: "STANDARD" | "PARTNER";
+  isPlatformOwner: boolean;
+  tenantType: "PLATFORM_OWNER" | "PARTNER" | "STANDARD";
   licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";
   partnerStatus: "NONE" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED";
   planCode: string;
@@ -346,12 +348,13 @@ export interface PartnerLicenseSummary {
   id: string;
   codePrefix: string;
   status: string;
-  maxSubTenants: number;
+  unlimited?: boolean;
+  maxSubTenants: number | null;
   usedSubTenants: number;
-  remainingSubTenants: number;
-  maxSeatPool: number;
+  remainingSubTenants: number | null;
+  maxSeatPool: number | null;
   allocatedSeats: number;
-  remainingSeatPool: number;
+  remainingSeatPool: number | null;
   expiresAt: string | null;
   activatedAt: string | null;
 }
@@ -360,8 +363,11 @@ export interface TenantLicenseKeyItem {
   id: string;
   keyPrefix: string;
   label?: string | null;
+  targetTenantType: "STANDARD" | "PARTNER";
   planCode: string;
   maxEmployees: number;
+  partnerMaxSubTenants?: number | null;
+  partnerMaxSeatPool?: number | null;
   durationDays: number;
   status: "AVAILABLE" | "REDEEMED" | "REVOKED" | "EXPIRED";
   redeemedByOrgId?: string | null;
@@ -376,6 +382,7 @@ export interface SubTenantSummary {
   id: string;
   name: string;
   slug: string;
+  tenantType?: "PLATFORM_OWNER" | "PARTNER" | "STANDARD";
   planCode: string;
   maxEmployees: number;
   licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";

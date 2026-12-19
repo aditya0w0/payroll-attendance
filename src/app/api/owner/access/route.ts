@@ -52,6 +52,7 @@ export async function GET(req: Request) {
       permissions: access.permissions,
       branchIds: access.branchIds,
       isOwner: access.isOwner,
+      isPlatformOwner: access.isPlatformOwner,
       tenantType: access.tenantType,
       licenseStatus: access.licenseStatus,
       partnerStatus: access.partnerStatus,

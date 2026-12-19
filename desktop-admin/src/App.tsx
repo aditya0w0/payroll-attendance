@@ -73,7 +73,6 @@ function WorkspaceRouter() {
   const { booting, user } = useAuth();
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
-  const entries = useNavEntries();
 
   const [activeSection, setActiveSection] = useState<NavSectionId>("overview");
   const [visitedSections, setVisitedSections] = useState<Set<NavSectionId>>(
@@ -87,6 +86,7 @@ function WorkspaceRouter() {
   const [officeSubtitle, setOfficeSubtitle] = useState<string | undefined>(undefined);
   const [navBadges, setNavBadges] = useState<Partial<Record<NavSectionId, number>>>({});
   const [adminAccess, setAdminAccess] = useState<AdminAccessInfo | null>(null);
+  const entries = useNavEntries(adminAccess);
   const cachedOfficeCfgRef = useRef<OfficeConfig | null>(null);
   const activeSectionRef = useRef<NavSectionId>(activeSection);
   activeSectionRef.current = activeSection;
@@ -350,6 +350,7 @@ function WorkspaceRouter() {
         onRefresh={triggerActiveRefresh}
         badges={navBadges}
         officeSubtitle={officeSubtitle}
+        access={adminAccess}
       >
         <Suspense fallback={<ViewFallback />}>
           {visitedSections.has("overview") && (

@@ -64,8 +64,7 @@ export class LicenseError extends Error {
 }
 
 /**
- * Atomically activates a Partner License code for an organization owner.
- * Prevents double-activation across concurrent requests via conditional updateMany + advisory lock.
+ * Atomically activates a Partner License code for an organization owner (optional upgrade path).
  */
 export async function activatePartnerLicenseAtomic(params: {
   organizationId: string;
@@ -158,16 +157,14 @@ export async function activatePartnerLicenseAtomic(params: {
 }
 
 /**
- * Shared atomic redemption service for BOTH:
- *  1) Self-service customer key redemption (`/api/auth/activate-license`)
- *  2) Partner-provisioned sub-tenant onboarding (`/api/owner/partner/sub-tenants`)
+ * Unified atomic redemption service used by ALL 3 activation flows:
+ *  1) AiraPay Admin Desktop Google activation (`/api/auth/auth0/activate`)
+ *  2) Web self-service redemption (`/api/auth/activate-license`)
+ *  3) Direct sub-tenant provisioning from Desktop Key License tab (`/api/owner/partner/sub-tenants`)
  *
- * Enforces:
- *  - Partner license ACTIVE & not expired
- *  - Key AVAILABLE & not expired/revoked
- *  - Single-use claim via conditional `updateMany`
- *  - Atomic sub-tenant count & seat pool checks under advisory lock
- *  - Zero operational data exposure back to partner
+ * Supports BOTH:
+ *  - Keys issued directly by Platform Owner (Buyer — unlimited quota, can mint STANDARD or PARTNER workspaces)
+ *  - Keys issued by a Partner Reseller (bounded by PartnerLicense sub-tenant + seat pool quota, STANDARD only)
  */
 export async function redeemTenantLicenseKeyAtomic(params: {
   licenseKey: string;
@@ -176,8 +173,9 @@ export async function redeemTenantLicenseKeyAtomic(params: {
   ownerName?: string;
   passwordHash?: string;
   timezone?: string;
-  mode: "SELF_SERVICE" | "PARTNER_PROVISIONED";
-  expectedPartnerLicenseId?: string;
+  mode: "SELF_SERVICE" | "PARTNER_PROVISIONED" | "DESKTOP_GOOGLE";
+  expectedIssuerOrgId?: string;
+  expectedPartnerLicenseId?: string | null;
   actorUserId?: string | null;
   actorName?: string;
   ipAddress?: string | null;
@@ -198,7 +196,6 @@ export async function redeemTenantLicenseKeyAtomic(params: {
   }
 
   return prisma.$transaction(async (tx) => {
-    // 1. Fetch key first to obtain partnerLicenseId for ordered lock acquisition (prevents deadlocks)
     const lookupKey = await tx.tenantLicenseKey.findUnique({
       where: { keyHash },
       include: { partnerLicense: true },
@@ -209,6 +206,13 @@ export async function redeemTenantLicenseKeyAtomic(params: {
     }
 
     if (
+      params.expectedIssuerOrgId &&
+      lookupKey.issuerOrgId &&
+      lookupKey.issuerOrgId !== params.expectedIssuerOrgId
+    ) {
+      throw new LicenseError("License key does not belong to your account", 403);
+    }
+    if (
       params.expectedPartnerLicenseId &&
       lookupKey.partnerLicenseId !== params.expectedPartnerLicenseId
     ) {
@@ -216,11 +220,13 @@ export async function redeemTenantLicenseKeyAtomic(params: {
     }
 
     if (typeof tx.$executeRaw === "function") {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`partner_quota:${lookupKey.partnerLicenseId}`}))`;
+      const lockScope = lookupKey.partnerLicenseId
+        ? `partner_quota:${lookupKey.partnerLicenseId}`
+        : `issuer_quota:${lookupKey.issuerOrgId ?? "platform"}`;
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${lockScope}))`;
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`license_key:${lookupKey.id}`}))`;
     }
 
-    // Re-read inside lock
     const key = await tx.tenantLicenseKey.findUnique({
       where: { id: lookupKey.id },
       include: { partnerLicense: true },
@@ -235,19 +241,23 @@ export async function redeemTenantLicenseKeyAtomic(params: {
     }
 
     const partner = key.partnerLicense;
-    if (!partner || partner.status !== "ACTIVE" || !partner.organizationId) {
-      throw new LicenseError("Issuing partner license is not active", 403);
-    }
-    if (partner.expiresAt && partner.expiresAt.getTime() < Date.now()) {
-      throw new LicenseError("Issuing partner license has expired", 403);
-    }
+    const isPartnerIssued = Boolean(key.partnerLicenseId);
+    let parentOrgId: string | null = key.issuerOrgId ?? null;
 
-    // Check atomic quota on partner license (sub-tenants + seat pool)
-    if (partner.usedSubTenants + 1 > partner.maxSubTenants) {
-      throw new LicenseError("Partner sub-tenant quota reached", 409);
-    }
-    if (partner.allocatedSeats + key.maxEmployees > partner.maxSeatPool) {
-      throw new LicenseError("Partner seat pool quota exceeded", 409);
+    if (isPartnerIssued) {
+      if (!partner || partner.status !== "ACTIVE" || !partner.organizationId) {
+        throw new LicenseError("Issuing partner license is not active", 403);
+      }
+      if (partner.expiresAt && partner.expiresAt.getTime() < Date.now()) {
+        throw new LicenseError("Issuing partner license has expired", 403);
+      }
+      if (partner.usedSubTenants + 1 > partner.maxSubTenants) {
+        throw new LicenseError("Partner sub-tenant quota reached", 409);
+      }
+      if (partner.allocatedSeats + key.maxEmployees > partner.maxSeatPool) {
+        throw new LicenseError("Partner seat pool quota exceeded", 409);
+      }
+      parentOrgId = partner.organizationId;
     }
 
     const existingUser = await tx.user.findUnique({
@@ -258,7 +268,6 @@ export async function redeemTenantLicenseKeyAtomic(params: {
       throw new LicenseError("An account with this email already exists", 409);
     }
 
-    // Atomic single-use claim on key
     const now = new Date();
     const claimResult = await tx.tenantLicenseKey.updateMany({
       where: {
@@ -275,48 +284,72 @@ export async function redeemTenantLicenseKeyAtomic(params: {
       throw new LicenseError("License key has already been redeemed", 409);
     }
 
-    // Atomic increment of partner quota
-    const quotaUpdate = await tx.partnerLicense.updateMany({
-      where: {
-        id: partner.id,
-        status: "ACTIVE",
-        usedSubTenants: { lt: partner.maxSubTenants },
-        allocatedSeats: { lte: partner.maxSeatPool - key.maxEmployees },
-      },
-      data: {
-        usedSubTenants: { increment: 1 },
-        allocatedSeats: { increment: key.maxEmployees },
-      },
-    });
-    if (quotaUpdate.count !== 1) {
-      throw new LicenseError("Partner quota limit reached concurrently", 409);
+    if (isPartnerIssued && partner) {
+      const quotaUpdate = await tx.partnerLicense.updateMany({
+        where: {
+          id: partner.id,
+          status: "ACTIVE",
+          usedSubTenants: { lt: partner.maxSubTenants },
+          allocatedSeats: { lte: partner.maxSeatPool - key.maxEmployees },
+        },
+        data: {
+          usedSubTenants: { increment: 1 },
+          allocatedSeats: { increment: key.maxEmployees },
+        },
+      });
+      if (quotaUpdate.count !== 1) {
+        throw new LicenseError("Partner quota limit reached concurrently", 409);
+      }
     }
 
-    // Provision sub-tenant organization
-    const licenseExpiresAt = new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000);
+    const licenseExpiresAt =
+      key.durationDays > 0
+        ? new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000)
+        : null; // 0 = lifetime
+
+    // Only Platform-Owner-issued keys may create a PARTNER reseller workspace
+    const targetTenantType: "STANDARD" | "PARTNER" =
+      !isPartnerIssued && key.targetTenantType === "PARTNER" ? "PARTNER" : "STANDARD";
+
     const org = await tx.organization.create({
       data: {
         name: businessName,
         slug: slugifyOrgName(businessName),
         joinCode: generateJoinCode(businessName),
         timezone: params.timezone || "Asia/Jakarta",
-        tenantType: "STANDARD",
+        tenantType: targetTenantType,
         planCode: key.planCode,
         maxEmployees: key.maxEmployees,
         licenseStatus: "ACTIVE",
         licenseExpiresAt,
-        parentPartnerOrgId: partner.organizationId,
-        partnerLicenseId: partner.id,
+        parentPartnerOrgId: parentOrgId,
+        partnerLicenseId: key.partnerLicenseId ?? null,
       },
     });
 
-    // Attach redeemedByOrgId back onto key
+    // If this key grants Reseller/Partner rights, automatically activate their PartnerLicense!
+    if (targetTenantType === "PARTNER") {
+      const pCode = generatePartnerActivationCode();
+      await tx.partnerLicense.create({
+        data: {
+          organizationId: org.id,
+          activationCodeHash: pCode.hash,
+          codePrefix: pCode.prefix,
+          status: "ACTIVE",
+          maxSubTenants: Math.max(1, key.partnerMaxSubTenants ?? 10),
+          maxSeatPool: Math.max(1, key.partnerMaxSeatPool ?? 250),
+          expiresAt: licenseExpiresAt,
+          activatedAt: now,
+          notes: key.label || `Reseller provisioned from ${key.keyPrefix}`,
+        },
+      });
+    }
+
     await tx.tenantLicenseKey.update({
       where: { id: key.id },
       data: { redeemedByOrgId: org.id },
     });
 
-    // Provision default owner user + branch + defaults
     const baseUsername = email
       .split("@")[0]
       .replace(/[^a-z0-9_]/gi, "_")
@@ -385,30 +418,33 @@ export async function redeemTenantLicenseKeyAtomic(params: {
       },
     });
 
-    // Audit in the partner's chain (without leaking sub-tenant PII beyond org id/prefix)
-    await recordTransactionalAuditLog(tx, {
-      organizationId: partner.organizationId,
-      actorId: params.actorUserId ?? null,
-      actorRole: params.mode === "PARTNER_PROVISIONED" ? "OWNER" : "SYSTEM",
-      actorName: params.actorName || (params.mode === "PARTNER_PROVISIONED" ? "Partner" : "Self-Service"),
-      action:
-        params.mode === "PARTNER_PROVISIONED"
-          ? "PARTNER_SUB_TENANT_PROVISIONED"
-          : "LICENSE_KEY_REDEEMED",
-      targetEntity: "TENANT_LICENSE_KEY",
-      targetId: key.id,
-      newValues: {
-        keyPrefix: key.keyPrefix,
-        subTenantOrgId: org.id,
-        planCode: key.planCode,
-        maxEmployees: key.maxEmployees,
-        mode: params.mode,
-      },
-      ipAddress: params.ipAddress,
-      userAgent: params.userAgent,
-    });
+    if (parentOrgId) {
+      await recordTransactionalAuditLog(tx, {
+        organizationId: parentOrgId,
+        actorId: params.actorUserId ?? null,
+        actorRole: params.mode === "PARTNER_PROVISIONED" ? "OWNER" : "SYSTEM",
+        actorName:
+          params.actorName ||
+          (params.mode === "PARTNER_PROVISIONED" ? "Issuer" : "Self-Service"),
+        action:
+          params.mode === "PARTNER_PROVISIONED"
+            ? "PARTNER_SUB_TENANT_PROVISIONED"
+            : "LICENSE_KEY_REDEEMED",
+        targetEntity: "TENANT_LICENSE_KEY",
+        targetId: key.id,
+        newValues: {
+          keyPrefix: key.keyPrefix,
+          subTenantOrgId: org.id,
+          targetTenantType,
+          planCode: key.planCode,
+          maxEmployees: key.maxEmployees,
+          mode: params.mode,
+        },
+        ipAddress: params.ipAddress,
+        userAgent: params.userAgent,
+      });
+    }
 
-    // Audit in the new sub-tenant's own isolated chain
     await recordTransactionalAuditLog(tx, {
       organizationId: org.id,
       actorId: ownerUser.id,
@@ -418,9 +454,10 @@ export async function redeemTenantLicenseKeyAtomic(params: {
       targetEntity: "ORGANIZATION",
       targetId: org.id,
       newValues: {
+        targetTenantType,
         planCode: key.planCode,
         maxEmployees: key.maxEmployees,
-        licenseExpiresAt: licenseExpiresAt.toISOString(),
+        licenseExpiresAt: licenseExpiresAt?.toISOString() ?? "LIFETIME",
         mode: params.mode,
       },
       ipAddress: params.ipAddress,
@@ -433,6 +470,7 @@ export async function redeemTenantLicenseKeyAtomic(params: {
         name: org.name,
         slug: org.slug,
         joinCode: org.joinCode,
+        tenantType: org.tenantType,
         planCode: org.planCode,
         maxEmployees: org.maxEmployees,
         licenseStatus: org.licenseStatus,

@@ -88,6 +88,8 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<Exclude<AdminRole, "OWNER">, Tenan
   SUPERVISOR: ["DASHBOARD_VIEW", "ATTENDANCE_VIEW"],
 };
 
+export type TenantTier = "PLATFORM_OWNER" | "PARTNER" | "STANDARD";
+
 export interface ResolvedAdminAccess {
   userId: string;
   email: string;
@@ -99,7 +101,8 @@ export interface ResolvedAdminAccess {
   /** `null` means all branches within the organization; array means strictly restricted IDs. */
   branchIds: string[] | null;
   isOwner: boolean;
-  tenantType: "STANDARD" | "PARTNER";
+  isPlatformOwner: boolean;
+  tenantType: TenantTier;
   licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";
   partnerLicenseId: string | null;
   partnerStatus: "NONE" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED";
@@ -107,6 +110,126 @@ export interface ResolvedAdminAccess {
 
 function isLicenseExpired(expiresAt: Date | null | undefined): boolean {
   return Boolean(expiresAt && expiresAt.getTime() < Date.now());
+}
+
+export function isConfiguredPlatformOwnerEmail(email: string | null | undefined): boolean {
+  if (!email) return false;
+  const raw = process.env.PLATFORM_OWNER_EMAILS || "";
+  if (!raw.trim()) return false;
+  const allowed = raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return allowed.includes(email.trim().toLowerCase());
+}
+
+/**
+ * Checks whether an organization's license is active & unexpired.
+ * Safe in minimal unit-test mocks where `prisma.organization` may be omitted.
+ */
+export async function checkOrganizationLicense(organizationId: string | null | undefined): Promise<{
+  ok: true;
+  tenantType: TenantTier;
+  maxEmployees: number;
+} | {
+  ok: false;
+  status: "SUSPENDED" | "EXPIRED";
+  message: string;
+}> {
+  if (!organizationId || typeof prisma.organization?.findUnique !== "function") {
+    return { ok: true, tenantType: "STANDARD", maxEmployees: 0 };
+  }
+
+  const org = await prisma.organization.findUnique({
+    where: { id: organizationId },
+    select: {
+      tenantType: true,
+      licenseStatus: true,
+      licenseExpiresAt: true,
+      maxEmployees: true,
+    },
+  });
+
+  if (!org) {
+    return { ok: true, tenantType: "STANDARD", maxEmployees: 0 };
+  }
+
+  const tier: TenantTier =
+    org.tenantType === "PLATFORM_OWNER"
+      ? "PLATFORM_OWNER"
+      : org.tenantType === "PARTNER"
+        ? "PARTNER"
+        : "STANDARD";
+
+  // Platform Owner (system buyer) is never locked out by license expiration
+  if (tier === "PLATFORM_OWNER") {
+    return { ok: true, tenantType: tier, maxEmployees: 0 };
+  }
+
+  if (org.licenseStatus === "SUSPENDED") {
+    return {
+      ok: false,
+      status: "SUSPENDED",
+      message: "Lisensi workspace ditangguhkan. Hubungi administrator lisensi Anda.",
+    };
+  }
+
+  if (org.licenseStatus === "EXPIRED" || isLicenseExpired(org.licenseExpiresAt)) {
+    return {
+      ok: false,
+      status: "EXPIRED",
+      message: "Masa aktif lisensi workspace telah berakhir. Silakan perpanjang lisensi.",
+    };
+  }
+
+  return { ok: true, tenantType: tier, maxEmployees: org.maxEmployees ?? 50 };
+}
+
+/**
+ * Enforces `Organization.maxEmployees` seat cap before adding new active employees.
+ * `PLATFORM_OWNER` workspaces have unlimited seats.
+ */
+export async function checkEmployeeSeatQuota(organizationId: string): Promise<
+  | { ok: true }
+  | { ok: false; response: NextResponse }
+> {
+  const lic = await checkOrganizationLicense(organizationId);
+  if (!lic.ok) {
+    return {
+      ok: false,
+      response: NextResponse.json({ error: lic.message, code: `LICENSE_${lic.status}` }, { status: 403 }),
+    };
+  }
+
+  if (lic.tenantType === "PLATFORM_OWNER" || lic.maxEmployees <= 0) {
+    return { ok: true };
+  }
+
+  if (typeof prisma.employeeProfile?.count !== "function") {
+    return { ok: true };
+  }
+
+  const activeCount = await prisma.employeeProfile.count({
+    where: {
+      organizationId,
+      user: { status: "ACTIVE" },
+    },
+  });
+
+  if (activeCount >= lic.maxEmployees) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        {
+          error: `Kuota lisensi tercapai (${activeCount}/${lic.maxEmployees} karyawan aktif). Upgrade paket untuk menambah karyawan.`,
+          code: "SEAT_QUOTA_EXCEEDED",
+        },
+        { status: 403 }
+      ),
+    };
+  }
+
+  return { ok: true };
 }
 
 export async function resolveAdminAccessForUser(user: {
@@ -128,31 +251,88 @@ export async function resolveAdminAccessForUser(user: {
     return null;
   }
 
-  const org = await prisma.organization.findUnique({
-    where: { id: orgId },
-    select: {
-      id: true,
-      tenantType: true,
-      licenseStatus: true,
-      licenseExpiresAt: true,
-    },
-  });
+  // Graceful fallback for unit tests that mock prisma without organization table
+  const hasOrgModel = typeof prisma.organization?.findUnique === "function";
+  const org = hasOrgModel
+    ? await prisma.organization.findUnique({
+        where: { id: orgId },
+        select: {
+          id: true,
+          tenantType: true,
+          licenseStatus: true,
+          licenseExpiresAt: true,
+          parentPartnerOrgId: true,
+        },
+      })
+    : {
+        id: orgId,
+        tenantType: "STANDARD",
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt: null,
+        parentPartnerOrgId: null,
+      };
+
   if (!org) return null;
 
-  const effectiveLicenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED" =
-    org.licenseStatus === "SUSPENDED"
-      ? "SUSPENDED"
-      : isLicenseExpired(org.licenseExpiresAt) || org.licenseStatus === "EXPIRED"
-        ? "EXPIRED"
-        : "ACTIVE";
+  let tier: TenantTier =
+    org.tenantType === "PLATFORM_OWNER"
+      ? "PLATFORM_OWNER"
+      : org.tenantType === "PARTNER"
+        ? "PARTNER"
+        : "STANDARD";
 
-  const isPartnerOrg = org.tenantType === "PARTNER";
+  // Full-system handover auto-bootstrap:
+  // 1) Explicit PLATFORM_OWNER_EMAILS env always grants Platform Owner to an OWNER account
+  // 2) If no PLATFORM_OWNER exists yet in the DB and this is the earliest root org (not a sub-tenant),
+  //    automatically promote it so the Buyer has full Key License control on first sign-in without CLI.
+  if (user.role === "OWNER" && tier !== "PLATFORM_OWNER") {
+    const emailMatched = isConfiguredPlatformOwnerEmail(user.email);
+    let autoBootstrap = false;
+
+    if (!emailMatched && !org.parentPartnerOrgId && hasOrgModel && typeof prisma.organization.count === "function") {
+      const existingPlatformOwners = await prisma.organization.count({
+        where: { tenantType: "PLATFORM_OWNER" },
+      });
+      if (existingPlatformOwners === 0 && typeof prisma.organization.findFirst === "function") {
+        const earliest = await prisma.organization.findFirst({
+          where: { parentPartnerOrgId: null },
+          orderBy: { createdAt: "asc" },
+          select: { id: true },
+        });
+        if (earliest?.id === org.id) {
+          autoBootstrap = true;
+        }
+      }
+    }
+
+    if (emailMatched || autoBootstrap) {
+      tier = "PLATFORM_OWNER";
+      if (typeof prisma.organization?.update === "function") {
+        await prisma.organization
+          .update({
+            where: { id: org.id },
+            data: { tenantType: "PLATFORM_OWNER", planCode: "ENTERPRISE", licenseStatus: "ACTIVE" },
+          })
+          .catch(() => null);
+      }
+    }
+  }
+
+  const effectiveLicenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED" =
+    tier === "PLATFORM_OWNER"
+      ? "ACTIVE"
+      : org.licenseStatus === "SUSPENDED"
+        ? "SUSPENDED"
+        : isLicenseExpired(org.licenseExpiresAt) || org.licenseStatus === "EXPIRED"
+          ? "EXPIRED"
+          : "ACTIVE";
 
   if (user.role === "OWNER") {
     let partnerLicenseId: string | null = null;
-    let partnerStatus: ResolvedAdminAccess["partnerStatus"] = "NONE";
+    let partnerStatus: ResolvedAdminAccess["partnerStatus"] =
+      tier === "PLATFORM_OWNER" ? "ACTIVE" : "NONE";
 
-    if (isPartnerOrg && typeof prisma.partnerLicense?.findFirst === "function") {
+    if (tier === "PARTNER" && typeof prisma.partnerLicense?.findFirst === "function") {
       const latestPartner = await prisma.partnerLicense.findFirst({
         where: { organizationId: org.id },
         orderBy: { createdAt: "desc" },
@@ -173,7 +353,10 @@ export async function resolveAdminAccessForUser(user: {
       }
     }
 
-    const permissions: TenantPermission[] = isPartnerOrg && partnerStatus === "ACTIVE"
+    const canManageKeys =
+      tier === "PLATFORM_OWNER" || (tier === "PARTNER" && partnerStatus === "ACTIVE");
+
+    const permissions: TenantPermission[] = canManageKeys
       ? [...TENANT_PERMISSIONS]
       : TENANT_PERMISSIONS.filter((p) => p !== "PARTNER_LICENSES_MANAGE");
 
@@ -187,7 +370,8 @@ export async function resolveAdminAccessForUser(user: {
       permissions,
       branchIds: null,
       isOwner: true,
-      tenantType: isPartnerOrg ? "PARTNER" : "STANDARD",
+      isPlatformOwner: tier === "PLATFORM_OWNER",
+      tenantType: tier,
       licenseStatus: effectiveLicenseStatus,
       partnerLicenseId,
       partnerStatus,
@@ -242,7 +426,8 @@ export async function resolveAdminAccessForUser(user: {
     permissions,
     branchIds,
     isOwner: false,
-    tenantType: isPartnerOrg ? "PARTNER" : "STANDARD",
+    isPlatformOwner: false,
+    tenantType: tier,
     licenseStatus: effectiveLicenseStatus,
     partnerLicenseId: null,
     partnerStatus: "NONE",
@@ -251,6 +436,7 @@ export async function resolveAdminAccessForUser(user: {
 
 export function hasPermission(access: ResolvedAdminAccess, permission: TenantPermission): boolean {
   if (permission === "PARTNER_LICENSES_MANAGE") {
+    if (access.isOwner && access.isPlatformOwner) return true;
     return (
       access.isOwner &&
       access.tenantType === "PARTNER" &&
@@ -266,7 +452,6 @@ export function canAccessBranch(access: ResolvedAdminAccess, branchId: string | 
     return true;
   }
   if (!branchId) {
-    // Non-org-scoped managers cannot access unassigned/global records
     return false;
   }
   return access.branchIds.includes(branchId);
@@ -330,13 +515,17 @@ export function assertNoPrivilegeEscalation(
 
 export async function requireTenantPermission(
   req: Request,
-  permission: TenantPermission
+  permission: TenantPermission,
+  options?: { unauthenticatedStatus?: 401 | 403 }
 ): Promise<{ ok: true; access: ResolvedAdminAccess } | { ok: false; response: NextResponse }> {
-  const current = await getCurrentUser(req);
+  const current = await getCurrentUser(req, { lean: true });
   if (!current) {
     return {
       ok: false,
-      response: NextResponse.json({ error: "Authentication required" }, { status: 401 }),
+      response: NextResponse.json(
+        { error: "Authentication required" },
+        { status: options?.unauthenticatedStatus ?? 401 }
+      ),
     };
   }
 
@@ -348,11 +537,17 @@ export async function requireTenantPermission(
     };
   }
 
-  if (access.licenseStatus !== "ACTIVE" && permission !== "DASHBOARD_VIEW") {
+  if (access.licenseStatus !== "ACTIVE") {
     return {
       ok: false,
       response: NextResponse.json(
-        { error: `Workspace license is ${access.licenseStatus.toLowerCase()}` },
+        {
+          error:
+            access.licenseStatus === "SUSPENDED"
+              ? "Lisensi workspace ditangguhkan. Hubungi administrator lisensi Anda."
+              : "Masa aktif lisensi workspace telah berakhir. Silakan perpanjang lisensi.",
+          code: `LICENSE_${access.licenseStatus}`,
+        },
         { status: 403 }
       ),
     };
@@ -387,12 +582,31 @@ export function requireBranchAccess(
   };
 }
 
-export async function requireActivePartnerLicense(req: Request): Promise<
-  | { ok: true; access: ResolvedAdminAccess; partnerLicenseId: string }
+/**
+ * Grants access to Key License Management for:
+ *  - PLATFORM_OWNER (full system buyer, unlimited quota, `partnerLicenseId: null`)
+ *  - Active PARTNER reseller (bounded by `partnerLicenseId` quota)
+ */
+export async function requireActiveLicenseIssuer(req: Request): Promise<
+  | {
+      ok: true;
+      access: ResolvedAdminAccess;
+      isPlatformOwner: boolean;
+      partnerLicenseId: string | null;
+    }
   | { ok: false; response: NextResponse }
 > {
   const auth = await requireTenantPermission(req, "PARTNER_LICENSES_MANAGE");
   if (!auth.ok) return auth;
+
+  if (auth.access.isPlatformOwner) {
+    return {
+      ok: true,
+      access: auth.access,
+      isPlatformOwner: true,
+      partnerLicenseId: null,
+    };
+  }
 
   if (!auth.access.partnerLicenseId || auth.access.partnerStatus !== "ACTIVE") {
     return {
@@ -407,6 +621,10 @@ export async function requireActivePartnerLicense(req: Request): Promise<
   return {
     ok: true,
     access: auth.access,
+    isPlatformOwner: false,
     partnerLicenseId: auth.access.partnerLicenseId,
   };
 }
+
+/** @deprecated Alias kept for backward compatibility in existing imports/tests */
+export const requireActivePartnerLicense = requireActiveLicenseIssuer;

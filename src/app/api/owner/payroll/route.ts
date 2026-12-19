@@ -1,18 +1,21 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { getJakartaDateString } from "@/lib/timezone";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireTenantPermission } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "PAYROLL_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   const { searchParams } = new URL(req.url);
   const [defaultYearStr, defaultMonthStr] = getJakartaDateString(new Date()).split("-");
@@ -25,7 +28,7 @@ export async function GET(req: NextRequest) {
 
   const monthStr = `${year}-${String(month).padStart(2, "0")}`;
 
-  const orgId = await requireOwnerOrgId(current.user);
+  const orgId = access.organizationId;
 
   // Check if period exists (DRAFT with adjustments or FINALIZED snapshot)
   const existingPeriod = await prisma.payrollPeriod.findFirst({
@@ -185,10 +188,14 @@ export async function GET(req: NextRequest) {
 
 // Finalize Payroll Period
 export async function POST(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "PAYROLL_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
+  const current = {
+    user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
+  };
 
   try {
     const body = await req.json().catch(() => null);
@@ -207,7 +214,7 @@ export async function POST(req: NextRequest) {
     const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59));
     const now = new Date();
 
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = access.organizationId;
 
     // Immutability Guard: Prevent overwriting an already FINALIZED payroll period
     const existingPeriod = await prisma.payrollPeriod.findFirst({

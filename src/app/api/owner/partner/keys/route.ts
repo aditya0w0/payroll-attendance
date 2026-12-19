@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { requireActivePartnerLicense } from "@/lib/rbac";
+import { requireActiveLicenseIssuer } from "@/lib/rbac";
 import { generateTenantLicenseKeyCode } from "@/lib/licensing";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
@@ -10,25 +10,35 @@ export const dynamic = "force-dynamic";
 
 const createKeySchema = z.object({
   label: z.string().trim().max(80).optional(),
+  targetTenantType: z.enum(["STANDARD", "PARTNER"]).default("STANDARD"),
   planCode: z.enum(["STARTER", "STANDARD", "PRO", "ENTERPRISE"]).default("STANDARD"),
-  maxEmployees: z.number().int().min(1).max(1000).default(25),
-  durationDays: z.number().int().min(7).max(3650).default(365),
+  maxEmployees: z.number().int().min(1).max(10000).default(25),
+  partnerMaxSubTenants: z.number().int().min(1).max(10000).optional(),
+  partnerMaxSeatPool: z.number().int().min(1).max(500000).optional(),
+  durationDays: z.number().int().min(0).max(3650).default(365), // 0 = lifetime
   keyExpiresInDays: z.number().int().min(1).max(365).default(90),
 });
 
 export async function GET(req: Request) {
-  const auth = await requireActivePartnerLicense(req);
+  const auth = await requireActiveLicenseIssuer(req);
   if (!auth.ok) return auth.response;
 
+  const where = auth.isPlatformOwner
+    ? { issuerOrgId: auth.access.organizationId }
+    : { partnerLicenseId: auth.partnerLicenseId! };
+
   const keys = await prisma.tenantLicenseKey.findMany({
-    where: { partnerLicenseId: auth.partnerLicenseId },
+    where,
     orderBy: { createdAt: "desc" },
     select: {
       id: true,
       keyPrefix: true,
       label: true,
+      targetTenantType: true,
       planCode: true,
       maxEmployees: true,
+      partnerMaxSubTenants: true,
+      partnerMaxSeatPool: true,
       durationDays: true,
       status: true,
       redeemedByOrgId: true,
@@ -44,7 +54,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const auth = await requireActivePartnerLicense(req);
+  const auth = await requireActiveLicenseIssuer(req);
   if (!auth.ok) return auth.response;
 
   const body = await req.json().catch(() => null);
@@ -56,46 +66,61 @@ export async function POST(req: Request) {
     );
   }
 
-  const license = await prisma.partnerLicense.findUnique({
-    where: { id: auth.partnerLicenseId },
-    select: {
-      id: true,
-      maxSubTenants: true,
-      usedSubTenants: true,
-      maxSeatPool: true,
-      allocatedSeats: true,
-    },
-  });
-  if (!license) {
-    return NextResponse.json({ error: "Partner license not found" }, { status: 404 });
+  // Only Platform Owner (Buyer) may issue Reseller/Partner keys
+  if (parsed.data.targetTenantType === "PARTNER" && !auth.isPlatformOwner) {
+    return NextResponse.json(
+      { error: "Only the Platform Owner can issue Reseller/Partner license keys" },
+      { status: 403 }
+    );
   }
 
-  const availableSubTenants = license.maxSubTenants - license.usedSubTenants;
-  const availableSeats = license.maxSeatPool - license.allocatedSeats;
-  if (availableSubTenants <= 0) {
-    return NextResponse.json(
-      { error: "Partner sub-tenant quota is exhausted" },
-      { status: 409 }
-    );
-  }
-  if (parsed.data.maxEmployees > availableSeats) {
-    return NextResponse.json(
-      { error: `Only ${availableSeats} seats remain in your partner seat pool` },
-      { status: 409 }
-    );
+  if (!auth.isPlatformOwner) {
+    const license = await prisma.partnerLicense.findUnique({
+      where: { id: auth.partnerLicenseId! },
+      select: {
+        id: true,
+        maxSubTenants: true,
+        usedSubTenants: true,
+        maxSeatPool: true,
+        allocatedSeats: true,
+      },
+    });
+    if (!license) {
+      return NextResponse.json({ error: "Partner license not found" }, { status: 404 });
+    }
+
+    const availableSubTenants = license.maxSubTenants - license.usedSubTenants;
+    const availableSeats = license.maxSeatPool - license.allocatedSeats;
+    if (availableSubTenants <= 0) {
+      return NextResponse.json(
+        { error: "Partner sub-tenant quota is exhausted" },
+        { status: 409 }
+      );
+    }
+    if (parsed.data.maxEmployees > availableSeats) {
+      return NextResponse.json(
+        { error: `Only ${availableSeats} seats remain in your partner seat pool` },
+        { status: 409 }
+      );
+    }
   }
 
   const generated = generateTenantLicenseKeyCode();
   const expiresAt = new Date(Date.now() + parsed.data.keyExpiresInDays * 24 * 60 * 60 * 1000);
+  const isResellerKey = auth.isPlatformOwner && parsed.data.targetTenantType === "PARTNER";
 
   const created = await prisma.tenantLicenseKey.create({
     data: {
-      partnerLicenseId: auth.partnerLicenseId,
+      issuerOrgId: auth.access.organizationId,
+      partnerLicenseId: auth.isPlatformOwner ? null : auth.partnerLicenseId,
       keyHash: generated.hash,
       keyPrefix: generated.prefix,
       label: parsed.data.label || null,
+      targetTenantType: isResellerKey ? "PARTNER" : "STANDARD",
       planCode: parsed.data.planCode,
       maxEmployees: parsed.data.maxEmployees,
+      partnerMaxSubTenants: isResellerKey ? (parsed.data.partnerMaxSubTenants ?? 10) : null,
+      partnerMaxSeatPool: isResellerKey ? (parsed.data.partnerMaxSeatPool ?? 250) : null,
       durationDays: parsed.data.durationDays,
       status: "AVAILABLE",
       expiresAt,
@@ -104,8 +129,11 @@ export async function POST(req: Request) {
       id: true,
       keyPrefix: true,
       label: true,
+      targetTenantType: true,
       planCode: true,
       maxEmployees: true,
+      partnerMaxSubTenants: true,
+      partnerMaxSeatPool: true,
       durationDays: true,
       status: true,
       expiresAt: true,
@@ -123,6 +151,7 @@ export async function POST(req: Request) {
     targetId: created.id,
     newValues: {
       keyPrefix: created.keyPrefix,
+      targetTenantType: created.targetTenantType,
       planCode: created.planCode,
       maxEmployees: created.maxEmployees,
       durationDays: created.durationDays,
@@ -132,7 +161,6 @@ export async function POST(req: Request) {
     userAgent: req.headers.get("user-agent"),
   });
 
-  // Plaintext key returned ONCE upon generation; only SHA-256 hash is stored in DB.
   return NextResponse.json(
     {
       key: created,

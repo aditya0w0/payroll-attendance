@@ -16,6 +16,7 @@ import { recordAuditLog, recordTransactionalAuditLog } from "@/lib/audit";
 import { calculateHaversineDistance } from "@/lib/geo";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 import { normalizeBssid, normalizeIpEntry, parseBssidList, parseIpList } from "@/lib/wifi-bssid";
+import { checkOrganizationLicense } from "@/lib/rbac";
 
 const scanPayloadSchema = z
   .object({
@@ -82,6 +83,14 @@ export async function handleAttendanceScan(req: Request) {
     if (user.role !== "EMPLOYEE" || !user.employeeProfile) {
       return NextResponse.json(
         { error: "Hanya karyawan terdaftar yang dapat melakukan presensi.", code: "EMPLOYEE_ONLY" },
+        { status: 403 }
+      );
+    }
+
+    const licenseCheck = await checkOrganizationLicense(user.organizationId);
+    if (!licenseCheck.ok) {
+      return NextResponse.json(
+        { error: licenseCheck.message, code: `LICENSE_${licenseCheck.status}` },
         { status: 403 }
       );
     }

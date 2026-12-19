@@ -24,6 +24,8 @@ import { Badge } from "@/components/hig/Badge";
 import { formatShortcut, isMacOS } from "@/core/platform";
 import { subscribeNetworkHealth, type NetworkHealth } from "@/core/transport";
 
+import type { AdminAccessInfo } from "@/domain/models";
+
 export type NavSectionId =
   | "overview"
   | "qr"
@@ -44,18 +46,20 @@ export interface NavEntry {
   label: string;
   shortcut: string;
   icon: React.ReactNode;
+  requiredPermission?: string;
 }
 
-export function useNavEntries(): NavEntry[] {
+export function useNavEntries(access?: AdminAccessInfo | null): NavEntry[] {
   const { t } = usePreferences();
-  return useMemo(
-    () => [
+  return useMemo(() => {
+    const all: NavEntry[] = [
       {
         id: "overview",
         group: "operations",
         label: t.nav.overview,
         shortcut: formatShortcut("1"),
         icon: <LayoutDashboard className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "DASHBOARD_VIEW",
       },
       {
         id: "qr",
@@ -63,6 +67,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.qrTerminal,
         shortcut: formatShortcut("2"),
         icon: <QrCode className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "DASHBOARD_VIEW",
       },
       {
         id: "attendance",
@@ -70,6 +75,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.attendance,
         shortcut: formatShortcut("3"),
         icon: <ClipboardCheck className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "ATTENDANCE_VIEW",
       },
       {
         id: "employees",
@@ -77,6 +83,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.employees,
         shortcut: formatShortcut("4"),
         icon: <Users className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "EMPLOYEES_MANAGE",
       },
       {
         id: "shifts",
@@ -84,6 +91,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.shifts,
         shortcut: formatShortcut("5"),
         icon: <Clock className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "SHIFTS_MANAGE",
       },
       {
         id: "payroll",
@@ -91,6 +99,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.payroll,
         shortcut: formatShortcut("6"),
         icon: <Wallet className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "PAYROLL_VIEW",
       },
       {
         id: "office",
@@ -98,6 +107,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.office,
         shortcut: formatShortcut("7"),
         icon: <MapPin className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "OFFICE_MANAGE",
       },
       {
         id: "devices",
@@ -105,6 +115,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.devices,
         shortcut: formatShortcut("8"),
         icon: <Shield className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "DEVICES_MANAGE",
       },
       {
         id: "branches",
@@ -112,6 +123,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.branches,
         shortcut: formatShortcut("9"),
         icon: <Building2 className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "BRANCHES_MANAGE",
       },
       {
         id: "admins",
@@ -119,6 +131,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.admins,
         shortcut: "",
         icon: <UserCog className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "ADMINS_MANAGE",
       },
       {
         id: "licenses",
@@ -126,6 +139,7 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.licenses,
         shortcut: "",
         icon: <KeyRound className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "PARTNER_LICENSES_MANAGE",
       },
       {
         id: "franchise",
@@ -133,10 +147,20 @@ export function useNavEntries(): NavEntry[] {
         label: t.nav.franchise,
         shortcut: "",
         icon: <Network className="w-4 h-4 stroke-[1.75]" />,
+        requiredPermission: "FRANCHISE_MANAGE",
       },
-    ],
-    [t]
-  );
+    ];
+
+    if (!access) {
+      // Hide Key License until access resolves so STANDARD clients never see a flash of reseller tools
+      return all.filter((item) => item.id !== "licenses");
+    }
+
+    return all.filter((item) => {
+      if (!item.requiredPermission) return true;
+      return access.permissions.includes(item.requiredPermission);
+    });
+  }, [t, access]);
 }
 
 export function AppShell({
@@ -147,6 +171,7 @@ export function AppShell({
   onRefresh,
   badges,
   officeSubtitle,
+  access,
   children,
 }: {
   activeSection: NavSectionId;
@@ -156,6 +181,7 @@ export function AppShell({
   onRefresh: () => void;
   badges?: Partial<Record<NavSectionId, number>>;
   officeSubtitle?: string;
+  access?: AdminAccessInfo | null;
   children: React.ReactNode;
 }) {
   const { user, isNativeDesktop } = useAuth();
@@ -184,16 +210,18 @@ export function AppShell({
   }, []);
 
   const { t, locale } = usePreferences();
-  const entries = useNavEntries();
+  const entries = useNavEntries(access);
 
   const currentEntry = entries.find((e) => e.id === activeSection) ?? entries[0];
 
-  const groups: Array<{ key: "operations" | "workforce" | "security" | "organization"; title: string }> = [
-    { key: "operations", title: t.nav.groups.operations },
-    { key: "workforce", title: t.nav.groups.workforce },
-    { key: "security", title: t.nav.groups.security },
-    { key: "organization", title: t.nav.groups.organization },
-  ];
+  const groups = (
+    [
+      { key: "operations", title: t.nav.groups.operations },
+      { key: "workforce", title: t.nav.groups.workforce },
+      { key: "security", title: t.nav.groups.security },
+      { key: "organization", title: t.nav.groups.organization },
+    ] as Array<{ key: "operations" | "workforce" | "security" | "organization"; title: string }>
+  ).filter((g) => entries.some((e) => e.group === g.key));
 
   return (
     <div className="h-screen w-screen overflow-hidden flex bg-canvas text-ink">

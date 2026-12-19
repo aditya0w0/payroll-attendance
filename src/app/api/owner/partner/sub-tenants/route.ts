@@ -1,7 +1,7 @@
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { requireActivePartnerLicense } from "@/lib/rbac";
+import { requireActiveLicenseIssuer } from "@/lib/rbac";
 import { LicenseError, redeemTenantLicenseKeyAtomic } from "@/lib/licensing";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 
@@ -17,7 +17,7 @@ const provisionSchema = z.object({
 });
 
 export async function POST(req: Request) {
-  const auth = await requireActivePartnerLicense(req);
+  const auth = await requireActiveLicenseIssuer(req);
   if (!auth.ok) return auth.response;
 
   const body = await req.json().catch(() => null);
@@ -42,23 +42,27 @@ export async function POST(req: Request) {
       passwordHash,
       timezone: parsed.data.timezone,
       mode: "PARTNER_PROVISIONED",
-      expectedPartnerLicenseId: auth.partnerLicenseId,
+      expectedIssuerOrgId: auth.access.organizationId,
+      expectedPartnerLicenseId: auth.isPlatformOwner ? null : auth.partnerLicenseId,
       actorUserId: auth.access.userId,
       actorName: auth.access.username,
       ipAddress: extractTrustedClientIp(req),
       userAgent: req.headers.get("user-agent"),
     });
 
-    return NextResponse.json({
-      success: true,
-      subTenant: result.organization,
-      keyPrefix: result.keyPrefix,
-    }, { status: 201 });
+    return NextResponse.json(
+      {
+        success: true,
+        subTenant: result.organization,
+        keyPrefix: result.keyPrefix,
+      },
+      { status: 201 }
+    );
   } catch (err: any) {
     if (err instanceof LicenseError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    console.error("Partner sub-tenant provision error:", err);
+    console.error("Sub-tenant provision error:", err);
     return NextResponse.json({ error: "Failed to provision sub-tenant" }, { status: 500 });
   }
 }

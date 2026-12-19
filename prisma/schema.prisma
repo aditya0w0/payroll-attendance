@@ -17,7 +17,7 @@ model Organization {
   slug               String    @unique
   joinCode           String?   @unique
   timezone           String    @default("Asia/Jakarta")
-  tenantType         String    @default("STANDARD") // "STANDARD" | "PARTNER"
+  tenantType         String    @default("STANDARD") // "PLATFORM_OWNER" | "PARTNER" | "STANDARD"
   planCode           String    @default("STANDARD")
   maxEmployees       Int       @default(50)
   licenseStatus      String    @default("ACTIVE") // "ACTIVE" | "SUSPENDED" | "EXPIRED"
@@ -43,6 +43,7 @@ model Organization {
   branches             Branch[]
   adminAssignments     AdminRoleAssignment[]
   partnerLicenses      PartnerLicense[]       @relation("PartnerLicenseOwner")
+  issuedLicenseKeys    TenantLicenseKey[]     @relation("IssuedByOrg")
   redeemedLicenseKeys  TenantLicenseKey[]     @relation("RedeemedByOrg")
   ownedFranchises      FranchiseNetwork[]     @relation("FranchiseOwnerOrg")
   franchiseMemberships FranchiseMembership[]
@@ -133,26 +134,32 @@ model PartnerLicense {
 }
 
 model TenantLicenseKey {
-  id               String    @id @default(cuid())
-  partnerLicenseId String
-  keyHash          String    @unique
-  keyPrefix        String
-  label            String?
-  planCode         String    @default("STANDARD")
-  maxEmployees     Int       @default(25)
-  durationDays     Int       @default(365)
-  status           String    @default("AVAILABLE") // "AVAILABLE" | "REDEEMED" | "REVOKED" | "EXPIRED"
-  redeemedByOrgId  String?
-  redeemedByEmail  String?
-  redeemedAt       DateTime?
-  expiresAt        DateTime?
-  revokedAt        DateTime?
-  createdAt        DateTime  @default(now())
-  updatedAt        DateTime  @updatedAt
+  id                   String    @id @default(cuid())
+  issuerOrgId          String?
+  partnerLicenseId     String?
+  keyHash              String    @unique
+  keyPrefix            String
+  label                String?
+  targetTenantType     String    @default("STANDARD") // "STANDARD" | "PARTNER"
+  planCode             String    @default("STANDARD")
+  maxEmployees         Int       @default(25)
+  partnerMaxSubTenants Int?
+  partnerMaxSeatPool   Int?
+  durationDays         Int       @default(365) // 0 = lifetime
+  status               String    @default("AVAILABLE") // "AVAILABLE" | "REDEEMED" | "REVOKED" | "EXPIRED"
+  redeemedByOrgId      String?
+  redeemedByEmail      String?
+  redeemedAt           DateTime?
+  expiresAt            DateTime?
+  revokedAt            DateTime?
+  createdAt            DateTime  @default(now())
+  updatedAt            DateTime  @updatedAt
 
-  partnerLicense PartnerLicense @relation(fields: [partnerLicenseId], references: [id], onDelete: Cascade)
-  redeemedByOrg  Organization?  @relation("RedeemedByOrg", fields: [redeemedByOrgId], references: [id], onDelete: SetNull)
+  issuerOrg      Organization?   @relation("IssuedByOrg", fields: [issuerOrgId], references: [id], onDelete: SetNull)
+  partnerLicense PartnerLicense? @relation(fields: [partnerLicenseId], references: [id], onDelete: Cascade)
+  redeemedByOrg  Organization?   @relation("RedeemedByOrg", fields: [redeemedByOrgId], references: [id], onDelete: SetNull)
 
+  @@index([issuerOrgId, status])
   @@index([partnerLicenseId, status])
   @@index([redeemedByOrgId])
 }

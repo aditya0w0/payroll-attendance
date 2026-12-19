@@ -45,19 +45,20 @@ function statusTone(status: string): "green" | "orange" | "red" | "blue" | "neut
 
 export function LicenseKeysView({
   access,
-  onAccessChanged,
   refreshSignal,
 }: {
   access: AdminAccessInfo | null;
-  onAccessChanged: () => void;
+  onAccessChanged?: () => void;
   refreshSignal: number;
 }) {
   const { locale } = usePreferences();
   const { showToast } = useToast();
   const isId = locale === "id";
 
-  const isPartnerActive =
-    access?.isOwner && access.tenantType === "PARTNER" && access.partnerStatus === "ACTIVE";
+  const isPlatformOwner = Boolean(access?.isPlatformOwner);
+  const canIssue =
+    Boolean(access?.isOwner) &&
+    (isPlatformOwner || (access?.tenantType === "PARTNER" && access?.partnerStatus === "ACTIVE"));
 
   const [tab, setTab] = useState<"keys" | "tenants">("keys");
   const [loading, setLoading] = useState(false);
@@ -66,22 +67,21 @@ export function LicenseKeysView({
   const [keys, setKeys] = useState<TenantLicenseKeyItem[]>([]);
   const [subTenants, setSubTenants] = useState<SubTenantSummary[]>([]);
 
-  // Partner activation state (for STANDARD owner upgrading via Partner code)
-  const [activationCode, setActivationCode] = useState("");
-  const [activating, setActivating] = useState(false);
-
   // Generate Key Sheet state
   const [genOpen, setGenOpen] = useState(false);
+  const [genTargetType, setGenTargetType] = useState<"STANDARD" | "PARTNER">("STANDARD");
   const [genLabel, setGenLabel] = useState("");
   const [genPlan, setGenPlan] = useState<"STARTER" | "STANDARD" | "PRO" | "ENTERPRISE">("STANDARD");
   const [genSeats, setGenSeats] = useState("25");
+  const [genPartnerMaxTenants, setGenPartnerMaxTenants] = useState("10");
+  const [genPartnerMaxSeats, setGenPartnerMaxSeats] = useState("250");
   const [genDuration, setGenDuration] = useState("365");
   const [genExpiry, setGenExpiry] = useState("90");
   const [generating, setGenerating] = useState(false);
   const [newlyCreatedKey, setNewlyCreatedKey] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
 
-  // Provision Sub-tenant Sheet state
+  // Direct Provision Sub-tenant Sheet state
   const [provOpen, setProvOpen] = useState(false);
   const [provKey, setProvKey] = useState("");
   const [provBusiness, setProvBusiness] = useState("");
@@ -90,7 +90,7 @@ export function LicenseKeysView({
   const [provisioning, setProvisioning] = useState(false);
 
   const loadOverview = useCallback(async () => {
-    if (!isPartnerActive) return;
+    if (!canIssue) return;
     setLoading(true);
     setError(null);
     try {
@@ -103,41 +103,26 @@ export function LicenseKeysView({
     } finally {
       setLoading(false);
     }
-  }, [isPartnerActive, isId]);
+  }, [canIssue, isId]);
 
   useEffect(() => {
     void loadOverview();
   }, [loadOverview, refreshSignal]);
 
-  const handleActivate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!activationCode.trim()) return;
-    setActivating(true);
-    setError(null);
-    try {
-      await partnerLicenseService.activate(activationCode.trim().toUpperCase());
-      setActivationCode("");
-      showToast(
-        isId ? "Lisensi Partner Aktif" : "Partner License Activated",
-        "success"
-      );
-      onAccessChanged();
-    } catch (err: any) {
-      setError(err?.message || (isId ? "Kode aktivasi tidak valid." : "Invalid activation code."));
-    } finally {
-      setActivating(false);
-    }
-  };
-
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     setGenerating(true);
     try {
+      const isReseller = isPlatformOwner && genTargetType === "PARTNER";
+      const parsedDuration = parseInt(genDuration, 10);
       const res = await partnerLicenseService.generateKey({
         label: genLabel.trim() || undefined,
+        targetTenantType: isReseller ? "PARTNER" : "STANDARD",
         planCode: genPlan,
         maxEmployees: Math.max(1, parseInt(genSeats, 10) || 25),
-        durationDays: Math.max(7, parseInt(genDuration, 10) || 365),
+        partnerMaxSubTenants: isReseller ? Math.max(1, parseInt(genPartnerMaxTenants, 10) || 10) : undefined,
+        partnerMaxSeatPool: isReseller ? Math.max(1, parseInt(genPartnerMaxSeats, 10) || 250) : undefined,
+        durationDays: Number.isNaN(parsedDuration) ? 365 : Math.max(0, parsedDuration),
         keyExpiresInDays: Math.max(1, parseInt(genExpiry, 10) || 90),
       });
       setNewlyCreatedKey(res.plaintextKey);
@@ -206,66 +191,29 @@ export function LicenseKeysView({
     }
   };
 
-  // Standard workspace view: show workspace license status + Partner Activation form (Owner only)
-  if (!isPartnerActive) {
+  if (!canIssue) {
     return (
-      <div className="space-y-5 max-w-2xl">
-        <Card className="space-y-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center">
-                <ShieldCheck className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-[15px] font-semibold">
-                  {isId ? "Status Lisensi Workspace" : "Workspace License"}
-                </h2>
-                <p className="text-[12.5px] text-muted">
-                  {access?.planCode ?? "STANDARD"} · {isId ? "Kuota" : "Limit"}{" "}
-                  {access?.maxEmployees ?? 50} {isId ? "karyawan" : "seats"}
-                </p>
-              </div>
+      <Card className="max-w-xl space-y-3">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center">
+              <ShieldCheck className="w-5 h-5" />
             </div>
-            <Badge tone={statusTone(access?.licenseStatus ?? "ACTIVE")}>
-              {access?.licenseStatus ?? "ACTIVE"}
-            </Badge>
+            <div>
+              <h2 className="text-[15px] font-semibold">
+                {isId ? "Status Lisensi Workspace" : "Workspace License"}
+              </h2>
+              <p className="text-[12.5px] text-muted">
+                {access?.planCode ?? "STANDARD"} · {access?.maxEmployees ?? 50}{" "}
+                {isId ? "karyawan" : "seats"}
+              </p>
+            </div>
           </div>
-          {access?.licenseExpiresAt && (
-            <p className="text-[12px] text-muted">
-              {isId ? "Berlaku hingga" : "Expires"}{" "}
-              {new Date(access.licenseExpiresAt).toLocaleDateString(isId ? "id-ID" : "en-US", {
-                day: "numeric",
-                month: "short",
-                year: "numeric",
-              })}
-            </p>
-          )}
-        </Card>
-
-        {access?.isOwner && (
-          <Card className="space-y-4">
-            <div className="flex items-center gap-2.5">
-              <KeyRound className="w-4 h-4 text-accent" />
-              <h3 className="text-[14px] font-semibold">
-                {isId ? "Aktivasi Lisensi Partner" : "Activate Partner License"}
-              </h3>
-            </div>
-            {error && <ErrorBanner message={error} />}
-            <form onSubmit={handleActivate} className="flex flex-col sm:flex-row gap-3">
-              <Input
-                value={activationCode}
-                onChange={(e) => setActivationCode(e.target.value.toUpperCase())}
-                placeholder="PART-XXXX-XXXX-XXXX"
-                className="font-mono uppercase flex-1"
-                required
-              />
-              <Button type="submit" variant="primary" loading={activating}>
-                {isId ? "Aktifkan Partner" : "Activate"}
-              </Button>
-            </form>
-          </Card>
-        )}
-      </div>
+          <Badge tone={statusTone(access?.licenseStatus ?? "ACTIVE")}>
+            {access?.licenseStatus ?? "ACTIVE"}
+          </Badge>
+        </div>
+      </Card>
     );
   }
 
@@ -277,37 +225,45 @@ export function LicenseKeysView({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <Card padding="sm" className="space-y-1">
           <p className="text-[11.5px] font-medium text-muted uppercase tracking-wide">
-            {isId ? "Partner License" : "Partner License"}
+            {isId ? "Hak Lisensi" : "License Authority"}
           </p>
-          <div className="flex items-center justify-between">
-            <span className="font-mono text-[14px] font-semibold">
-              {partnerLicense?.codePrefix ?? "..."}
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[14px] font-semibold truncate">
+              {isPlatformOwner
+                ? isId
+                  ? "Pemegang Sistem Penuh"
+                  : "Full System Owner"
+                : partnerLicense?.codePrefix ?? "PARTNER"}
             </span>
-            <Badge tone={statusTone(partnerLicense?.status ?? "ACTIVE")}>
-              {partnerLicense?.status ?? "ACTIVE"}
+            <Badge tone="green">
+              {isPlatformOwner ? "UNLIMITED" : partnerLicense?.status ?? "ACTIVE"}
             </Badge>
           </div>
         </Card>
         <Card padding="sm" className="space-y-1">
           <p className="text-[11.5px] font-medium text-muted uppercase tracking-wide">
-            {isId ? "Kuota Client" : "Sub-Tenant Quota"}
+            {isId ? "Client & Reseller Aktif" : "Active Workspaces"}
           </p>
           <p className="text-[20px] font-semibold tabular-nums">
             {partnerLicense?.usedSubTenants ?? 0}
-            <span className="text-[13px] text-muted font-normal">
-              {" "}/ {partnerLicense?.maxSubTenants ?? 0}
-            </span>
+            {!isPlatformOwner && partnerLicense?.maxSubTenants !== null && (
+              <span className="text-[13px] text-muted font-normal">
+                {" "}/ {partnerLicense?.maxSubTenants ?? 0}
+              </span>
+            )}
           </p>
         </Card>
         <Card padding="sm" className="space-y-1">
           <p className="text-[11.5px] font-medium text-muted uppercase tracking-wide">
-            {isId ? "Pool Karyawan" : "Seat Pool"}
+            {isId ? "Total Kuota Karyawan Teralokasi" : "Allocated Seats"}
           </p>
           <p className="text-[20px] font-semibold tabular-nums">
             {partnerLicense?.allocatedSeats ?? 0}
-            <span className="text-[13px] text-muted font-normal">
-              {" "}/ {partnerLicense?.maxSeatPool ?? 0}
-            </span>
+            {!isPlatformOwner && partnerLicense?.maxSeatPool !== null && (
+              <span className="text-[13px] text-muted font-normal">
+                {" "}/ {partnerLicense?.maxSeatPool ?? 0}
+              </span>
+            )}
           </p>
         </Card>
       </div>
@@ -318,8 +274,16 @@ export function LicenseKeysView({
           value={tab}
           onChange={setTab}
           options={[
-            { value: "keys", label: isId ? "License Key" : "License Keys", count: keys.filter((k) => k.status === "AVAILABLE").length },
-            { value: "tenants", label: isId ? "Client Aktif" : "Clients", count: subTenants.length },
+            {
+              value: "keys",
+              label: isId ? "License Key" : "License Keys",
+              count: keys.filter((k) => k.status === "AVAILABLE").length,
+            },
+            {
+              value: "tenants",
+              label: isId ? "Client & Reseller" : "Workspaces",
+              count: subTenants.length,
+            },
           ]}
         />
         <div className="flex items-center gap-2">
@@ -329,13 +293,14 @@ export function LicenseKeysView({
           </Button>
           <Button size="sm" variant="secondary" onClick={() => setProvOpen(true)}>
             <Building2 className="w-3.5 h-3.5" />
-            {isId ? "Provision Client" : "Provision Client"}
+            {isId ? "Buat Akun Client" : "Provision Client"}
           </Button>
           <Button
             size="sm"
             variant="primary"
             onClick={() => {
               setNewlyCreatedKey(null);
+              setGenTargetType("STANDARD");
               setGenOpen(true);
             }}
           >
@@ -364,9 +329,11 @@ export function LicenseKeysView({
                 <thead className="bg-surface-alt border-b border-line text-[11px] font-semibold uppercase tracking-wide text-muted">
                   <tr>
                     <th className="text-left px-4 py-2.5">Key</th>
-                    <th className="text-left px-4 py-2.5">{isId ? "Label" : "Label"}</th>
+                    <th className="text-left px-4 py-2.5">{isId ? "Tipe" : "Tier"}</th>
+                    <th className="text-left px-4 py-2.5">{isId ? "Label / Email" : "Label / Email"}</th>
                     <th className="text-left px-4 py-2.5">{isId ? "Paket" : "Plan"}</th>
                     <th className="text-right px-4 py-2.5">{isId ? "Kursi" : "Seats"}</th>
+                    <th className="text-left px-4 py-2.5">{isId ? "Durasi" : "Duration"}</th>
                     <th className="text-left px-4 py-2.5">{isId ? "Status" : "Status"}</th>
                     <th className="text-right px-4 py-2.5">{isId ? "Aksi" : "Action"}</th>
                   </tr>
@@ -375,19 +342,25 @@ export function LicenseKeysView({
                   {keys.map((k) => (
                     <tr key={k.id} className="hover:bg-surface-alt/50">
                       <td className="px-4 py-3 font-mono text-[12px] font-medium">{k.keyPrefix}</td>
+                      <td className="px-4 py-3">
+                        <Badge tone={k.targetTenantType === "PARTNER" ? "purple" : "neutral"}>
+                          {k.targetTenantType === "PARTNER" ? "RESELLER" : "CLIENT"}
+                        </Badge>
+                      </td>
                       <td className="px-4 py-3 text-muted">{k.label || k.redeemedByEmail || "-"}</td>
                       <td className="px-4 py-3">{k.planCode}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{k.maxEmployees}</td>
+                      <td className="px-4 py-3 text-muted">
+                        {k.durationDays === 0
+                          ? "Lifetime"
+                          : `${k.durationDays} ${isId ? "hari" : "d"}`}
+                      </td>
                       <td className="px-4 py-3">
                         <Badge tone={statusTone(k.status)}>{k.status}</Badge>
                       </td>
                       <td className="px-4 py-3 text-right">
                         {k.status === "AVAILABLE" ? (
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => handleRevokeKey(k.id)}
-                          >
+                          <Button size="sm" variant="ghost" onClick={() => handleRevokeKey(k.id)}>
                             <Ban className="w-3.5 h-3.5 text-danger" />
                             {isId ? "Cabut" : "Revoke"}
                           </Button>
@@ -418,7 +391,8 @@ export function LicenseKeysView({
               <table className="w-full text-[13px]">
                 <thead className="bg-surface-alt border-b border-line text-[11px] font-semibold uppercase tracking-wide text-muted">
                   <tr>
-                    <th className="text-left px-4 py-2.5">{isId ? "Workspace" : "Workspace"}</th>
+                    <th className="text-left px-4 py-2.5">Workspace</th>
+                    <th className="text-left px-4 py-2.5">{isId ? "Tipe" : "Tier"}</th>
                     <th className="text-left px-4 py-2.5">{isId ? "Paket" : "Plan"}</th>
                     <th className="text-right px-4 py-2.5">{isId ? "Kursi" : "Seats"}</th>
                     <th className="text-left px-4 py-2.5">{isId ? "Berakhir" : "Expires"}</th>
@@ -430,23 +404,35 @@ export function LicenseKeysView({
                   {subTenants.map((st) => (
                     <tr key={st.id} className="hover:bg-surface-alt/50">
                       <td className="px-4 py-3 font-medium">{st.name}</td>
+                      <td className="px-4 py-3">
+                        <Badge tone={st.tenantType === "PARTNER" ? "purple" : "neutral"}>
+                          {st.tenantType === "PARTNER" ? "RESELLER" : "CLIENT"}
+                        </Badge>
+                      </td>
                       <td className="px-4 py-3">{st.planCode}</td>
                       <td className="px-4 py-3 text-right tabular-nums">{st.maxEmployees}</td>
                       <td className="px-4 py-3 text-muted">
                         {st.licenseExpiresAt
                           ? new Date(st.licenseExpiresAt).toLocaleDateString(isId ? "id-ID" : "en-US")
-                          : "-"}
+                          : "Lifetime"}
                       </td>
                       <td className="px-4 py-3">
                         <Badge tone={statusTone(st.licenseStatus)}>{st.licenseStatus}</Badge>
                       </td>
-                      <td className="px-4 py-3 text-right space-x-1">
+                      <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
                         <Button
                           size="sm"
                           variant="secondary"
                           onClick={() => handleSubTenantAction(st.id, { extendDays: 30 })}
                         >
                           +30d
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() => handleSubTenantAction(st.id, { extendDays: 365 })}
+                        >
+                          +1y
                         </Button>
                         {st.licenseStatus === "ACTIVE" ? (
                           <Button
@@ -456,7 +442,7 @@ export function LicenseKeysView({
                               handleSubTenantAction(st.id, { licenseStatus: "SUSPENDED" })
                             }
                           >
-                            {isId ? "Suspend" : "Suspend"}
+                            Suspend
                           </Button>
                         ) : (
                           <Button
@@ -487,9 +473,11 @@ export function LicenseKeysView({
       >
         {newlyCreatedKey ? (
           <div className="space-y-4">
-            <div className="rounded-xl bg-success-tint border border-[var(--hig-green)]/25 p-4 space-y-2">
+            <div className="rounded-xl bg-success-tint border border-[var(--hig-green)]/25 p-4 space-y-2.5">
               <p className="text-[12px] font-medium text-success">
-                {isId ? "Simpan sekarang. Key hanya tampil sekali." : "Copy now. Shown only once."}
+                {isId
+                  ? "Simpan key sekarang (tampil sekali). Client cukup login Google di AiraPay Desktop lalu tempel key ini."
+                  : "Copy now (shown once). Clients sign in with Google in AiraPay Desktop and paste this key."}
               </p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 bg-surface border border-line rounded-lg px-3 py-2 font-mono text-[14px] font-semibold">
@@ -497,7 +485,7 @@ export function LicenseKeysView({
                 </code>
                 <Button size="sm" variant="primary" onClick={handleCopyPlaintext}>
                   {copiedKey ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
-                  {copiedKey ? (isId ? "Tersalin" : "Copied") : (isId ? "Salin" : "Copy")}
+                  {copiedKey ? (isId ? "Tersalin" : "Copied") : isId ? "Salin" : "Copy"}
                 </Button>
               </div>
             </div>
@@ -507,11 +495,21 @@ export function LicenseKeysView({
           </div>
         ) : (
           <form onSubmit={handleGenerate} className="space-y-4">
-            <Field label={isId ? "Label Client (opsional)" : "Client Label (optional)"}>
+            {isPlatformOwner && (
+              <SegmentedControl
+                value={genTargetType}
+                onChange={setGenTargetType}
+                options={[
+                  { value: "STANDARD", label: isId ? "Key Client" : "Client Key" },
+                  { value: "PARTNER", label: isId ? "Key Reseller" : "Reseller Key" },
+                ]}
+              />
+            )}
+            <Field label={isId ? "Label (opsional)" : "Label (optional)"}>
               <Input
                 value={genLabel}
                 onChange={(e) => setGenLabel(e.target.value)}
-                placeholder="Kopi Senja Kemang"
+                placeholder={genTargetType === "PARTNER" ? "Reseller Jakarta" : "Kopi Senja Kemang"}
               />
             </Field>
             <div className="grid grid-cols-2 gap-3">
@@ -532,25 +530,49 @@ export function LicenseKeysView({
                 <Input
                   type="number"
                   min={1}
-                  max={1000}
+                  max={10000}
                   value={genSeats}
                   onChange={(e) => setGenSeats(e.target.value)}
                   required
                 />
               </Field>
             </div>
+            {isPlatformOwner && genTargetType === "PARTNER" && (
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={isId ? "Kuota Client Reseller" : "Reseller Sub-Tenants"}>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={10000}
+                    value={genPartnerMaxTenants}
+                    onChange={(e) => setGenPartnerMaxTenants(e.target.value)}
+                    required
+                  />
+                </Field>
+                <Field label={isId ? "Pool Kursi Reseller" : "Reseller Seat Pool"}>
+                  <Input
+                    type="number"
+                    min={1}
+                    max={500000}
+                    value={genPartnerMaxSeats}
+                    onChange={(e) => setGenPartnerMaxSeats(e.target.value)}
+                    required
+                  />
+                </Field>
+              </div>
+            )}
             <div className="grid grid-cols-2 gap-3">
-              <Field label={isId ? "Durasi Lisensi (hari)" : "Duration (days)"}>
+              <Field label={isId ? "Durasi (hari, 0 = Lifetime)" : "Duration (days, 0 = Lifetime)"}>
                 <Input
                   type="number"
-                  min={7}
+                  min={0}
                   max={3650}
                   value={genDuration}
                   onChange={(e) => setGenDuration(e.target.value)}
                   required
                 />
               </Field>
-              <Field label={isId ? "Kedaluwarsa Key (hari)" : "Key Expiry (days)"}>
+              <Field label={isId ? "Batas Klaim Key (hari)" : "Claim Expiry (days)"}>
                 <Input
                   type="number"
                   min={1}
@@ -577,7 +599,7 @@ export function LicenseKeysView({
       <Sheet
         open={provOpen}
         onClose={() => setProvOpen(false)}
-        title={isId ? "Provision Workspace Client" : "Provision Client Workspace"}
+        title={isId ? "Buat Workspace Client Langsung" : "Provision Client Workspace"}
       >
         <form onSubmit={handleProvision} className="space-y-4">
           <Field label="License Key">
