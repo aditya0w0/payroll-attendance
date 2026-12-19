@@ -10,3 +10,10 @@ export { organizationService, OrganizationService } from "./organizationService"
 export { auditService, AuditService } from "./auditService";
 export { qrTerminalService, QrTerminalService } from "./qrTerminalService";
 export { updateService, UpdateService } from "./updateService";
+export {
+  accessService,
+  branchService,
+  adminAccessService,
+  partnerLicenseService,
+  franchiseService,
+} from "./enterpriseService";

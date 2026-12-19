@@ -1,9 +1,12 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  Building2,
   ClipboardCheck,
   Clock,
+  KeyRound,
   LayoutDashboard,
   MapPin,
+  Network,
   PanelLeftClose,
   PanelLeftOpen,
   QrCode,
@@ -11,6 +14,7 @@ import {
   Search,
   Settings,
   Shield,
+  UserCog,
   Users,
   Wallet,
 } from "lucide-react";
@@ -28,11 +32,15 @@ export type NavSectionId =
   | "shifts"
   | "payroll"
   | "office"
-  | "devices";
+  | "devices"
+  | "branches"
+  | "admins"
+  | "licenses"
+  | "franchise";
 
 export interface NavEntry {
   id: NavSectionId;
-  group: "operations" | "workforce" | "security";
+  group: "operations" | "workforce" | "security" | "organization";
   label: string;
   shortcut: string;
   icon: React.ReactNode;
@@ -98,6 +106,34 @@ export function useNavEntries(): NavEntry[] {
         shortcut: formatShortcut("8"),
         icon: <Shield className="w-4 h-4 stroke-[1.75]" />,
       },
+      {
+        id: "branches",
+        group: "organization",
+        label: t.nav.branches,
+        shortcut: formatShortcut("9"),
+        icon: <Building2 className="w-4 h-4 stroke-[1.75]" />,
+      },
+      {
+        id: "admins",
+        group: "organization",
+        label: t.nav.admins,
+        shortcut: "",
+        icon: <UserCog className="w-4 h-4 stroke-[1.75]" />,
+      },
+      {
+        id: "licenses",
+        group: "organization",
+        label: t.nav.licenses,
+        shortcut: "",
+        icon: <KeyRound className="w-4 h-4 stroke-[1.75]" />,
+      },
+      {
+        id: "franchise",
+        group: "organization",
+        label: t.nav.franchise,
+        shortcut: "",
+        icon: <Network className="w-4 h-4 stroke-[1.75]" />,
+      },
     ],
     [t]
   );
@@ -152,10 +188,11 @@ export function AppShell({
 
   const currentEntry = entries.find((e) => e.id === activeSection) ?? entries[0];
 
-  const groups: Array<{ key: "operations" | "workforce" | "security"; title: string }> = [
+  const groups: Array<{ key: "operations" | "workforce" | "security" | "organization"; title: string }> = [
     { key: "operations", title: t.nav.groups.operations },
     { key: "workforce", title: t.nav.groups.workforce },
     { key: "security", title: t.nav.groups.security },
+    { key: "organization", title: t.nav.groups.organization },
   ];
 
   return (

@@ -11,25 +11,181 @@ generator client {
 }
 
 model Organization {
-  id            String   @id @default(cuid())
-  name          String
-  locationLabel String?  // e.g. "Kemang", "Cabang Sudirman"
-  slug          String   @unique
-  joinCode      String?  @unique
-  timezone      String   @default("Asia/Jakarta")
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id                 String    @id @default(cuid())
+  name               String
+  locationLabel      String?   // e.g. "Kemang", "Cabang Sudirman"
+  slug               String    @unique
+  joinCode           String?   @unique
+  timezone           String    @default("Asia/Jakarta")
+  tenantType         String    @default("STANDARD") // "STANDARD" | "PARTNER"
+  planCode           String    @default("STANDARD")
+  maxEmployees       Int       @default(50)
+  licenseStatus      String    @default("ACTIVE") // "ACTIVE" | "SUSPENDED" | "EXPIRED"
+  licenseExpiresAt   DateTime?
+  parentPartnerOrgId String?
+  partnerLicenseId   String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
 
-  users             User[]
-  employees         EmployeeProfile[]
-  shifts            Shift[]
-  deductionPolicies DeductionPolicy[]
-  attendanceRecords AttendanceRecord[]
-  payrollPeriods    PayrollPeriod[]
+  parentPartnerOrg     Organization?          @relation("PartnerSubTenants", fields: [parentPartnerOrgId], references: [id], onDelete: SetNull)
+  childSubTenants      Organization[]         @relation("PartnerSubTenants")
+  sourcePartnerLicense PartnerLicense?        @relation("ProvisionedByPartnerLicense", fields: [partnerLicenseId], references: [id], onDelete: SetNull)
+  users                User[]
+  employees            EmployeeProfile[]
+  shifts               Shift[]
+  deductionPolicies    DeductionPolicy[]
+  attendanceRecords    AttendanceRecord[]
+  payrollPeriods       PayrollPeriod[]
+  officeConfigs        OfficeConfig[]
+  auditLogs            AuditLog[]
+  qrChallenges         QRChallenge[]
+  loginCodes           EmployeeLoginCode[]
+  branches             Branch[]
+  adminAssignments     AdminRoleAssignment[]
+  partnerLicenses      PartnerLicense[]       @relation("PartnerLicenseOwner")
+  redeemedLicenseKeys  TenantLicenseKey[]     @relation("RedeemedByOrg")
+  ownedFranchises      FranchiseNetwork[]     @relation("FranchiseOwnerOrg")
+  franchiseMemberships FranchiseMembership[]
+
+  @@index([parentPartnerOrgId])
+  @@index([partnerLicenseId])
+  @@index([tenantType, licenseStatus])
+}
+
+model Branch {
+  id             String   @id @default(cuid())
+  organizationId String
+  name           String
+  code           String
+  address        String?
+  isDefault      Boolean  @default(false)
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   officeConfigs     OfficeConfig[]
-  auditLogs         AuditLog[]
   qrChallenges      QRChallenge[]
-  loginCodes        EmployeeLoginCode[]
+  employees         EmployeeProfile[]
+  attendanceRecords AttendanceRecord[]
+  adminScopes       AdminBranchScope[]
+
+  @@unique([organizationId, code])
+  @@index([organizationId, isActive])
+}
+
+model AdminRoleAssignment {
+  id               String   @id @default(cuid())
+  organizationId   String
+  userId           String
+  role             String   // "OWNER" | "ORG_MANAGER" | "REGIONAL_MANAGER" | "BRANCH_MANAGER" | "SUPERVISOR"
+  scopeType        String   @default("SINGLE_BRANCH") // "ORGANIZATION" | "SELECTED_BRANCHES" | "SINGLE_BRANCH"
+  permissions      String[] @default([])
+  status           String   @default("ACTIVE") // "ACTIVE" | "SUSPENDED" | "REVOKED"
+  assignedByUserId String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  branchScopes AdminBranchScope[]
+
+  @@unique([organizationId, userId])
+  @@index([userId, status])
+  @@index([organizationId, role, status])
+}
+
+model AdminBranchScope {
+  id           String   @id @default(cuid())
+  assignmentId String
+  branchId     String
+  createdAt    DateTime @default(now())
+
+  assignment AdminRoleAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  branch     Branch              @relation(fields: [branchId], references: [id], onDelete: Cascade)
+
+  @@unique([assignmentId, branchId])
+  @@index([branchId])
+}
+
+model PartnerLicense {
+  id                 String    @id @default(cuid())
+  organizationId     String?
+  activationCodeHash String    @unique
+  codePrefix         String
+  status             String    @default("PENDING_ACTIVATION") // "PENDING_ACTIVATION" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED"
+  maxSubTenants      Int       @default(10)
+  usedSubTenants     Int       @default(0)
+  maxSeatPool        Int       @default(250)
+  allocatedSeats     Int       @default(0)
+  expiresAt          DateTime?
+  activatedAt        DateTime?
+  notes              String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  organization          Organization?      @relation("PartnerLicenseOwner", fields: [organizationId], references: [id], onDelete: SetNull)
+  licenseKeys           TenantLicenseKey[]
+  provisionedSubTenants Organization[]     @relation("ProvisionedByPartnerLicense")
+
+  @@index([organizationId, status])
+  @@index([status, expiresAt])
+}
+
+model TenantLicenseKey {
+  id               String    @id @default(cuid())
+  partnerLicenseId String
+  keyHash          String    @unique
+  keyPrefix        String
+  label            String?
+  planCode         String    @default("STANDARD")
+  maxEmployees     Int       @default(25)
+  durationDays     Int       @default(365)
+  status           String    @default("AVAILABLE") // "AVAILABLE" | "REDEEMED" | "REVOKED" | "EXPIRED"
+  redeemedByOrgId  String?
+  redeemedByEmail  String?
+  redeemedAt       DateTime?
+  expiresAt        DateTime?
+  revokedAt        DateTime?
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  partnerLicense PartnerLicense @relation(fields: [partnerLicenseId], references: [id], onDelete: Cascade)
+  redeemedByOrg  Organization?  @relation("RedeemedByOrg", fields: [redeemedByOrgId], references: [id], onDelete: SetNull)
+
+  @@index([partnerLicenseId, status])
+  @@index([redeemedByOrgId])
+}
+
+model FranchiseNetwork {
+  id          String   @id @default(cuid())
+  name        String
+  code        String   @unique
+  ownerOrgId  String
+  description String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  ownerOrg    Organization          @relation("FranchiseOwnerOrg", fields: [ownerOrgId], references: [id], onDelete: Cascade)
+  memberships FranchiseMembership[]
+
+  @@index([ownerOrgId])
+}
+
+model FranchiseMembership {
+  id                    String   @id @default(cuid())
+  networkId             String
+  organizationId        String
+  status                String   @default("ACTIVE") // "ACTIVE" | "PENDING" | "REVOKED"
+  shareAggregateMetrics Boolean  @default(true)
+  joinedAt              DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  network      FranchiseNetwork @relation(fields: [networkId], references: [id], onDelete: Cascade)
+  organization Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([networkId, organizationId])
+  @@index([organizationId, status])
 }
 
 model User {
@@ -50,6 +206,7 @@ model User {
   unlockRequests     DeviceUnlockRequest[]
   loginCodes         EmployeeLoginCode[]
   auditLogs          AuditLog[]
+  adminAssignments   AdminRoleAssignment[]
 
   @@index([organizationId])
 }
@@ -57,6 +214,7 @@ model User {
 model EmployeeProfile {
   id               String   @id @default(cuid())
   organizationId   String?
+  branchId         String?
   userId           String   @unique
   employeeId       String   // Scoped per organization via @@unique([organizationId, employeeId])
   fullName         String
@@ -70,6 +228,7 @@ model EmployeeProfile {
   updatedAt        DateTime @updatedAt
 
   organization      Organization?           @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  branch            Branch?                 @relation(fields: [branchId], references: [id], onDelete: SetNull)
   user              User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
   shift             Shift                   @relation(fields: [shiftId], references: [id])
   salaryHistory     EmployeeSalaryHistory[]
@@ -78,6 +237,7 @@ model EmployeeProfile {
 
   @@unique([organizationId, employeeId])
   @@index([organizationId])
+  @@index([organizationId, branchId])
 }
 
 model EmployeeSalaryHistory {
@@ -220,6 +380,7 @@ model EmployeeLoginCode {
 model QRChallenge {
   id               String    @id @default(cuid())
   organizationId   String?
+  branchId         String?
   token            String    @unique
   issuedAt         DateTime  @default(now())
   expiresAt        DateTime
@@ -228,9 +389,11 @@ model QRChallenge {
   consumedByUserId String?
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  branch       Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
   scans        QRScanLog[]
 
   @@index([organizationId])
+  @@index([organizationId, branchId])
   @@index([organizationId, isActive, expiresAt, issuedAt(sort: Desc)])
   @@index([expiresAt])
 }
@@ -250,6 +413,7 @@ model QRScanLog {
 model AttendanceRecord {
   id                        String    @id @default(cuid())
   organizationId            String?
+  branchId                  String?
   employeeId                String
   shiftId                   String
   shiftDate                 String    // "YYYY-MM-DD" authoritative shift start date
@@ -285,11 +449,13 @@ model AttendanceRecord {
   updatedAt                 DateTime  @updatedAt
 
   organization Organization?   @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  branch       Branch?         @relation(fields: [branchId], references: [id], onDelete: SetNull)
   employee     EmployeeProfile @relation(fields: [employeeId], references: [id], onDelete: Cascade)
   shift        Shift           @relation(fields: [shiftId], references: [id])
 
   @@unique([employeeId, shiftDate])
   @@index([organizationId])
+  @@index([organizationId, branchId, shiftDate])
   @@index([organizationId, shiftDate])
   @@index([organizationId, checkInTime(sort: Desc)])
   @@index([organizationId, status, checkInTime(sort: Desc)])
@@ -357,7 +523,7 @@ model PayrollAdjustment {
 model AuditLog {
   id             String   @id @default(cuid())
   organizationId String?
-  sequenceNumber Int      @unique
+  sequenceNumber Int
   schemaVersion  Int      @default(2) // 1 = legacy baseline, 2 = ed25519 hash-chained
   timestamp      DateTime @default(now())
   actorId        String?
@@ -379,7 +545,9 @@ model AuditLog {
   user         User?         @relation(fields: [actorId], references: [id], onDelete: SetNull)
   outboxItem   AuditOutbox?
 
+  @@unique([organizationId, sequenceNumber])
   @@index([organizationId])
+  @@index([organizationId, sequenceNumber(sort: Desc)])
   @@index([organizationId, timestamp(sort: Desc)])
   @@index([actorId])
 }
@@ -417,25 +585,28 @@ model Session {
 }
 
 model OfficeConfig {
-  id              String   @id @default(cuid())
-  organizationId  String?
-  officeName      String   @default("Kantor Utama")
-  latitude        Float    // Office GPS Latitude
-  longitude       Float    // Office GPS Longitude
-  radiusMeters    Int      @default(50) // Geofence radius tolerance (default: 50m)
+  id                 String   @id @default(cuid())
+  organizationId     String?
+  branchId           String?
+  officeName         String   @default("Kantor Utama")
+  latitude           Float    // Office GPS Latitude
+  longitude          Float    // Office GPS Longitude
+  radiusMeters       Int      @default(50) // Geofence radius tolerance (default: 50m)
   officePublicIp     String?  // Office public WiFi/LAN WAN IP allowlist (comma-separated IPv4/IPv6)
   officeWifiBssids   String?  // Native hardware Wi-Fi AP BSSID allowlist (comma-separated MACs for 2.4G/5G/Mesh)
   allowBssidFallback Boolean  @default(true) // Allow native Flutter BSSID match if dynamic ISP WAN IP rotates
   autoSyncIp         Boolean  @default(true)
   enforceWifiIp      Boolean  @default(false)
-  enforceGeofence Boolean  @default(true)
-  maxGpsAccuracy  Int      @default(80) // Reject spoofed / low-accuracy signals (> 80m)
-  updatedAt       DateTime @updatedAt
-  createdAt       DateTime @default(now())
+  enforceGeofence    Boolean  @default(true)
+  maxGpsAccuracy     Int      @default(80) // Reject spoofed / low-accuracy signals (> 80m)
+  updatedAt          DateTime @updatedAt
+  createdAt          DateTime @default(now())
 
   organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  branch       Branch?       @relation(fields: [branchId], references: [id], onDelete: SetNull)
 
   @@index([organizationId])
+  @@index([organizationId, branchId])
   @@index([organizationId, updatedAt(sort: Desc)])
 }
 

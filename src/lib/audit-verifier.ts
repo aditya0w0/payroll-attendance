@@ -41,12 +41,15 @@ const AUDIT_VERIFY_SELECT = {
 
 export async function verifyAuditChainIntegrity(options?: {
   maxRecords?: number;
+  organizationId?: string | null;
 }): Promise<IntegrityVerificationResult> {
   const nowStr = new Date().toISOString();
   const GENESIS_HASH =
     "GENESIS_ANCHOR_0000000000000000000000000000000000000000000000000000000000000000";
 
   const maxRecords = options?.maxRecords;
+  const whereClause =
+    options && "organizationId" in options ? { organizationId: options.organizationId ?? null } : undefined;
   let records: Array<any>;
   let isTailWindow = false;
 
@@ -54,11 +57,13 @@ export async function verifyAuditChainIntegrity(options?: {
     // Bounded O(1) verification for real-time health endpoints: verify genesis anchor + latest tail window
     const [genesisRows, tailDesc] = await Promise.all([
       prisma.auditLog.findMany({
+        ...(whereClause ? { where: whereClause } : {}),
         orderBy: { sequenceNumber: "asc" },
         take: 1,
         select: AUDIT_VERIFY_SELECT,
       }),
       prisma.auditLog.findMany({
+        ...(whereClause ? { where: whereClause } : {}),
         orderBy: { sequenceNumber: "desc" },
         take: maxRecords,
         select: AUDIT_VERIFY_SELECT,
@@ -94,6 +99,7 @@ export async function verifyAuditChainIntegrity(options?: {
     isTailWindow = tail[0].sequenceNumber > 1;
   } else {
     records = await prisma.auditLog.findMany({
+      ...(whereClause ? { where: whereClause } : {}),
       orderBy: { sequenceNumber: "asc" },
       select: AUDIT_VERIFY_SELECT,
     });

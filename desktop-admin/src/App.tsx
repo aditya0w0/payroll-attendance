@@ -10,7 +10,7 @@ import { UpdateNotificationCard } from "@/components/hig/UpdateNotificationCard"
 import { LoginView } from "@/views/LoginView";
 import { SettingsSheet } from "@/views/SettingsSheet";
 import { DashboardView } from "@/views/DashboardView";
-import type { OfficeConfig } from "@/domain/models";
+import type { AdminAccessInfo, OfficeConfig } from "@/domain/models";
 
 const OnboardingWizardView = lazy(() =>
   import("@/views/OnboardingWizardView").then((m) => ({ default: m.OnboardingWizardView }))
@@ -36,6 +36,18 @@ const DevicesView = lazy(() =>
 const OfficeSettingsView = lazy(() =>
   import("@/views/OfficeSettingsView").then((m) => ({ default: m.OfficeSettingsView }))
 );
+const BranchesView = lazy(() =>
+  import("@/views/BranchesView").then((m) => ({ default: m.BranchesView }))
+);
+const AdminsView = lazy(() =>
+  import("@/views/AdminsView").then((m) => ({ default: m.AdminsView }))
+);
+const LicenseKeysView = lazy(() =>
+  import("@/views/LicenseKeysView").then((m) => ({ default: m.LicenseKeysView }))
+);
+const FranchiseView = lazy(() =>
+  import("@/views/FranchiseView").then((m) => ({ default: m.FranchiseView }))
+);
 
 function ViewFallback() {
   return (
@@ -48,6 +60,7 @@ function ViewFallback() {
   );
 }
 import {
+  accessService,
   attendanceService,
   deviceService,
   officeConfigService,
@@ -73,6 +86,7 @@ function WorkspaceRouter() {
   const [showGuide, setShowGuide] = useState(false);
   const [officeSubtitle, setOfficeSubtitle] = useState<string | undefined>(undefined);
   const [navBadges, setNavBadges] = useState<Partial<Record<NavSectionId, number>>>({});
+  const [adminAccess, setAdminAccess] = useState<AdminAccessInfo | null>(null);
   const cachedOfficeCfgRef = useRef<OfficeConfig | null>(null);
   const activeSectionRef = useRef<NavSectionId>(activeSection);
   activeSectionRef.current = activeSection;
@@ -87,6 +101,7 @@ function WorkspaceRouter() {
     if (!user) {
       setOfficeSubtitle(undefined);
       setNavBadges({});
+      setAdminAccess(null);
       setActiveSection("overview");
       setVisitedSections(new Set(["overview"]));
       setShowGuide(false);
@@ -95,12 +110,16 @@ function WorkspaceRouter() {
     if (showGuide) return;
     let active = true;
     Promise.all([
+      accessService.get().catch(() => null),
       organizationService.get().catch(() => null),
       officeConfigService.get().catch(() => null),
       attendanceService.list({}).catch(() => []),
       deviceService.list().catch(() => null),
-    ]).then(([orgInfo, cfg, records, devRes]) => {
+    ]).then(([accessRes, orgInfo, cfg, records, devRes]) => {
       if (!active) return;
+      if (accessRes?.access) {
+        setAdminAccess(accessRes.access);
+      }
       if (cfg) {
         cachedOfficeCfgRef.current = cfg;
       }
@@ -378,6 +397,22 @@ function WorkspaceRouter() {
               refreshSignal={sectionRefresh.office ?? 0}
               onTenantDisplayChange={(display) => setOfficeSubtitle(display)}
             />
+          )}
+          {activeSection === "branches" && (
+            <BranchesView refreshSignal={sectionRefresh.branches ?? 0} />
+          )}
+          {activeSection === "admins" && (
+            <AdminsView refreshSignal={sectionRefresh.admins ?? 0} />
+          )}
+          {activeSection === "licenses" && (
+            <LicenseKeysView
+              access={adminAccess}
+              onAccessChanged={triggerActiveRefresh}
+              refreshSignal={sectionRefresh.licenses ?? 0}
+            />
+          )}
+          {activeSection === "franchise" && (
+            <FranchiseView refreshSignal={sectionRefresh.franchise ?? 0} />
           )}
         </Suspense>
       </AppShell>

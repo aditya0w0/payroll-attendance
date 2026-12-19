@@ -272,6 +272,170 @@ export interface LocalNetworkInfo {
   gatewayMac?: string | null;
 }
 
+export type AdminRole =
+  | "OWNER"
+  | "ORG_MANAGER"
+  | "REGIONAL_MANAGER"
+  | "BRANCH_MANAGER"
+  | "SUPERVISOR";
+
+export type AdminScopeType = "ORGANIZATION" | "SELECTED_BRANCHES" | "SINGLE_BRANCH";
+
+export interface AdminAccessInfo {
+  userId: string;
+  role: AdminRole;
+  scopeType: AdminScopeType;
+  permissions: string[];
+  branchIds: string[] | null;
+  isOwner: boolean;
+  tenantType: "STANDARD" | "PARTNER";
+  licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";
+  partnerStatus: "NONE" | "ACTIVE" | "SUSPENDED" | "REVOKED" | "EXPIRED";
+  planCode: string;
+  maxEmployees: number;
+  licenseExpiresAt: string | null;
+}
+
+export interface BranchItem {
+  id: string;
+  name: string;
+  code: string;
+  address?: string | null;
+  isDefault: boolean;
+  isActive: boolean;
+  createdAt?: string;
+  officeConfigs?: Array<{
+    id: string;
+    officeName: string;
+    latitude: number;
+    longitude: number;
+    radiusMeters: number;
+    enforceGeofence: boolean;
+  }>;
+  _count?: {
+    employees: number;
+    adminScopes: number;
+  };
+}
+
+export interface DelegatedAdminItem {
+  id: string;
+  userId: string;
+  email: string;
+  username: string;
+  userStatus: string;
+  role: AdminRole;
+  scopeType: AdminScopeType;
+  permissions: string[];
+  status: "ACTIVE" | "SUSPENDED" | "REVOKED";
+  branchIds: string[];
+  branches: Array<{ id: string; name: string; code: string }>;
+  createdAt: string;
+}
+
+export interface OwnerAccountItem {
+  id: string;
+  email: string;
+  username: string;
+  role: string;
+  status: string;
+  createdAt: string;
+}
+
+export interface PartnerLicenseSummary {
+  id: string;
+  codePrefix: string;
+  status: string;
+  maxSubTenants: number;
+  usedSubTenants: number;
+  remainingSubTenants: number;
+  maxSeatPool: number;
+  allocatedSeats: number;
+  remainingSeatPool: number;
+  expiresAt: string | null;
+  activatedAt: string | null;
+}
+
+export interface TenantLicenseKeyItem {
+  id: string;
+  keyPrefix: string;
+  label?: string | null;
+  planCode: string;
+  maxEmployees: number;
+  durationDays: number;
+  status: "AVAILABLE" | "REDEEMED" | "REVOKED" | "EXPIRED";
+  redeemedByOrgId?: string | null;
+  redeemedByEmail?: string | null;
+  redeemedAt?: string | null;
+  expiresAt?: string | null;
+  revokedAt?: string | null;
+  createdAt: string;
+}
+
+export interface SubTenantSummary {
+  id: string;
+  name: string;
+  slug: string;
+  planCode: string;
+  maxEmployees: number;
+  licenseStatus: "ACTIVE" | "SUSPENDED" | "EXPIRED";
+  licenseExpiresAt: string | null;
+  createdAt: string;
+}
+
+export interface FranchiseNetworkItem {
+  id: string;
+  name: string;
+  code: string;
+  description?: string | null;
+  createdAt: string;
+  members: Array<{
+    id: string;
+    organizationId: string;
+    organizationName: string;
+    locationLabel?: string | null;
+    status: string;
+    shareAggregateMetrics: boolean;
+    joinedAt: string;
+  }>;
+}
+
+export interface FranchiseJoinedItem {
+  id: string;
+  networkId: string;
+  networkName: string;
+  networkCode: string;
+  description?: string | null;
+  status: string;
+  shareAggregateMetrics: boolean;
+  joinedAt: string;
+}
+
+export interface FranchiseReportOutlet {
+  organizationId: string;
+  name: string;
+  locationLabel?: string | null;
+  activeBranches: number;
+  activeHeadcount: number;
+  presentToday: number;
+  lateToday: number;
+  attendanceRatePercent: number;
+}
+
+export interface FranchiseReportResponse {
+  network: { id: string; name: string; code: string };
+  privacyMode: "AGGREGATE_ONLY";
+  summary: {
+    totalOutlets: number;
+    consentedOutlets: number;
+    totalHeadcount: number;
+    totalPresentToday: number;
+    totalLateToday: number;
+    averageAttendanceRatePercent: number;
+  };
+  outlets: FranchiseReportOutlet[];
+}
+
 export interface OfficeConfig {
   id: string;
   officeName: string;
