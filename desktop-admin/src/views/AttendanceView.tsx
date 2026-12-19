@@ -1,5 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import type { AttendanceRecordItem, AttendanceStatus } from "@/domain/models";
+import {
+  isAttendancePendingApproval,
+  isAttendanceRejected,
+  type AttendanceRecordItem,
+  type AttendanceStatus,
+} from "@/domain/models";
 import { attendanceService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
@@ -70,9 +75,11 @@ function jakartaDateTimeToIso(shiftDate: string, hhmm: string): string | undefin
 export function AttendanceView({
   refreshSignal,
   isActive = true,
+  onResolved,
 }: {
   refreshSignal: number;
   isActive?: boolean;
+  onResolved?: () => void;
 }) {
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
@@ -142,13 +149,7 @@ export function AttendanceView({
   const todayJakarta = getTodayJakartaDateStr();
 
   const pendingApprovals = useMemo(
-    () =>
-      records.filter(
-        (r) =>
-          r.status === "EXCEPTION" ||
-          (r.status === "CHECKED_IN" && !r.checkOutTime && r.shiftDate < todayJakarta) ||
-          Boolean(r.isEarlyCheckOut && !r.earlyCheckOutApproved)
-      ),
+    () => records.filter((r) => isAttendancePendingApproval(r, todayJakarta)),
     [records, todayJakarta]
   );
 
@@ -191,6 +192,7 @@ export function AttendanceView({
       setCorrecting(null);
       showToast(t.attendance.correctedSuccess, "success");
       await load();
+      onResolved?.();
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -212,7 +214,7 @@ export function AttendanceView({
     try {
       await attendanceService.correct({
         recordId: rec.id,
-        status: approve ? (rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED") : "EXCEPTION",
+        status: approve ? (rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED") : "REJECTED",
         earlyCheckOutApproved: approve,
         correctionReason: approve
           ? isId
@@ -224,6 +226,7 @@ export function AttendanceView({
       });
       showToast(t.attendance.correctedSuccess, "success");
       await load();
+      onResolved?.();
     } catch (err) {
       showToast(DomainError.fromUnknown(err).message, "error");
     } finally {
@@ -246,6 +249,9 @@ export function AttendanceView({
         return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "orange" };
       }
       return { label: isId ? "Sedang Bekerja" : "Working", tone: "blue" };
+    }
+    if (isAttendanceRejected(rec)) {
+      return { label: isId ? "Ditolak" : "Rejected", tone: "red" };
     }
     return { label: isId ? "Perlu Tinjauan" : "Exception", tone: "red" };
   };
@@ -478,6 +484,7 @@ export function AttendanceView({
               <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
               <option value="LATE_COMPLETED">{isId ? "Terlambat" : "Late Completed"}</option>
               <option value="EXCEPTION">{isId ? "Perlu Tinjauan" : "Exception"}</option>
+              <option value="REJECTED">{isId ? "Ditolak" : "Rejected"}</option>
             </select>
           </div>
           <div className="flex items-center justify-between py-1">

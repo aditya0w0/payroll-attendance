@@ -33,7 +33,39 @@ export type EmploymentStatus = "PERMANENT" | "CONTRACT" | "PROBATION";
 export type AccountStatus = "ACTIVE" | "INACTIVE" | "SUSPENDED";
 export type DeductionMode = "PER_MINUTE" | "PER_HOUR";
 export type HourlyRounding = "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST";
-export type AttendanceStatus = "CHECKED_IN" | "COMPLETED" | "LATE_COMPLETED" | "EXCEPTION";
+export type AttendanceStatus =
+  | "CHECKED_IN"
+  | "COMPLETED"
+  | "LATE_COMPLETED"
+  | "EXCEPTION"
+  | "REJECTED";
+
+export function isAttendanceRejected(rec: Pick<AttendanceRecordItem, "status" | "manualCorrectionNote">): boolean {
+  if (rec.status === "REJECTED") return true;
+  if (rec.status === "EXCEPTION" && rec.manualCorrectionNote && /rejected|ditolak/i.test(rec.manualCorrectionNote)) {
+    return true;
+  }
+  return false;
+}
+
+export function isAttendancePendingApproval(
+  rec: Pick<
+    AttendanceRecordItem,
+    "status" | "checkOutTime" | "shiftDate" | "isEarlyCheckOut" | "earlyCheckOutApproved" | "manualCorrectionNote"
+  >,
+  todayDate: string
+): boolean {
+  if (isAttendanceRejected(rec)) return false;
+  if (rec.status === "EXCEPTION") return true;
+  if (rec.status === "CHECKED_IN" && !rec.checkOutTime && rec.shiftDate < todayDate) return true;
+  if (rec.isEarlyCheckOut && !rec.earlyCheckOutApproved) {
+    if (rec.manualCorrectionNote && /rejected|ditolak/i.test(rec.manualCorrectionNote)) {
+      return false;
+    }
+    return true;
+  }
+  return false;
+}
 
 export interface OrganizationInfo {
   id: string;

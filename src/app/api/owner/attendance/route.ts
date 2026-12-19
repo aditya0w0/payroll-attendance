@@ -9,7 +9,7 @@ const correctionSchema = z.object({
   recordId: z.string().min(1),
   checkInTime: z.string().optional(),
   checkOutTime: z.string().optional(),
-  status: z.enum(["CHECKED_IN", "COMPLETED", "LATE_COMPLETED", "EXCEPTION"]).optional(),
+  status: z.enum(["CHECKED_IN", "COMPLETED", "LATE_COMPLETED", "EXCEPTION", "REJECTED"]).optional(),
   earlyCheckOutApproved: z.boolean().optional(),
   correctionReason: z.string().min(5, "Mandatory correction reason of at least 5 characters is required"),
 });
@@ -219,6 +219,10 @@ export async function PATCH(req: NextRequest) {
             netDailyEarnings: lateCalc.netDailyEarnings,
           };
 
+    const isRejected = finalStatus === "REJECTED";
+    const resolvedDeduction = isRejected ? existing.dailySalarySnapshot : earlyCalc.totalDeduction;
+    const resolvedNetEarnings = isRejected ? 0 : earlyCalc.netDailyEarnings;
+
     // Atomic transaction with per-period advisory lock prevents TOCTOU against concurrent payroll finalization
     const updated = await prisma.$transaction(async (tx) => {
       if (!isNaN(shiftYear) && !isNaN(shiftMonth)) {
@@ -245,8 +249,8 @@ export async function PATCH(req: NextRequest) {
           checkOutTime: newCheckOut,
           status: finalStatus,
           lateMinutes: lateCalc.lateMinutes,
-          lateDeduction: earlyCalc.totalDeduction,
-          netDailyEarnings: earlyCalc.netDailyEarnings,
+          lateDeduction: resolvedDeduction,
+          netDailyEarnings: resolvedNetEarnings,
           isEarlyCheckOut: recalculatedEarly,
           earlyCheckOutMinutes: recalculatedEarlyMinutes,
           earlyCheckOutApproved: resolvedEarlyApproved,

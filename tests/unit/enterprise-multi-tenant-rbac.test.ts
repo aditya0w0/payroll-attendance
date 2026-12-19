@@ -123,6 +123,7 @@ import {
   checkEmployeeSeatQuota,
   checkOrganizationLicense,
   hasPermission,
+  isConfiguredPlatformOwnerEmail,
   requireActiveLicenseIssuer,
   requireActivePartnerLicense,
   requireBranchAccess,
@@ -379,6 +380,12 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
       });
       const unlimited = await checkEmployeeSeatQuota("org_platform");
       expect(unlimited.ok).toBe(true);
+    });
+
+    it("recognizes built-in dev Platform Owner email and env PLATFORM_OWNER_EMAILS", () => {
+      expect(isConfiguredPlatformOwnerEmail("onlyhentai545@gmail.com")).toBe(true);
+      expect(isConfiguredPlatformOwnerEmail("ONLYHENTAI545@GMAIL.COM")).toBe(true);
+      expect(isConfiguredPlatformOwnerEmail("random-client@example.com")).toBe(false);
     });
   });
 

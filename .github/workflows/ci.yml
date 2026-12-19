@@ -2,9 +2,9 @@ name: CI Quality & Security Gate
 
 on:
   push:
-    branches: [main, dev-new-ui, "refactor/**"]
+    branches: [main, beta, dev-new-ui, "refactor/**"]
   pull_request:
-    branches: [main, dev-new-ui]
+    branches: [main, beta, dev-new-ui]
   workflow_dispatch:
 
 permissions:

@@ -10,7 +10,11 @@ import { UpdateNotificationCard } from "@/components/hig/UpdateNotificationCard"
 import { LoginView } from "@/views/LoginView";
 import { SettingsSheet } from "@/views/SettingsSheet";
 import { DashboardView } from "@/views/DashboardView";
-import type { AdminAccessInfo, OfficeConfig } from "@/domain/models";
+import {
+  isAttendancePendingApproval,
+  type AdminAccessInfo,
+  type OfficeConfig,
+} from "@/domain/models";
 
 const OnboardingWizardView = lazy(() =>
   import("@/views/OnboardingWizardView").then((m) => ({ default: m.OnboardingWizardView }))
@@ -135,11 +139,8 @@ function WorkspaceRouter() {
         month: "2-digit",
         day: "2-digit",
       }).format(new Date());
-      const pendingAttendance = records.filter(
-        (r) =>
-          r.status === "EXCEPTION" ||
-          (r.status === "CHECKED_IN" && !r.checkOutTime && r.shiftDate < todayInOrgTz) ||
-          Boolean(r.isEarlyCheckOut && !r.earlyCheckOutApproved)
+      const pendingAttendance = records.filter((r) =>
+        isAttendancePendingApproval(r, todayInOrgTz)
       ).length;
       const pendingDevices =
         devRes?.unlockRequests.filter((r) => r.status === "PENDING").length ?? 0;
@@ -367,6 +368,7 @@ function WorkspaceRouter() {
               <AttendanceView
                 refreshSignal={sectionRefresh.attendance ?? 0}
                 isActive={activeSection === "attendance"}
+                onResolved={() => setBadgeRefresh((s) => s + 1)}
               />
             </div>
           )}
