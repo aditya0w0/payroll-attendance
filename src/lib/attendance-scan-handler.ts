@@ -149,15 +149,38 @@ export async function handleAttendanceScan(req: Request) {
     );
     const defaultYesterdayShiftDate = subtractCalendarDay(defaultShiftDate);
 
+    const employeeBranchId =
+      (employee as { branchId?: string | null }).branchId ?? null;
+
     // 2. Single-Wave Parallel Prefetch (1 RTT): office config, org timezone, buddy-punch check,
     //    and today + yesterday attendance records in WIB (re-queried only for non-WIB midnight edge)
     const [officeConfig, orgRecord, otherDeviceOwner, prefetchedToday, prefetchedYesterday] =
       await Promise.all([
         employeeOrgId
-          ? prisma.officeConfig.findFirst({
-              where: { organizationId: employeeOrgId },
-              orderBy: { updatedAt: "desc" },
-            })
+          ? (async () => {
+              if (employeeBranchId) {
+                const [branchCfg, orgCfg] = await Promise.all([
+                  prisma.officeConfig.findFirst({
+                    where: { organizationId: employeeOrgId, branchId: employeeBranchId },
+                    orderBy: { updatedAt: "desc" },
+                  }),
+                  prisma.officeConfig.findFirst({
+                    where: { organizationId: employeeOrgId },
+                    orderBy: { updatedAt: "desc" },
+                  }),
+                ]);
+                if (branchCfg && orgCfg) {
+                  const branchTs = branchCfg.updatedAt ? new Date(branchCfg.updatedAt).getTime() : 0;
+                  const orgTs = orgCfg.updatedAt ? new Date(orgCfg.updatedAt).getTime() : 0;
+                  return orgTs > branchTs ? orgCfg : branchCfg;
+                }
+                return branchCfg ?? orgCfg;
+              }
+              return prisma.officeConfig.findFirst({
+                where: { organizationId: employeeOrgId },
+                orderBy: { updatedAt: "desc" },
+              });
+            })()
           : Promise.resolve(null),
         employeeOrgId && prisma.organization && typeof prisma.organization.findUnique === "function"
           ? prisma.organization.findUnique({
@@ -197,8 +220,8 @@ export async function handleAttendanceScan(req: Request) {
 
     const activeConfig = officeConfig || {
       officeName: "Kantor Utama",
-      latitude: -6.2088,
-      longitude: 106.8456,
+      latitude: 0,
+      longitude: 0,
       radiusMeters: 50,
       officePublicIp: "127.0.0.1",
       officeWifiBssids: null,
@@ -301,6 +324,27 @@ export async function handleAttendanceScan(req: Request) {
     // 4. Strict GPS Geofence & Anti-Fake-GPS Verification (if enforceGeofence == true)
     let distanceMeters: number | null = null;
     if (activeConfig.enforceGeofence) {
+      const hasConfiguredOfficePin = Boolean(
+        officeConfig &&
+          typeof activeConfig.latitude === "number" &&
+          typeof activeConfig.longitude === "number" &&
+          Number.isFinite(activeConfig.latitude) &&
+          Number.isFinite(activeConfig.longitude) &&
+          Math.abs(activeConfig.latitude) <= 90 &&
+          Math.abs(activeConfig.longitude) <= 180 &&
+          !(Math.abs(activeConfig.latitude) < 0.0001 && Math.abs(activeConfig.longitude) < 0.0001)
+      );
+      if (!hasConfiguredOfficePin) {
+        return NextResponse.json(
+          {
+            error:
+              "Lokasi kantor belum dikonfigurasi oleh Owner. Hubungi atasan untuk menentukan titik lokasi kantor di pengaturan Admin.",
+            code: "OFFICE_LOCATION_NOT_CONFIGURED",
+          },
+          { status: 403 }
+        );
+      }
+
       if (
         typeof latitude !== "number" ||
         typeof longitude !== "number" ||
@@ -401,7 +445,11 @@ export async function handleAttendanceScan(req: Request) {
       const measurementBuffer = Math.min(Math.max(0, (accuracy || 0) * 0.5), maxBuffer);
       const effectiveDistance = Math.max(0, distanceMeters - measurementBuffer);
 
-      if (effectiveDistance > activeConfig.radiusMeters) {
+      if (
+        !Number.isFinite(distanceMeters) ||
+        !Number.isFinite(effectiveDistance) ||
+        effectiveDistance > activeConfig.radiusMeters
+      ) {
         return NextResponse.json(
           {
             error: `Lokasi Anda terdeteksi ${distanceMeters}m dari titik kantor (batas ${activeConfig.radiusMeters}m, akurasi GPS ±${Math.round(accuracy || 0)}m). Pastikan GPS presisi aktif atau periksa pin kantor di Admin.`,
@@ -617,8 +665,9 @@ export async function handleAttendanceScan(req: Request) {
         );
       }
 
-      // Impossible Travel / Teleportation Guard between Check-In & Check-Out GPS
+      // Impossible Travel / Teleportation Guard between Check-In & Check-Out GPS (only when GPS geofence is enforced)
       if (
+        activeConfig.enforceGeofence &&
         typeof latitude === "number" &&
         typeof longitude === "number" &&
         typeof existingRecord.checkInLatitude === "number" &&

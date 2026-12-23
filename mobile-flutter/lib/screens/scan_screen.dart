@@ -43,6 +43,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   int _officeRadiusMeters = 50;
   int _maxGpsAccuracy = 80;
   bool _enforceGeofence = true;
+  bool _needsBssidLocation = false;
+  bool _geofenceMetaLoaded = false;
   bool _torchOn = false;
   bool _submitting = false;
   String? _statusMessage;
@@ -92,9 +94,24 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         return;
       }
 
-      // Request Location permission sequentially AFTER Camera dialog closes
-      await _requestLocationPermission(promptUser: true);
-      unawaited(_loadOfficeGeofenceMeta());
+      // Seed geofence policy from cache, then check live server config (capped at 2s)
+      // so we don't prompt for GPS when neither geofence nor BSSID fallback needs Location.
+      final cachedDash = await widget.attendance.getCachedDashboard();
+      if (cachedDash != null && mounted) {
+        _applyGeofenceFromDashboard(cachedDash);
+      }
+      await _loadOfficeGeofenceMeta(forceRefresh: true, manageGps: false)
+          .timeout(const Duration(seconds: 2), onTimeout: () => false);
+      if (!mounted) return;
+
+      // Request Location permission sequentially AFTER Camera dialog closes when GPS geofence
+      // OR Android Wi-Fi BSSID fallback (which requires ACCESS_FINE_LOCATION on Android 8+) is active.
+      if (_enforceGeofence || _needsBssidLocation) {
+        await _requestLocationPermission(promptUser: true);
+      } else {
+        await _stopLiveGpsStream();
+        await _refreshWifiHardware();
+      }
       if (!mounted) return;
 
       final prev = _scanner;
@@ -119,28 +136,64 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _loadOfficeGeofenceMeta() async {
+  void _applyGeofenceFromDashboard(Map<String, dynamic> dash) {
+    final sec = dash['security'];
+    if (sec is! Map<String, dynamic> || !mounted) return;
+    final geo = sec['officeGeofence'];
+    setState(() {
+      _geofenceMetaLoaded = true;
+      _enforceGeofence = sec['enforceGeofence'] != false;
+      _needsBssidLocation = sec['enforceWifiIp'] == true && sec['hasBssidFallback'] == true;
+      if (geo is Map<String, dynamic>) {
+        final lat = (geo['latitude'] as num?)?.toDouble();
+        final lng = (geo['longitude'] as num?)?.toDouble();
+        final rad = (geo['radiusMeters'] as num?)?.toInt();
+        final maxAcc = (geo['maxGpsAccuracy'] as num?)?.toInt();
+        final validPin = lat != null &&
+            lng != null &&
+            lat.isFinite &&
+            lng.isFinite &&
+            !(lat.abs() < 0.0001 && lng.abs() < 0.0001);
+        _officeLat = validPin ? lat : null;
+        _officeLng = validPin ? lng : null;
+        if (rad != null && rad > 0) _officeRadiusMeters = rad;
+        if (maxAcc != null && maxAcc > 0) _maxGpsAccuracy = maxAcc;
+      } else {
+        _officeLat = null;
+        _officeLng = null;
+      }
+    });
+  }
+
+  Future<bool> _loadOfficeGeofenceMeta({
+    bool forceRefresh = false,
+    bool manageGps = true,
+  }) async {
     try {
-      final dash = await widget.attendance.getDashboard(useMemoryTtl: true);
-      final sec = dash['security'];
-      if (sec is! Map<String, dynamic> || !mounted) return;
-      final geo = sec['officeGeofence'];
-      setState(() {
-        _enforceGeofence = sec['enforceGeofence'] != false;
-        if (geo is Map<String, dynamic>) {
-          final lat = (geo['latitude'] as num?)?.toDouble();
-          final lng = (geo['longitude'] as num?)?.toDouble();
-          final rad = (geo['radiusMeters'] as num?)?.toInt();
-          final maxAcc = (geo['maxGpsAccuracy'] as num?)?.toInt();
-          if (lat != null && lng != null) {
-            _officeLat = lat;
-            _officeLng = lng;
-          }
-          if (rad != null && rad > 0) _officeRadiusMeters = rad;
-          if (maxAcc != null && maxAcc > 0) _maxGpsAccuracy = maxAcc;
+      final dash = await widget.attendance.getDashboard(
+        allowStaleFallback: !forceRefresh,
+        useMemoryTtl: !forceRefresh,
+      );
+      if (!mounted) return false;
+      final prevEnforce = _enforceGeofence;
+      final prevNeedsBssid = _needsBssidLocation;
+      _applyGeofenceFromDashboard(dash);
+      if (manageGps && mounted) {
+        final needsLocNow = _enforceGeofence || _needsBssidLocation;
+        final neededLocBefore = prevEnforce || prevNeedsBssid;
+        if (_enforceGeofence && (!prevEnforce || _gpsSub == null)) {
+          unawaited(_requestLocationPermission(promptUser: !prevEnforce));
+        } else if (needsLocNow && !neededLocBefore) {
+          unawaited(_requestLocationPermission(promptUser: true));
+        } else if (!_enforceGeofence) {
+          unawaited(_stopLiveGpsStream());
+          unawaited(_refreshWifiHardware());
         }
-      });
-    } catch (_) {}
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> _requestLocationPermission({bool promptUser = true, bool resetFix = false}) async {
@@ -165,7 +218,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       });
 
       await _refreshWifiHardware();
-      if (locStatus.isGranted && serviceOn && !reduced) {
+      if (_enforceGeofence && locStatus.isGranted && serviceOn && !reduced) {
         unawaited(_startLiveGpsStream());
       } else {
         await _stopLiveGpsStream();
@@ -254,8 +307,12 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         unawaited(_initPermissionsAndMountScanner());
         return;
       }
-      unawaited(_requestLocationPermission(promptUser: false));
-      unawaited(_loadOfficeGeofenceMeta());
+      unawaited(_loadOfficeGeofenceMeta(forceRefresh: true, manageGps: true));
+      if (_enforceGeofence || _needsBssidLocation) {
+        unawaited(_requestLocationPermission(promptUser: false));
+      } else {
+        unawaited(_refreshWifiHardware());
+      }
       if (ctrl != null) {
         unawaited(ctrl.start().catchError((_) {}));
       }
@@ -294,7 +351,9 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
     setState(() {
       _submitting = true;
-      _statusMessage = 'Memverifikasi lokasi GPS & Wi-Fi kantor...';
+      _statusMessage = _enforceGeofence
+          ? 'Memverifikasi lokasi GPS & Wi-Fi kantor...'
+          : 'Memverifikasi QR & jaringan kantor...';
     });
 
     // Pause camera ML Kit pipeline while verifying & submitting so GPU/battery aren't burned behind scrim
@@ -305,42 +364,91 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     var scanSucceeded = false;
 
     try {
-      // No biometric/fingerprint gate on QR scan: phone is already hardware-bound,
-      // and avoiding the OS fingerprint popup ensures 15s dynamic QR tokens never expire mid-scan.
-      Position? pos;
-      try {
-        // Reuse live GNSS position ONLY when fresh (<= 15s) and genuinely precise (<= 35m)
-        final cached = _cachedPosition;
-        if (!_isApproximateLocation &&
-            AttendanceService.isCachedPositionUsable(
-              cached,
-              maxAccuracyMeters: 35.0,
-              maxAgeSeconds: 15,
-            )) {
-          pos = cached;
-        } else {
-          if (mounted) {
-            setState(() => _statusMessage = 'Mengunci sinyal GPS presisi...');
-          }
-          pos = await widget.attendance.acquireVerifiedGps(
-            targetAccuracyMeters: 25.0,
-            maxWait: const Duration(seconds: 4),
-          );
-          if (mounted) setState(() => _cachedPosition = pos);
-        }
-      } catch (gpsErr) {
-        // Check if workspace actually requires GPS geofencing before failing closed
-        final dash = await widget.attendance.getDashboard(useMemoryTtl: true).catchError((_) => <String, dynamic>{});
-        final enforceGeo = (dash['security'] as Map<String, dynamic>?)?['enforceGeofence'] != false;
-        if (enforceGeo) {
-          await _requestLocationPermission(promptUser: false);
-          rethrow;
-        }
-      }
-
+      // Capture local Wi-Fi hardware first (fast OS call)
       final wifiSnap = await widget.attendance.captureWifiHardware();
       if (mounted) {
         setState(() => _wifiSnapshot = wifiSnap);
+      }
+      final bool hasWifiSignal = wifiSnap.hasWifiBssid || wifiSnap.hasLocalLanIp;
+
+      // No biometric/fingerprint gate on QR scan: phone is already hardware-bound,
+      // and avoiding the OS fingerprint popup ensures 15s dynamic QR tokens never expire mid-scan.
+      Position? pos;
+      if (_enforceGeofence) {
+        try {
+          // Reuse live GNSS position ONLY when fresh (<= 15s) and genuinely precise (<= 35m)
+          final cached = _cachedPosition;
+          if (!_isApproximateLocation &&
+              AttendanceService.isCachedPositionUsable(
+                cached,
+                maxAccuracyMeters: 35.0,
+                maxAgeSeconds: 15,
+              )) {
+            pos = cached;
+          } else {
+            if (mounted) {
+              setState(() => _statusMessage = 'Mengunci sinyal GPS presisi...');
+            }
+            pos = await widget.attendance.acquireVerifiedGps(
+              targetAccuracyMeters: 25.0,
+              maxWait: const Duration(seconds: 4),
+            );
+            if (mounted) setState(() => _cachedPosition = pos);
+          }
+        } catch (gpsErr) {
+          // Re-verify live server policy (no stale TTL/offline cache) before failing closed
+          final refreshed = await _loadOfficeGeofenceMeta(
+            forceRefresh: true,
+            manageGps: true,
+          );
+          if (!refreshed || _enforceGeofence) {
+            await _requestLocationPermission(promptUser: false);
+            rethrow;
+          }
+          pos = null;
+        }
+
+        if (_enforceGeofence) {
+          var check = AttendanceService.evaluateClientGeofence(
+            enforceGeofence: _enforceGeofence,
+            position: pos,
+            officeLat: _officeLat,
+            officeLng: _officeLng,
+            officeRadiusMeters: _officeRadiusMeters,
+            maxGpsAccuracy: _maxGpsAccuracy,
+            hasWifiSignal: hasWifiSignal,
+            requireConfiguredOfficePin: _geofenceMetaLoaded,
+          );
+          if (!check.allowed) {
+            // Re-check live office config once in case Admin just set or moved the pin,
+            // widened the radius, or turned enforceGeofence OFF.
+            final refreshed = await _loadOfficeGeofenceMeta(
+              forceRefresh: true,
+              manageGps: true,
+            );
+            if (refreshed) {
+              check = AttendanceService.evaluateClientGeofence(
+                enforceGeofence: _enforceGeofence,
+                position: pos,
+                officeLat: _officeLat,
+                officeLng: _officeLng,
+                officeRadiusMeters: _officeRadiusMeters,
+                maxGpsAccuracy: _maxGpsAccuracy,
+                hasWifiSignal: hasWifiSignal,
+                requireConfiguredOfficePin: _geofenceMetaLoaded,
+              );
+            }
+            if (!check.allowed) {
+              if (mounted) {
+                setState(() => _statusMessage = check.message);
+              }
+              return;
+            }
+            if (!_enforceGeofence) {
+              pos = null;
+            }
+          }
+        }
       }
 
       final res = await widget.attendance.submitQrScan(
@@ -359,6 +467,12 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       );
       widget.onScanCompleted();
     } on ApiException catch (e) {
+      if (e.code == 'GPS_REQUIRED' ||
+          e.code == 'GEO_OUT_OF_BOUNDS' ||
+          e.code == 'GPS_LOW_ACCURACY' ||
+          e.code == 'OFFICE_LOCATION_NOT_CONFIGURED') {
+        unawaited(_loadOfficeGeofenceMeta(forceRefresh: true, manageGps: true));
+      }
       if (e.code == 'EARLY_CHECKOUT_RESTRICTED' && mounted) {
         final reason = await _promptEarlyReason(e.message);
         if (reason != null && reason.trim().isNotEmpty && mounted) {
@@ -589,24 +703,30 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                 _officeLng!,
               ).round()
             : null;
-    final bool hasOfficeWifiSignal =
-        wifi?.hasWifiBssid == true || wifi?.hasLocalLanIp == true;
-    final int effectiveMaxAccuracy = hasOfficeWifiSignal && _maxGpsAccuracy < 150
-        ? 150
-        : _maxGpsAccuracy;
-    final double effectiveBuffer = pos != null
-        ? (pos.accuracy * 0.5).clamp(0, hasOfficeWifiSignal ? 50 : 25).toDouble()
+    // Do not treat arbitrary Wi-Fi networks (e.g. home/cafe Wi-Fi) as verified office Wi-Fi;
+    // use strict configured thresholds on the live indicator while server validates office network.
+    final double strictBuffer = pos != null
+        ? (pos.accuracy * 0.5).clamp(0, 25).toDouble()
         : 0.0;
     final bool gpsPreciseLocked =
-        gpsReady && pos != null && pos.accuracy > 0 && pos.accuracy <= effectiveMaxAccuracy;
+        gpsReady && pos != null && pos.accuracy > 0 && pos.accuracy <= _maxGpsAccuracy;
     final bool outOfOfficeRange = _enforceGeofence &&
         gpsPreciseLocked &&
         distanceToOffice != null &&
-        (distanceToOffice - effectiveBuffer) > _officeRadiusMeters;
+        (distanceToOffice - strictBuffer) > _officeRadiusMeters;
+
+    final bool officePinUnconfigured =
+        _enforceGeofence && _geofenceMetaLoaded && (_officeLat == null || _officeLng == null);
 
     final String gpsLabel;
     final Color gpsColor;
-    if (!_locationGranted) {
+    if (!_enforceGeofence) {
+      gpsLabel = 'Geofence GPS tidak diwajibkan';
+      gpsColor = p.green;
+    } else if (officePinUnconfigured) {
+      gpsLabel = 'Lokasi kantor belum diatur oleh Owner';
+      gpsColor = p.red;
+    } else if (!_locationGranted) {
       gpsLabel = 'Izin Lokasi belum aktif';
       gpsColor = p.orange;
     } else if (!_locationServiceEnabled) {
@@ -625,7 +745,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       gpsLabel =
           'GPS ±${posAcc}m · ${formatDistanceLabel(distanceToOffice)} dari kantor (batas ${formatDistanceLabel(_officeRadiusMeters)})';
       gpsColor = p.red;
-    } else if (_enforceGeofence && distanceToOffice != null) {
+    } else if (distanceToOffice != null) {
       gpsLabel = 'GPS Presisi (±${posAcc}m) · ${formatDistanceLabel(distanceToOffice)} dari kantor';
       gpsColor = p.green;
     } else {
@@ -656,7 +776,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                         overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    if (!gpsReady)
+                    if (_enforceGeofence && !officePinUnconfigured && !gpsReady)
                       TextButton(
                         onPressed: (_locationPermanentlyDenied || _isApproximateLocation)
                             ? openAppSettings
@@ -710,9 +830,15 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
                     IconButton(
                       tooltip: 'Segarkan Wi-Fi & GPS',
                       icon: Icon(Icons.refresh_rounded, size: 18, color: p.muted),
-                      onPressed: () {
-                        unawaited(_loadOfficeGeofenceMeta());
-                        unawaited(_requestLocationPermission(promptUser: false, resetFix: true));
+                      onPressed: () async {
+                        await _loadOfficeGeofenceMeta(forceRefresh: true, manageGps: false);
+                        if (!mounted) return;
+                        if (_enforceGeofence || _needsBssidLocation) {
+                          unawaited(_requestLocationPermission(promptUser: false, resetFix: _enforceGeofence));
+                        } else {
+                          unawaited(_stopLiveGpsStream());
+                          unawaited(_refreshWifiHardware());
+                        }
                       },
                     ),
                   ],

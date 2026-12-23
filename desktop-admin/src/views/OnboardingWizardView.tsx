@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, Check, Shield } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, Check, Shield } from "lucide-react";
 import type { DeductionPolicyItem, OrganizationInfo, ShiftItem } from "@/domain/models";
 import { officeConfigService, organizationService, shiftPolicyService } from "@/services";
 import { formatTenantDisplay } from "@/services/organizationService";
@@ -14,6 +14,10 @@ import { ToggleSwitch } from "@/components/hig/ToggleSwitch";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { MapLocationPicker } from "@/components/hig/MapLocationPicker";
 import { QrCodeImage } from "@/components/hig/QrCodeImage";
+
+function isUnconfiguredPin(lat: number, lng: number): boolean {
+  return !Number.isFinite(lat) || !Number.isFinite(lng) || (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
+}
 
 interface OnboardingWizardViewProps {
   onComplete: (tenantDisplayName?: string) => void;
@@ -34,9 +38,12 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
   const [locationLabel, setLocationLabel] = useState("");
   const [latitude, setLatitude] = useState(-6.2088);
   const [longitude, setLongitude] = useState(106.8456);
+  const [hasConfiguredPin, setHasConfiguredPin] = useState(false);
   const [radiusMeters, setRadiusMeters] = useState(50);
   const [autoSyncIp, setAutoSyncIp] = useState(true);
   const [detectedIp, setDetectedIp] = useState<string | null>(null);
+  const [enforceGeofence, setEnforceGeofence] = useState(true);
+  const [maxGpsAccuracy, setMaxGpsAccuracy] = useState(80);
 
   // Step 2: Late & Early-out rules state
   const [simLateMinutes, setSimLateMinutes] = useState(26);
@@ -70,11 +77,18 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
         }
         if (officeCfg) {
           if (!orgInfo?.name) setTenantName(officeCfg.officeName || "Kantor Utama");
-          setLatitude(officeCfg.latitude);
-          setLongitude(officeCfg.longitude);
+          if (!isUnconfiguredPin(officeCfg.latitude, officeCfg.longitude)) {
+            setLatitude(officeCfg.latitude);
+            setLongitude(officeCfg.longitude);
+            setHasConfiguredPin(true);
+          } else {
+            setHasConfiguredPin(false);
+          }
           setRadiusMeters(officeCfg.radiusMeters || 50);
           setAutoSyncIp(officeCfg.autoSyncIp ?? true);
           setDetectedIp(officeCfg.officePublicIp ?? null);
+          setEnforceGeofence(officeCfg.enforceGeofence ?? true);
+          setMaxGpsAccuracy(officeCfg.maxGpsAccuracy || 80);
         }
         if (policies[0]) {
           setDefaultPolicy(policies[0]);
@@ -147,18 +161,26 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
           organizationService.update({ name: cleanName, locationLabel: cleanLoc }),
           officeConfigService.save({
             officeName: formattedDisplay,
-            latitude,
-            longitude,
+            latitude: hasConfiguredPin ? latitude : 0,
+            longitude: hasConfiguredPin ? longitude : 0,
             radiusMeters,
             officePublicIp: publicIp,
             autoSyncIp,
             // Only enforce Wi-Fi IP lock when a public IP was actually detected
             enforceWifiIp: Boolean(autoSyncIp && publicIp),
-            enforceGeofence: true,
-            maxGpsAccuracy: 80,
+            enforceGeofence,
+            maxGpsAccuracy,
           }),
         ]);
         if (updatedOrg) setOrg(updatedOrg);
+        if (!hasConfiguredPin && enforceGeofence) {
+          showToast(
+            isId
+              ? "Lokasi kantor belum ditentukan — atur pin di Pengaturan Kantor agar karyawan dapat presensi."
+              : "Office pin not set yet — set it in Office Settings before employees punch in.",
+            "info"
+          );
+        }
         setStep(2);
       } catch (err) {
         showToast(DomainError.fromUnknown(err).message, "error");
@@ -341,6 +363,20 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                   </div>
                 </div>
 
+                {!hasConfiguredPin && (
+                  <div
+                    role="status"
+                    className="flex items-start gap-2 rounded-xl px-3 py-2 text-[12px] border bg-warning-tint border-[var(--hig-orange)]/25 text-warning"
+                  >
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                    <span className="leading-snug">
+                      {isId
+                        ? "Tentukan titik lokasi kantor Anda di peta agar presensi Geofence GPS aktif."
+                        : "Set your office pin on the map so GPS Geofence attendance can verify employee check-ins."}
+                    </span>
+                  </div>
+                )}
+
                 <MapLocationPicker
                   latitude={latitude}
                   longitude={longitude}
@@ -351,6 +387,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                   onChange={({ latitude: lat, longitude: lng }) => {
                     setLatitude(lat);
                     setLongitude(lng);
+                    setHasConfiguredPin(!isUnconfiguredPin(lat, lng));
                   }}
                 />
               </Card>
@@ -645,7 +682,13 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
                 />
                 <SummaryRow
                   title={t.onboarding.step4Item2Title}
-                  subtitle={`${latitude.toFixed(4)}, ${longitude.toFixed(4)} · ${t.onboarding.step1RadiusLabel} ${radiusMeters}m · ${
+                  subtitle={`${
+                    hasConfiguredPin
+                      ? `${latitude.toFixed(4)}, ${longitude.toFixed(4)}`
+                      : isId
+                      ? "Pin belum diatur (atur di Pengaturan Kantor)"
+                      : "Pin not set (configure in Office Settings)"
+                  } · ${t.onboarding.step1RadiusLabel} ${radiusMeters}m · ${
                     autoSyncIp ? t.onboarding.autoSyncOn : t.onboarding.autoSyncOff
                   }`}
                 />

@@ -44,6 +44,21 @@ export async function GET(req: Request) {
     dailySalarySnapshot: true,
   } as const;
 
+  const employeeBranchId =
+    (employee as { branchId?: string | null }).branchId ?? null;
+
+  const officeCfgSelect = {
+    latitude: true,
+    longitude: true,
+    radiusMeters: true,
+    maxGpsAccuracy: true,
+    enforceGeofence: true,
+    enforceWifiIp: true,
+    allowBssidFallback: true,
+    officeWifiBssids: true,
+    updatedAt: true,
+  } as const;
+
   const [org, officeCfg, initialToday, initialYesterday, latestCompleted] = await Promise.all([
     orgId
       ? prisma.organization.findUnique({
@@ -52,20 +67,33 @@ export async function GET(req: Request) {
         })
       : Promise.resolve(null),
     orgId
-      ? prisma.officeConfig.findFirst({
-          where: { organizationId: orgId },
-          orderBy: { updatedAt: "desc" },
-          select: {
-            latitude: true,
-            longitude: true,
-            radiusMeters: true,
-            maxGpsAccuracy: true,
-            enforceGeofence: true,
-            enforceWifiIp: true,
-            allowBssidFallback: true,
-            officeWifiBssids: true,
-          },
-        })
+      ? (async () => {
+          if (employeeBranchId) {
+            const [branchCfg, orgCfg] = await Promise.all([
+              prisma.officeConfig.findFirst({
+                where: { organizationId: orgId, branchId: employeeBranchId },
+                orderBy: { updatedAt: "desc" },
+                select: officeCfgSelect,
+              }),
+              prisma.officeConfig.findFirst({
+                where: { organizationId: orgId },
+                orderBy: { updatedAt: "desc" },
+                select: officeCfgSelect,
+              }),
+            ]);
+            if (branchCfg && orgCfg) {
+              const branchTs = branchCfg.updatedAt ? new Date(branchCfg.updatedAt).getTime() : 0;
+              const orgTs = orgCfg.updatedAt ? new Date(orgCfg.updatedAt).getTime() : 0;
+              return orgTs > branchTs ? orgCfg : branchCfg;
+            }
+            return branchCfg ?? orgCfg;
+          }
+          return prisma.officeConfig.findFirst({
+            where: { organizationId: orgId },
+            orderBy: { updatedAt: "desc" },
+            select: officeCfgSelect,
+          });
+        })()
       : Promise.resolve(null),
     prisma.attendanceRecord.findUnique({
       where: {
@@ -179,6 +207,17 @@ export async function GET(req: Request) {
     }
   }
 
+  const hasConfiguredOfficePin = Boolean(
+    officeCfg &&
+      typeof officeCfg.latitude === "number" &&
+      typeof officeCfg.longitude === "number" &&
+      Number.isFinite(officeCfg.latitude) &&
+      Number.isFinite(officeCfg.longitude) &&
+      Math.abs(officeCfg.latitude) <= 90 &&
+      Math.abs(officeCfg.longitude) <= 180 &&
+      !(Math.abs(officeCfg.latitude) < 0.0001 && Math.abs(officeCfg.longitude) < 0.0001)
+  );
+
   return NextResponse.json({
     security: {
       enforceGeofence: officeCfg?.enforceGeofence ?? true,
@@ -190,7 +229,7 @@ export async function GET(req: Request) {
         current.user.deviceRegistration?.credentialId &&
           current.user.deviceRegistration?.isActive
       ),
-      officeGeofence: officeCfg
+      officeGeofence: hasConfiguredOfficePin && officeCfg
         ? {
             latitude: officeCfg.latitude,
             longitude: officeCfg.longitude,
@@ -255,5 +294,10 @@ export async function GET(req: Request) {
           status: latestCompleted.status,
         }
       : null,
+  },
+  {
+    headers: {
+      "Cache-Control": "no-store, max-age=0",
+    },
   });
 }

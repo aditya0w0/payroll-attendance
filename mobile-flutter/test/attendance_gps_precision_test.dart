@@ -306,4 +306,200 @@ void main() {
       expect(api.lastBody?['earlyCheckoutReason'], 'Izin medis');
     });
   });
+
+  group('AttendanceService.evaluateClientGeofence pre-flight enforcement', () {
+    const officeLat = -6.930549;
+    const officeLng = 109.658312;
+    final now = DateTime(2026, 12, 15, 8, 0, 0);
+
+    test('allows scan without GPS when enforceGeofence is disabled', () {
+      final res = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: false,
+        position: null,
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+      );
+      expect(res.allowed, isTrue);
+    });
+
+    test('blocks missing GPS with GPS_REQUIRED when enforceGeofence is enabled', () {
+      final res = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: null,
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+      );
+      expect(res.allowed, isFalse);
+      expect(res.code, 'GPS_REQUIRED');
+    });
+
+    test('blocks out-of-bounds employee on cellular and far-away home Wi-Fi', () {
+      // ~90m away with ±12m accuracy -> effective 84m > 50m (blocked even under indoor Wi-Fi envelope)
+      final cellularOut = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat + 0.00081,
+          lng: officeLng,
+          accuracy: 12,
+          timestamp: now,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        hasWifiSignal: false,
+      );
+      expect(cellularOut.allowed, isFalse);
+      expect(cellularOut.code, 'GEO_OUT_OF_BOUNDS');
+
+      // ~300m away on home Wi-Fi -> blocked even with maximum 50m Wi-Fi buffer
+      final homeWifiOut = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat + 0.0027,
+          lng: officeLng,
+          accuracy: 20,
+          timestamp: now,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        hasWifiSignal: true,
+      );
+      expect(homeWifiOut.allowed, isFalse);
+      expect(homeWifiOut.code, 'GEO_OUT_OF_BOUNDS');
+    });
+
+    test('blocks coarse GPS accuracy exceeding max envelope and enforces strict mode when requested', () {
+      // > 150m accuracy is always blocked client-side even under indoor Wi-Fi envelope
+      final extremeCoarse = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat,
+          lng: officeLng,
+          accuracy: 165,
+          timestamp: now,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        hasWifiSignal: false,
+      );
+      expect(extremeCoarse.allowed, isFalse);
+      expect(extremeCoarse.code, 'GPS_LOW_ACCURACY');
+
+      // 95m accuracy with redacted Wi-Fi BSSID/LAN IP passes client pre-flight so server
+      // can verify Office Public WAN IP (150m indoor ceiling), while strict mode rejects it.
+      final indoorWanIpCandidate = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat,
+          lng: officeLng,
+          accuracy: 95,
+          timestamp: now,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        hasWifiSignal: false,
+      );
+      expect(indoorWanIpCandidate.allowed, isTrue);
+
+      final strictRes = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat,
+          lng: officeLng,
+          accuracy: 95,
+          timestamp: now,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        hasWifiSignal: false,
+        allowServerWifiTolerance: false,
+      );
+      expect(strictRes.allowed, isFalse);
+      expect(strictRes.code, 'GPS_LOW_ACCURACY');
+    });
+
+    test('passes indoor Wi-Fi buffered fix and mocked fix through to server', () {
+      final indoorWifi = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat + 0.0007, // ~78m
+          lng: officeLng,
+          accuracy: 90,
+          timestamp: now,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        hasWifiSignal: false, // even when OS redacts BSSID/LAN IP, WAN IP may still match server-side
+      );
+      expect(indoorWifi.allowed, isTrue);
+
+      final mocked = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(
+          lat: officeLat + 0.01,
+          lng: officeLng,
+          accuracy: 5,
+          timestamp: now,
+          isMocked: true,
+        ),
+        officeLat: officeLat,
+        officeLng: officeLng,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+      );
+      expect(mocked.allowed, isTrue);
+    });
+
+    test('blocks with OFFICE_LOCATION_NOT_CONFIGURED when owner has not set office pin', () {
+      final nullPin = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(lat: officeLat, lng: officeLng, accuracy: 10, timestamp: now),
+        officeLat: null,
+        officeLng: null,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        requireConfiguredOfficePin: true,
+      );
+      expect(nullPin.allowed, isFalse);
+      expect(nullPin.code, 'OFFICE_LOCATION_NOT_CONFIGURED');
+
+      final zeroPin = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: true,
+        position: _pos(lat: officeLat, lng: officeLng, accuracy: 10, timestamp: now),
+        officeLat: 0,
+        officeLng: 0,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        requireConfiguredOfficePin: true,
+      );
+      expect(zeroPin.allowed, isFalse);
+      expect(zeroPin.code, 'OFFICE_LOCATION_NOT_CONFIGURED');
+
+      final disabledGeo = AttendanceService.evaluateClientGeofence(
+        enforceGeofence: false,
+        position: null,
+        officeLat: null,
+        officeLng: null,
+        officeRadiusMeters: 50,
+        maxGpsAccuracy: 80,
+        requireConfiguredOfficePin: true,
+      );
+      expect(disabledGeo.allowed, isTrue);
+    });
+  });
 }

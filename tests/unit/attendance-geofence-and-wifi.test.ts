@@ -578,6 +578,7 @@ describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard
       const body = await res.json();
 
       expect(res.status).toBe(200);
+      expect(res.headers.get("cache-control")).toBe("no-store, max-age=0");
       expect(body.security).toEqual({
         enforceGeofence: true,
         enforceWifiIp: true,
@@ -589,6 +590,163 @@ describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard
           radiusMeters: 50,
           maxGpsAccuracy: 80,
         },
+      });
+    });
+
+    it("resolves branch-specific OfficeConfig when employee belongs to a branch and falls back to org config otherwise", async () => {
+      const session = buildEmployeeSession();
+      (session.user.employeeProfile as any).branchId = "branch_2";
+      getCurrentUserMock.mockResolvedValue(session);
+
+      const branchCfg = buildOfficeConfig({
+        id: "cfg_branch_2",
+        branchId: "branch_2",
+        latitude: -6.99,
+        longitude: 110.42,
+        radiusMeters: 120,
+        enforceGeofence: false,
+      });
+      prismaMock.officeConfig.findFirst.mockResolvedValueOnce(branchCfg);
+
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.security.enforceGeofence).toBe(false);
+      expect(body.security.officeGeofence).toEqual({
+        latitude: -6.99,
+        longitude: 110.42,
+        radiusMeters: 120,
+        maxGpsAccuracy: 80,
+      });
+      expect(prismaMock.officeConfig.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: "org_geo", branchId: "branch_2" },
+        })
+      );
+    });
+
+    it("skips impossible-travel GPS rejection on checkout when enforceGeofence is disabled", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValue(
+        buildOfficeConfig({ enforceGeofence: false, enforceWifiIp: false })
+      );
+      const openRecord = {
+        id: "att_remote_out",
+        status: "CHECKED_IN",
+        checkInTime: new Date(Date.now() - 120_000),
+        scheduledStartTime: new Date(Date.now() - 8 * 60 * 60 * 1000),
+        scheduledEndTime: new Date(Date.now() - 60_000),
+        checkInLatitude: OFFICE_LAT,
+        checkInLongitude: OFFICE_LNG,
+        lateMinutes: 0,
+        lateDeduction: 0,
+        dailySalarySnapshot: 150_000,
+        netDailyEarnings: 150_000,
+        deductionPolicySnapshot: JSON.stringify({
+          mode: "PER_MINUTE",
+          rate: 500,
+          gracePeriodMinutes: 10,
+        }),
+      };
+      prismaMock.attendanceRecord.findUnique.mockResolvedValueOnce(openRecord);
+      prismaMock.__tx.attendanceRecord.updateMany.mockResolvedValue({ count: 1 });
+
+      // Simulate ~15km jump in 2 minutes (~450 km/h) when geofence is intentionally disabled
+      const res = await handleAttendanceScan(
+        buildScanRequest(
+          {
+            latitude: OFFICE_LAT + 0.135,
+            longitude: OFFICE_LNG,
+            accuracy: 15,
+            isMockLocation: false,
+          },
+          "198.51.100.99"
+        )
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.action).toBe("CHECK_OUT");
+    });
+
+    it("fails closed with 403 OFFICE_LOCATION_NOT_CONFIGURED when Owner has no officeConfig or Null Island coordinates", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValueOnce(null);
+
+      const missingCfgRes = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: -6.2088,
+          longitude: 106.8456,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      expect(missingCfgRes.status).toBe(403);
+      expect((await missingCfgRes.json()).code).toBe("OFFICE_LOCATION_NOT_CONFIGURED");
+
+      prismaMock.officeConfig.findFirst.mockResolvedValueOnce(
+        buildOfficeConfig({ latitude: 0, longitude: 0, enforceGeofence: true })
+      );
+
+      const zeroPinRes = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      expect(zeroPinRes.status).toBe(403);
+      expect((await zeroPinRes.json()).code).toBe("OFFICE_LOCATION_NOT_CONFIGURED");
+    });
+
+    it("exposes officeGeofence as null on GET /api/employee/dashboard when office pin is still unconfigured (0, 0)", async () => {
+      prismaMock.officeConfig.findFirst.mockResolvedValueOnce(
+        buildOfficeConfig({ latitude: 0, longitude: 0, enforceGeofence: true })
+      );
+
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.security.enforceGeofence).toBe(true);
+      expect(body.security.officeGeofence).toBeNull();
+    });
+
+    it("prefers newer org-wide OfficeConfig over an older stale orphan branch OfficeConfig", async () => {
+      const session = buildEmployeeSession();
+      (session.user.employeeProfile as any).branchId = "branch_stale";
+      getCurrentUserMock.mockResolvedValue(session);
+
+      const staleBranchCfg = buildOfficeConfig({
+        id: "cfg_branch_old",
+        branchId: "branch_stale",
+        latitude: 0,
+        longitude: 0,
+        enforceGeofence: true,
+        updatedAt: new Date("2026-12-01T00:00:00.000Z"),
+      });
+      const freshOrgCfg = buildOfficeConfig({
+        id: "cfg_org_fresh",
+        branchId: null,
+        latitude: OFFICE_LAT,
+        longitude: OFFICE_LNG,
+        radiusMeters: 75,
+        enforceGeofence: true,
+        updatedAt: new Date("2026-12-20T00:00:00.000Z"),
+      });
+      prismaMock.officeConfig.findFirst
+        .mockResolvedValueOnce(staleBranchCfg)
+        .mockResolvedValueOnce(freshOrgCfg);
+
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.security.officeGeofence).toEqual({
+        latitude: OFFICE_LAT,
+        longitude: OFFICE_LNG,
+        radiusMeters: 75,
+        maxGpsAccuracy: 80,
       });
     });
   });

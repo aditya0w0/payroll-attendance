@@ -7,6 +7,20 @@ import 'package:path_provider/path_provider.dart';
 import '../core/api_client.dart';
 import 'wifi_hardware_service.dart';
 
+class ClientGeofenceCheck {
+  final bool allowed;
+  final String? code;
+  final String? message;
+  final int? distanceMeters;
+
+  const ClientGeofenceCheck({
+    required this.allowed,
+    this.code,
+    this.message,
+    this.distanceMeters,
+  });
+}
+
 class AttendanceService {
   final ApiClient api;
   final WifiHardwareService wifiHardware;
@@ -200,6 +214,96 @@ class AttendanceService {
       return true;
     }
     return false;
+  }
+
+  /// Pre-flight client-side geofence enforcement before submitting a QR scan.
+  /// - When [enforceGeofence] is false, always allows submission without GPS.
+  /// - When [position.isMocked] is true, allows submission so the server logs
+  ///   CHEATING_ALERT_GPS_SPOOFING and rejects authoritatively.
+  /// - When [allowServerWifiTolerance] is true (default), client pre-flight uses
+  ///   the server's maximum possible indoor Wi-Fi envelope (150m accuracy, 50m buffer)
+  ///   so legitimate indoor employees on Office Public WAN IP are never falsely
+  ///   rejected client-side when OS redacts BSSID/LAN IP; the server still applies
+  ///   strict configured thresholds whenever Office Wi-Fi does not match.
+  static ClientGeofenceCheck evaluateClientGeofence({
+    required bool enforceGeofence,
+    required Position? position,
+    required double? officeLat,
+    required double? officeLng,
+    required int officeRadiusMeters,
+    required int maxGpsAccuracy,
+    bool hasWifiSignal = false,
+    bool allowServerWifiTolerance = true,
+    bool requireConfiguredOfficePin = false,
+  }) {
+    if (!enforceGeofence) {
+      return const ClientGeofenceCheck(allowed: true);
+    }
+    final bool hasValidOfficePin = officeLat != null &&
+        officeLng != null &&
+        officeLat.isFinite &&
+        officeLng.isFinite &&
+        !(officeLat.abs() < 0.0001 && officeLng.abs() < 0.0001);
+    if (requireConfiguredOfficePin && !hasValidOfficePin) {
+      return const ClientGeofenceCheck(
+        allowed: false,
+        code: 'OFFICE_LOCATION_NOT_CONFIGURED',
+        message:
+            'Lokasi kantor belum dikonfigurasi oleh Owner. Hubungi atasan untuk menentukan titik lokasi kantor di pengaturan Admin.',
+      );
+    }
+    if (position == null) {
+      return const ClientGeofenceCheck(
+        allowed: false,
+        code: 'GPS_REQUIRED',
+        message: 'Koordinat lokasi GPS wajib aktif saat melakukan presensi.',
+      );
+    }
+    if (position.isMocked) {
+      return const ClientGeofenceCheck(allowed: true);
+    }
+
+    final bool useIndoorEnvelope = hasWifiSignal || allowServerWifiTolerance;
+    final int maxPossibleAccuracy =
+        useIndoorEnvelope && maxGpsAccuracy < 150 ? 150 : maxGpsAccuracy;
+    if (!position.accuracy.isFinite ||
+        position.accuracy <= 0 ||
+        position.accuracy > maxPossibleAccuracy) {
+      return ClientGeofenceCheck(
+        allowed: false,
+        code: 'GPS_LOW_ACCURACY',
+        message:
+            'Sinyal GPS belum akurat (±${position.accuracy.round()}m, batas maksimal ${maxPossibleAccuracy}m). Tunggu beberapa detik hingga sinyal GPS presisi terkunci.',
+      );
+    }
+
+    if (hasValidOfficePin) {
+      final int distanceMeters = Geolocator.distanceBetween(
+        position.latitude,
+        position.longitude,
+        officeLat,
+        officeLng,
+      ).round();
+      final double maxPossibleBuffer = (position.accuracy * 0.5)
+          .clamp(0.0, useIndoorEnvelope ? 50.0 : 25.0)
+          .toDouble();
+      final double effectiveDistance =
+          (distanceMeters - maxPossibleBuffer) > 0
+              ? (distanceMeters - maxPossibleBuffer)
+              : 0.0;
+      if (effectiveDistance > officeRadiusMeters) {
+        return ClientGeofenceCheck(
+          allowed: false,
+          code: 'GEO_OUT_OF_BOUNDS',
+          distanceMeters: distanceMeters,
+          message:
+              'Lokasi Anda terdeteksi ${distanceMeters}m dari titik kantor (batas ${officeRadiusMeters}m, akurasi GPS ±${position.accuracy.round()}m). Pastikan Anda berada di area kantor lalu coba lagi.',
+        );
+      }
+      return ClientGeofenceCheck(allowed: true, distanceMeters: distanceMeters);
+    }
+
+    return const ClientGeofenceCheck(allowed: true);
   }
 
   LocationSettings buildHighPrecisionLocationSettings({Duration? timeLimit}) {

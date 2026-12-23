@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. 1.0.7-beta.1)"
+        description: "Release tag version (e.g. 1.0.8)"
         required: false
-        default: "1.0.7-beta.1"
+        default: "1.0.8"
       notes:
         description: "Release notes for the Android Employee APK"
         required: false
@@ -216,11 +216,11 @@ jobs:
           }
 
           (async () => {
+            await publishToRepo(process.env.CURRENT_REPO, process.env.CURRENT_REPO_TOKEN);
             if (process.env.MIRROR_TOKEN && process.env.MIRROR_REPO) {
               await publishToRepo(process.env.MIRROR_REPO, process.env.MIRROR_TOKEN);
             } else {
-              console.warn("RELEASES_PAT secret not set; falling back to publishing on current repo.");
-              await publishToRepo(process.env.CURRENT_REPO, process.env.CURRENT_REPO_TOKEN);
+              console.log("::warning::RELEASES_PAT secret is not configured; skipped automatic mirror to aditya0w0/airapay-releases. Add RELEASES_PAT (Contents: Read & Write on aditya0w0/airapay-releases) in Repository Secrets.");
             }
           })().catch((e) => { console.error(e); process.exit(1); });
           '

@@ -56,8 +56,8 @@ export async function GET(req: Request) {
       data: {
         organizationId: orgId,
         officeName: "Kantor Utama",
-        latitude: -6.2088,
-        longitude: 106.8456,
+        latitude: 0,
+        longitude: 0,
         radiusMeters: 50,
         officePublicIp: null,
         enforceWifiIp: false,

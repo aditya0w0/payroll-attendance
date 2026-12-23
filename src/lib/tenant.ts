@@ -116,8 +116,8 @@ export async function ensureOwnerOrganization(userId: string, displayName?: stri
       data: {
         organizationId: createdOrg.id,
         officeName: orgName,
-        latitude: -6.2088,
-        longitude: 106.8456,
+        latitude: 0,
+        longitude: 0,
         radiusMeters: 50,
         officePublicIp: null,
         enforceWifiIp: false,
@@ -195,8 +195,8 @@ export async function provisionGoogleOwnerInTx(
     data: {
       organizationId: org.id,
       officeName: orgName,
-      latitude: -6.2088,
-      longitude: 106.8456,
+      latitude: 0,
+      longitude: 0,
       radiusMeters: 50,
       officePublicIp: null,
       enforceWifiIp: false,

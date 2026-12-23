@@ -81,6 +81,8 @@ export function MapLocationPicker({
   const tileLayerRef = useRef<L.TileLayer | null>(null);
   const markerRef = useRef<L.Marker | null>(null);
   const circleRef = useRef<L.Circle | null>(null);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
 
   const [query, setQuery] = useState("");
   const [searching, setSearching] = useState(false);
@@ -251,7 +253,7 @@ export function MapLocationPicker({
       const nextLat = Number(pos.lat.toFixed(6));
       const nextLng = Number(pos.lng.toFixed(6));
       circle.setLatLng([nextLat, nextLng]);
-      onChange({ latitude: nextLat, longitude: nextLng });
+      onChangeRef.current({ latitude: nextLat, longitude: nextLng });
     });
 
     map.on("click", (ev: L.LeafletMouseEvent) => {
@@ -259,7 +261,7 @@ export function MapLocationPicker({
       const nextLng = Number(ev.latlng.lng.toFixed(6));
       marker.setLatLng([nextLat, nextLng]);
       circle.setLatLng([nextLat, nextLng]);
-      onChange({ latitude: nextLat, longitude: nextLng });
+      onChangeRef.current({ latitude: nextLat, longitude: nextLng });
     });
 
     // React to system/manual dark mode switches live (when in street basemap mode)

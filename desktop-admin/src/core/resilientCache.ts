@@ -61,14 +61,22 @@ export class ResilientRequestCache {
     this.inFlight.clear();
   }
 
-  async run<T>(method: string, path: string, fetcher: () => Promise<T>): Promise<T> {
-    if (!this.isCacheableGet(method, path)) {
+  async run<T>(
+    method: string,
+    path: string,
+    fetcher: () => Promise<T>,
+    options?: { skipCache?: boolean }
+  ): Promise<T> {
+    if (options?.skipCache || !this.isCacheableGet(method, path)) {
       const isMutation = method.toUpperCase() !== "GET";
       if (isMutation) {
         this.invalidateAll();
       }
       try {
         const res = await fetcher();
+        if (!isMutation && this.isCacheableGet(method, path)) {
+          this.cache.set(path, { data: res, storedAt: Date.now() });
+        }
         this.setHealth("online");
         return res;
       } finally {

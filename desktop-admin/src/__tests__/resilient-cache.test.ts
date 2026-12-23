@@ -123,4 +123,31 @@ describe("ResilientRequestCache bad-connection fallback & deduplication", () => 
       })
     ).rejects.toThrow("Network down");
   });
+
+  it("bypasses fresh TTL cache when skipCache is true and refreshes cached entry", async () => {
+    const cache = new ResilientRequestCache(60_000, 60_000);
+    let version = 1;
+
+    const first = await cache.run("GET", "/api/owner/office-config", async () => ({
+      enforceGeofence: true,
+      version,
+    }));
+    expect(first.version).toBe(1);
+
+    version = 2;
+    const cached = await cache.run("GET", "/api/owner/office-config", async () => ({
+      enforceGeofence: false,
+      version,
+    }));
+    expect(cached.version).toBe(1);
+
+    const bypassed = await cache.run(
+      "GET",
+      "/api/owner/office-config",
+      async () => ({ enforceGeofence: false, version }),
+      { skipCache: true }
+    );
+    expect(bypassed.version).toBe(2);
+    expect(bypassed.enforceGeofence).toBe(false);
+  });
 });

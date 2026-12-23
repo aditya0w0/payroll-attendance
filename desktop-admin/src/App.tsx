@@ -13,7 +13,6 @@ import { DashboardView } from "@/views/DashboardView";
 import {
   isAttendancePendingApproval,
   type AdminAccessInfo,
-  type OfficeConfig,
 } from "@/domain/models";
 
 const OnboardingWizardView = lazy(() =>
@@ -91,7 +90,6 @@ function WorkspaceRouter() {
   const [navBadges, setNavBadges] = useState<Partial<Record<NavSectionId, number>>>({});
   const [adminAccess, setAdminAccess] = useState<AdminAccessInfo | null>(null);
   const entries = useNavEntries(adminAccess);
-  const cachedOfficeCfgRef = useRef<OfficeConfig | null>(null);
   const activeSectionRef = useRef<NavSectionId>(activeSection);
   activeSectionRef.current = activeSection;
 
@@ -124,9 +122,6 @@ function WorkspaceRouter() {
       if (accessRes?.access) {
         setAdminAccess(accessRes.access);
       }
-      if (cfg) {
-        cachedOfficeCfgRef.current = cfg;
-      }
       if (orgInfo?.name) {
         setOfficeSubtitle(formatTenantDisplay(orgInfo.name, orgInfo.locationLabel));
       } else if (cfg?.officeName) {
@@ -154,19 +149,19 @@ function WorkspaceRouter() {
     };
   }, [user, showGuide, badgeRefresh]);
 
-  // Background 15-minute Auto-Sync Dynamic Public IP daemon
+  const canManageOffice = Boolean(
+    adminAccess?.isOwner || adminAccess?.permissions?.includes("OFFICE_MANAGE")
+  );
+
+  // Background 15-minute Auto-Sync Dynamic Public IP daemon (only for roles with OFFICE_MANAGE)
   useEffect(() => {
-    if (!user || showGuide) return;
+    if (!user || showGuide || !canManageOffice) return;
     let active = true;
 
-    const syncDynamicIpIfNeeded = async (useCachedCfg = false) => {
+    const syncDynamicIpIfNeeded = async () => {
       try {
-        const cfg =
-          useCachedCfg && cachedOfficeCfgRef.current
-            ? cachedOfficeCfgRef.current
-            : await officeConfigService.get();
+        const cfg = await officeConfigService.get({ skipCache: true });
         if (!active || !cfg.autoSyncIp) return;
-        cachedOfficeCfgRef.current = cfg;
         const currentIp = (await officeConfigService.detectMyIp()).trim().toLowerCase();
         if (!active || !currentIp) return;
         const existingIps = (cfg.officePublicIp || "")
@@ -174,26 +169,36 @@ function WorkspaceRouter() {
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
         if (!existingIps.includes(currentIp)) {
+          // Re-read latest config live from server (bypassing 4s read cache) so concurrent edits
+          // from this or another Admin workstation are never overwritten by stale values.
+          const latestCfg = await officeConfigService.get({ skipCache: true });
+          if (!active || !latestCfg.autoSyncIp) return;
+          const latestIps = (latestCfg.officePublicIp || "")
+            .split(",")
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
+          if (latestIps.includes(currentIp)) return;
+
           const isCurrentIpv6 = currentIp.includes(":");
-          const sameFamilyIdx = existingIps.findIndex((ip) => ip.includes(":") === isCurrentIpv6);
+          const sameFamilyIdx = latestIps.findIndex((ip) => ip.includes(":") === isCurrentIpv6);
           const nextIpList =
-            existingIps.length === 0
+            latestIps.length === 0
               ? currentIp
               : sameFamilyIdx >= 0
-              ? existingIps.map((ip, idx) => (idx === sameFamilyIdx ? currentIp : ip)).join(", ")
-              : [...existingIps, currentIp].join(", ");
+              ? latestIps.map((ip, idx) => (idx === sameFamilyIdx ? currentIp : ip)).join(", ")
+              : [...latestIps, currentIp].join(", ");
           await officeConfigService.save({
-            officeName: cfg.officeName,
-            latitude: cfg.latitude,
-            longitude: cfg.longitude,
-            radiusMeters: cfg.radiusMeters,
+            officeName: latestCfg.officeName,
+            latitude: latestCfg.latitude,
+            longitude: latestCfg.longitude,
+            radiusMeters: latestCfg.radiusMeters,
             officePublicIp: nextIpList,
-            officeWifiBssids: cfg.officeWifiBssids ?? null,
-            allowBssidFallback: cfg.allowBssidFallback ?? true,
+            officeWifiBssids: latestCfg.officeWifiBssids ?? null,
+            allowBssidFallback: latestCfg.allowBssidFallback ?? true,
             autoSyncIp: true,
-            enforceWifiIp: cfg.enforceWifiIp,
-            enforceGeofence: cfg.enforceGeofence,
-            maxGpsAccuracy: cfg.maxGpsAccuracy,
+            enforceWifiIp: latestCfg.enforceWifiIp,
+            enforceGeofence: latestCfg.enforceGeofence,
+            maxGpsAccuracy: latestCfg.maxGpsAccuracy,
           });
           if (!active) return;
           showToast(
@@ -208,10 +213,10 @@ function WorkspaceRouter() {
     };
 
     const bootTimer = window.setTimeout(() => {
-      void syncDynamicIpIfNeeded(true);
+      void syncDynamicIpIfNeeded();
     }, 12_000);
     const interval = window.setInterval(() => {
-      if (!document.hidden) void syncDynamicIpIfNeeded(false);
+      if (!document.hidden) void syncDynamicIpIfNeeded();
     }, 15 * 60 * 1000);
 
     return () => {
@@ -219,7 +224,7 @@ function WorkspaceRouter() {
       window.clearTimeout(bootTimer);
       window.clearInterval(interval);
     };
-  }, [user, showGuide, locale, showToast]);
+  }, [user, showGuide, canManageOffice, locale, showToast]);
 
   useEffect(() => {
     if (!user) {

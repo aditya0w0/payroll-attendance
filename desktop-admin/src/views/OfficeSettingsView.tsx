@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, Loader2, Network, RefreshCw, SlidersHorizontal, Wifi } from "lucide-react";
+import { AlertTriangle, Check, Loader2, Network, RefreshCw, SlidersHorizontal, Wifi } from "lucide-react";
 import { officeConfigService, organizationService } from "@/services";
 import type { LocalNetworkInfo } from "@/domain/models";
 import { formatTenantDisplay } from "@/services/organizationService";
@@ -66,44 +66,111 @@ export function OfficeSettingsView({
   const hydratedRef = useRef(false);
   const debounceTimerRef = useRef<number | null>(null);
   const latestDraftRef = useRef<OfficeFormDraft>(draft);
+  const lastSavedDraftRef = useRef<OfficeFormDraft>(draft);
+  const saveSeqRef = useRef(0);
   latestDraftRef.current = draft;
 
   const persistDraft = useCallback(
-    async (next: OfficeFormDraft) => {
-      const lat = parseFloat(next.latitude);
-      const lng = parseFloat(next.longitude);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+    async (
+      next: OfficeFormDraft,
+      options: { revertOnError?: boolean; immediatePatch?: Partial<OfficeFormDraft> } = {}
+    ) => {
+      const { revertOnError = false, immediatePatch } = options;
+      const seq = ++saveSeqRef.current;
+      const prevSaved = lastSavedDraftRef.current;
+
+      // For immediate toggle saves while another text field (e.g. BSSID or manual coordinates)
+      // has an unsaved in-progress edit, merge the immediate patch onto lastSavedDraftRef for the
+      // network payload so a half-typed text field cannot reject a toggle flip.
+      const payloadDraft: OfficeFormDraft =
+        immediatePatch && debounceTimerRef.current === null
+          ? {
+              ...next,
+              ...(immediatePatch.officeWifiBssids === undefined &&
+              next.officeWifiBssids !== prevSaved.officeWifiBssids
+                ? { officeWifiBssids: prevSaved.officeWifiBssids }
+                : {}),
+              ...(immediatePatch.latitude === undefined &&
+              immediatePatch.longitude === undefined &&
+              (next.latitude !== prevSaved.latitude || next.longitude !== prevSaved.longitude)
+                ? { latitude: prevSaved.latitude, longitude: prevSaved.longitude }
+                : {}),
+            }
+          : next;
+
+      const latText = payloadDraft.latitude.trim();
+      const lngText = payloadDraft.longitude.trim();
+      const bothCoordsEmpty = latText === "" && lngText === "";
+      const oneCoordEmpty = (latText === "") !== (lngText === "");
+
+      if (oneCoordEmpty) {
+        // User is mid-way through entering manual coordinates; wait for both fields before saving
         setSaveState("idle");
         return;
       }
 
-      const cleanTenant = next.tenantName.trim() || (isId ? "Kantor Utama" : "Main Office");
-      const cleanLoc = next.locationLabel.trim() || null;
+      const lat = bothCoordsEmpty ? 0 : parseFloat(latText);
+      const lng = bothCoordsEmpty ? 0 : parseFloat(lngText);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        setSaveState("idle");
+        if (revertOnError) {
+          latestDraftRef.current = prevSaved;
+          setDraft(prevSaved);
+        }
+        showToast(
+          isId
+            ? "Koordinat kantor tidak valid. Perubahan belum disimpan."
+            : "Invalid office coordinates. Changes were not saved.",
+          "error"
+        );
+        return;
+      }
+
+      const cleanTenant = payloadDraft.tenantName.trim() || (isId ? "Kantor Utama" : "Main Office");
+      const cleanLoc = payloadDraft.locationLabel.trim() || null;
       const displayName = formatTenantDisplay(cleanTenant, cleanLoc);
+      const orgChanged =
+        cleanTenant !== (prevSaved.tenantName.trim() || (isId ? "Kantor Utama" : "Main Office")) ||
+        cleanLoc !== (prevSaved.locationLabel.trim() || null);
+
+      const parsedRadiusVal = parseInt(payloadDraft.radiusMeters, 10);
+      const parsedMaxAccVal = parseInt(payloadDraft.maxGpsAccuracy, 10);
 
       setSaveState("saving");
       try {
-        await Promise.all([
-          organizationService.update({ name: cleanTenant, locationLabel: cleanLoc }),
+        const tasks: Array<Promise<unknown>> = [
           officeConfigService.save({
             officeName: displayName,
             latitude: lat,
             longitude: lng,
-            radiusMeters: parseInt(next.radiusMeters, 10) || 50,
-            maxGpsAccuracy: parseInt(next.maxGpsAccuracy, 10) || 80,
-            officePublicIp: next.officePublicIp.trim() || null,
-            officeWifiBssids: next.officeWifiBssids.trim() || null,
-            allowBssidFallback: next.allowBssidFallback,
-            autoSyncIp: next.autoSyncIp,
-            enforceGeofence: next.enforceGeofence,
-            enforceWifiIp: next.enforceWifiIp,
+            radiusMeters: Number.isFinite(parsedRadiusVal) ? parsedRadiusVal : 50,
+            maxGpsAccuracy: Number.isFinite(parsedMaxAccVal) ? parsedMaxAccVal : 80,
+            officePublicIp: payloadDraft.officePublicIp.trim() || null,
+            officeWifiBssids: payloadDraft.officeWifiBssids.trim() || null,
+            allowBssidFallback: payloadDraft.allowBssidFallback,
+            autoSyncIp: payloadDraft.autoSyncIp,
+            enforceGeofence: payloadDraft.enforceGeofence,
+            enforceWifiIp: payloadDraft.enforceWifiIp,
           }),
-        ]);
-        onTenantDisplayChange?.(displayName);
-        setSaveState("saved");
+        ];
+        if (orgChanged) {
+          tasks.unshift(organizationService.update({ name: cleanTenant, locationLabel: cleanLoc }));
+        }
+        await Promise.all(tasks);
+        if (seq === saveSeqRef.current) {
+          lastSavedDraftRef.current = payloadDraft;
+          onTenantDisplayChange?.(displayName);
+          setSaveState("saved");
+        }
       } catch (err) {
-        setSaveState("idle");
-        showToast(DomainError.fromUnknown(err).message, "error");
+        if (seq === saveSeqRef.current) {
+          setSaveState("idle");
+          if (revertOnError) {
+            latestDraftRef.current = prevSaved;
+            setDraft(prevSaved);
+          }
+          showToast(DomainError.fromUnknown(err).message, "error");
+        }
       }
     },
     [isId, onTenantDisplayChange, showToast]
@@ -123,12 +190,12 @@ export function OfficeSettingsView({
       }
 
       if (immediate) {
-        void persistDraft(next);
+        void persistDraft(next, { revertOnError: true, immediatePatch: patch });
       } else {
         setSaveState("saving");
         debounceTimerRef.current = window.setTimeout(() => {
           debounceTimerRef.current = null;
-          void persistDraft(latestDraftRef.current);
+          void persistDraft(latestDraftRef.current, { revertOnError: false });
         }, 500);
       }
     },
@@ -149,15 +216,19 @@ export function OfficeSettingsView({
     try {
       const [orgInfo, cfg, detectedNet] = await Promise.all([
         organizationService.get().catch(() => null),
-        officeConfigService.get(),
+        officeConfigService.get({ skipCache: true }),
         officeConfigService.detectLocalNetwork().catch(() => null),
       ]);
       if (detectedNet) setLocalNet(detectedNet);
+      const isZeroPin =
+        !Number.isFinite(cfg.latitude) ||
+        !Number.isFinite(cfg.longitude) ||
+        (Math.abs(cfg.latitude) < 0.0001 && Math.abs(cfg.longitude) < 0.0001);
       const loaded: OfficeFormDraft = {
         tenantName: orgInfo?.name || cfg.officeName,
         locationLabel: orgInfo?.locationLabel || "",
-        latitude: String(cfg.latitude),
-        longitude: String(cfg.longitude),
+        latitude: isZeroPin ? "" : String(cfg.latitude),
+        longitude: isZeroPin ? "" : String(cfg.longitude),
         radiusMeters: String(cfg.radiusMeters),
         maxGpsAccuracy: String(cfg.maxGpsAccuracy),
         officePublicIp: cfg.officePublicIp ?? "",
@@ -168,6 +239,7 @@ export function OfficeSettingsView({
         enforceWifiIp: cfg.enforceWifiIp,
       };
       latestDraftRef.current = loaded;
+      lastSavedDraftRef.current = loaded;
       setDraft(loaded);
       hydratedRef.current = true;
 
@@ -272,6 +344,14 @@ export function OfficeSettingsView({
 
   const parsedRadius = parseInt(draft.radiusMeters, 10) || 50;
   const sliderRadius = Math.min(200, Math.max(25, parsedRadius));
+  const rawLat = parseFloat(draft.latitude);
+  const rawLng = parseFloat(draft.longitude);
+  const pinUnconfigured =
+    !Number.isFinite(rawLat) ||
+    !Number.isFinite(rawLng) ||
+    (Math.abs(rawLat) < 0.0001 && Math.abs(rawLng) < 0.0001);
+  const mapLatitude = pinUnconfigured ? -6.2088 : rawLat;
+  const mapLongitude = pinUnconfigured ? 106.8456 : rawLng;
   const storeLabel = formatTenantDisplay(
     draft.tenantName || (isId ? "Kantor Utama" : "Main Office"),
     draft.locationLabel
@@ -283,9 +363,23 @@ export function OfficeSettingsView({
 
       {/* Interactive Apple-style Map + Geofence Slider Card */}
       <Card className="space-y-5">
+        {pinUnconfigured && (
+          <div
+            role="alert"
+            className="flex items-start gap-2.5 rounded-xl px-3.5 py-2.5 text-[12.5px] border bg-warning-tint border-[var(--hig-orange)]/25 text-warning"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span className="leading-snug">
+              {isId
+                ? "Lokasi kantor belum ditentukan. Karyawan tidak dapat presensi selama Geofence GPS aktif — cari alamat, gunakan Lokasi Saat Ini, atau klik/geser pin pada peta."
+                : "Office location is not configured yet. Employees cannot punch in while GPS Geofence is enabled — search an address, use Current Location, or click/drag the map pin."}
+            </span>
+          </div>
+        )}
+
         <MapLocationPicker
-          latitude={Number.isFinite(parseFloat(draft.latitude)) ? parseFloat(draft.latitude) : -6.9338}
-          longitude={Number.isFinite(parseFloat(draft.longitude)) ? parseFloat(draft.longitude) : 109.6541}
+          latitude={mapLatitude}
+          longitude={mapLongitude}
           radiusMeters={parsedRadius}
           officeName={storeLabel}
           searchPlaceholder={

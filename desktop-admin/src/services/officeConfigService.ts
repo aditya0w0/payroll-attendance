@@ -25,10 +25,11 @@ export interface PlaceSearchResult {
 export class OfficeConfigService {
   constructor(private readonly transport: ITransport = getTransport()) {}
 
-  async get(): Promise<OfficeConfig> {
+  async get(options?: { skipCache?: boolean }): Promise<OfficeConfig> {
     const res = await this.transport.request<{ config: OfficeConfig }>({
       method: "GET",
       path: "/api/owner/office-config",
+      skipCache: options?.skipCache,
     });
     return res.config;
   }

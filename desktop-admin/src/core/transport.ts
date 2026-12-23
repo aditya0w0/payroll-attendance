@@ -29,6 +29,7 @@ export interface ProxyRequest {
   method: HttpMethod;
   path: string;
   body?: unknown;
+  skipCache?: boolean;
 }
 
 export interface ITransport {
@@ -158,18 +159,24 @@ export class TauriTransport implements ITransport {
   }
 
   async request<T>(req: ProxyRequest): Promise<T> {
-    return sharedRequestCache.run(req.method, req.path, async () => {
-      try {
-        const response = await invoke<{ status: number; data: T }>("admin_api_request", {
-          request: req,
-        });
-        return response.data;
-      } catch (err) {
-        const domainErr = DomainError.fromUnknown(err);
-        maybeEmitSessionExpired(domainErr);
-        throw domainErr;
-      }
-    });
+    const { skipCache, ...ipcRequest } = req;
+    return sharedRequestCache.run(
+      req.method,
+      req.path,
+      async () => {
+        try {
+          const response = await invoke<{ status: number; data: T }>("admin_api_request", {
+            request: ipcRequest,
+          });
+          return response.data;
+        } catch (err) {
+          const domainErr = DomainError.fromUnknown(err);
+          maybeEmitSessionExpired(domainErr);
+          throw domainErr;
+        }
+      },
+      { skipCache }
+    );
   }
 
   async detectPublicIp(): Promise<string> {
@@ -449,7 +456,7 @@ export class BrowserPreviewTransport implements ITransport {
         throw domainErr;
       }
       return data as T;
-    });
+    }, { skipCache: req.skipCache });
   }
 
   async detectPublicIp(): Promise<string> {
