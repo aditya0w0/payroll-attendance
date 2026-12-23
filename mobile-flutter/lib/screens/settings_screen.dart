@@ -55,7 +55,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _loadStatus();
   }
 
-  Future<void> _loadStatus() async {
+  Future<void> _loadStatus({bool forceRefresh = false}) async {
     final results = await Future.wait<dynamic>([
       widget.updater.getInstalledVersion(),
       widget.updater.getChannel(),
@@ -63,7 +63,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
       Permission.locationWhenInUse.status,
       Geolocator.isLocationServiceEnabled(),
       widget.attendance.captureWifiHardware(),
-      widget.attendance.getDashboard(useMemoryTtl: true).catchError((_) => <String, dynamic>{}),
+      widget.attendance
+          .getDashboard(useMemoryTtl: !forceRefresh)
+          .catchError((_) => <String, dynamic>{}),
     ]);
 
     final ver = results[0] as String;
@@ -73,7 +75,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final gps = results[4] as bool;
     final wifi = results[5] as WifiHardwareSnapshot;
     final dash = results[6] as Map<String, dynamic>;
-    final hasPk = (dash['security'] as Map<String, dynamic>?)?['hasPasskey'] == true;
+    final security = dash['security'];
+    final hasPk = security is Map ? security['hasPasskey'] == true : _hasPasskey;
 
     if (!mounted) return;
     setState(() {
@@ -150,11 +153,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() => _enrollingPasskey = true);
     try {
       await widget.auth.enrollPasskey();
+      widget.attendance.markPasskeyEnrolled();
       if (!mounted) return;
+      setState(() {
+        _hasPasskey = true;
+        _enrollingPasskey = false;
+      });
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Passkey pemulihan berhasil diaktifkan!')),
       );
-      await _loadStatus();
+      await _loadStatus(forceRefresh: true);
     } catch (e) {
       if (!mounted) return;
       final isNoOption = e is ApiException && e.code == 'PASSKEY_NO_CREATE_OPTION';
@@ -198,7 +206,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final hasUpdate = info?.hasUpdate == true;
 
     return RefreshIndicator.adaptive(
-      onRefresh: _loadStatus,
+      onRefresh: () => _loadStatus(forceRefresh: true),
       child: ListView(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 32),
         children: [

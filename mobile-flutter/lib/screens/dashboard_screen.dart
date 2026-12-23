@@ -381,6 +381,62 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     ),
                   ],
                 ),
+                if (!isStaleCachedDay && state == 'NOT_CHECKED_IN') ...[
+                  if (today['checkInStatus']?.toString() == 'TOO_EARLY' &&
+                      (today['earliestCheckInTime']?.toString().isNotEmpty ?? false)) ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: p.orangeTint,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: p.orange.withValues(alpha: 0.28)),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.schedule_rounded, size: 16, color: p.orange),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Absen masuk dibuka mulai pukul ${today['earliestCheckInTime']}.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: p.ink,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ] else if (today['checkInStatus']?.toString() == 'SHIFT_ENDED') ...[
+                    const SizedBox(height: 14),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                      decoration: BoxDecoration(
+                        color: p.surfaceAlt,
+                        borderRadius: BorderRadius.circular(11),
+                        border: Border.all(color: p.separator),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(Icons.event_busy_rounded, size: 16, color: p.muted),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Shift hari ini sudah berakhir (${shift['endTime'] ?? '--:--'}).',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w500,
+                                color: p.muted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ],
                 if (state != 'COMPLETED' && state != 'EXCEPTION' || isStaleCachedDay) ...[
                   const SizedBox(height: 18),
                   SizedBox(

@@ -165,6 +165,38 @@ void main() {
       expect((offline['employee'] as Map)['fullName'], 'Aditya');
     });
 
+    test('markPasskeyEnrolled immediately flips cached hasPasskey to true and expires 15s TTL', () async {
+      var calls = 0;
+      final api = _MemoryApiClient(
+        handler: (method, path, body) async {
+          calls++;
+          return {
+            'security': {'hasPasskey': calls >= 2},
+            'today': {'state': 'NOT_CHECKED_IN'},
+          };
+        },
+      );
+
+      final svc = AttendanceService(api);
+      final initial = await svc.getDashboard(useMemoryTtl: true);
+      expect((initial['security'] as Map)['hasPasskey'], false);
+      expect(calls, 1);
+
+      // Within 15s TTL, memory cache returns without hitting network
+      final cachedBefore = await svc.getDashboard(useMemoryTtl: true);
+      expect((cachedBefore['security'] as Map)['hasPasskey'], false);
+      expect(calls, 1);
+
+      // After passkey enrollment succeeds, cached state flips immediately AND TTL is expired
+      svc.markPasskeyEnrolled();
+      final cachedImmediately = await svc.getCachedDashboard();
+      expect((cachedImmediately!['security'] as Map)['hasPasskey'], true);
+
+      final refreshed = await svc.getDashboard(useMemoryTtl: true);
+      expect((refreshed['security'] as Map)['hasPasskey'], true);
+      expect(calls, 2);
+    });
+
     test('reconciles cold-start timeout scan via server checkInAtIso without prior cache', () {
       final scanStarted = DateTime.utc(2026, 12, 16, 1, 0, 0);
       final recovered = AttendanceService.reconcileTimedOutScan(

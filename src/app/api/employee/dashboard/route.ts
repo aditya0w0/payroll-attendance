@@ -6,6 +6,7 @@ import {
   determineActiveShiftDate,
   computeShiftTimestamps,
   formatJakartaDateTime,
+  formatJakartaTime,
   subtractCalendarDay,
 } from "@/lib/timezone";
 
@@ -218,6 +219,19 @@ export async function GET(req: Request) {
       !(Math.abs(officeCfg.latitude) < 0.0001 && Math.abs(officeCfg.longitude) < 0.0001)
   );
 
+  const rawEarlyWindow = (shift as { earlyCheckInMinutes?: number | null }).earlyCheckInMinutes;
+  const earlyCheckInMinutes =
+    typeof rawEarlyWindow === "number" && Number.isFinite(rawEarlyWindow)
+      ? Math.max(0, Math.min(240, Math.round(rawEarlyWindow)))
+      : 60;
+  const earliestCheckIn = new Date(scheduledStart.getTime() - earlyCheckInMinutes * 60_000);
+  const checkInStatus: "TOO_EARLY" | "OPEN" | "SHIFT_ENDED" =
+    now.getTime() < earliestCheckIn.getTime()
+      ? "TOO_EARLY"
+      : now.getTime() >= scheduledEnd.getTime()
+      ? "SHIFT_ENDED"
+      : "OPEN";
+
   return NextResponse.json({
     security: {
       enforceGeofence: officeCfg?.enforceGeofence ?? true,
@@ -250,6 +264,7 @@ export async function GET(req: Request) {
         endTime: shift.endTime,
         isOvernight: shift.isOvernight,
         gracePeriodMinutes: shift.gracePeriodMinutes,
+        earlyCheckInMinutes,
         policy: shift.deductionPolicy,
       },
       device: current.user.deviceRegistration,
@@ -258,6 +273,13 @@ export async function GET(req: Request) {
       shiftDate,
       timezone: orgTimeZone,
       scheduledStart: formatJakartaDateTime(scheduledStart, orgTimeZone),
+      earliestCheckIn: formatJakartaDateTime(earliestCheckIn, orgTimeZone),
+      earliestCheckInTime: formatJakartaTime(earliestCheckIn, false, orgTimeZone),
+      earliestCheckInIso: earliestCheckIn.toISOString(),
+      scheduledStartIso: scheduledStart.toISOString(),
+      scheduledEndIso: scheduledEnd.toISOString(),
+      checkInOpen: checkInStatus === "OPEN",
+      checkInStatus,
       scheduledEnd: formatJakartaDateTime(scheduledEnd, orgTimeZone),
       state: attendanceState,
       activeRecord: activeRecord

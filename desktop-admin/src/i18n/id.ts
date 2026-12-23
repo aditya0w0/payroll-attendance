@@ -126,6 +126,7 @@ export const id: { [K in keyof TranslationKeys]: Record<string, unknown> } & Tra
     endTime: "Jam Pulang",
     overnight: "Shift Lintas Hari",
     graceMinutes: "Toleransi (menit)",
+    earlyCheckInMinutes: "Buka Absen Masuk (menit)",
     applicableDays: "Hari Berlaku (0=Min..6=Sab)",
     policy: "Kebijakan Potongan",
     policyName: "Nama Kebijakan",

@@ -648,6 +648,54 @@ export async function handleAttendanceScan(req: Request) {
       );
     }
 
+    // CASE A Check-In Window Guard: Reject check-in before the configured early check-in window
+    // or after the shift has already ended, without burning the single-use QR token.
+    if (!existingRecord) {
+      const rawEarlyWindow = (shift as { earlyCheckInMinutes?: number | null }).earlyCheckInMinutes;
+      const earlyCheckInMinutes =
+        typeof rawEarlyWindow === "number" && Number.isFinite(rawEarlyWindow)
+          ? Math.max(0, Math.min(240, Math.round(rawEarlyWindow)))
+          : 60;
+      const earliestCheckInTime = new Date(scheduledStart.getTime() - earlyCheckInMinutes * 60_000);
+
+      if (now.getTime() < earliestCheckInTime.getTime()) {
+        const minutesUntilOpen = Math.max(
+          1,
+          Math.ceil((earliestCheckInTime.getTime() - now.getTime()) / 60_000)
+        );
+        const startHm = formatJakartaTime(scheduledStart, false, orgTimeZone);
+        const openHm = formatJakartaTime(earliestCheckInTime, false, orgTimeZone);
+        const waitText =
+          minutesUntilOpen >= 60
+            ? `${Math.floor(minutesUntilOpen / 60)}j ${minutesUntilOpen % 60 ? `${minutesUntilOpen % 60}m` : ""}`.trim()
+            : `${minutesUntilOpen} menit`;
+
+        return NextResponse.json(
+          {
+            error: `Presensi masuk belum dibuka. Shift mulai pukul ${startHm} ${tzLabel} — absen masuk dibuka pukul ${openHm} ${tzLabel} (${waitText} lagi).`,
+            code: "EARLY_CHECKIN_RESTRICTED",
+            scheduledStartTime: startHm,
+            earliestCheckInTime: openHm,
+            earlyCheckInMinutes,
+            minutesUntilOpen,
+          },
+          { status: 403 }
+        );
+      }
+
+      if (now.getTime() >= scheduledEnd.getTime()) {
+        const endHm = formatJakartaTime(scheduledEnd, false, orgTimeZone);
+        return NextResponse.json(
+          {
+            error: `Shift hari ini sudah berakhir pada pukul ${endHm} ${tzLabel}. Presensi masuk tidak dapat dilakukan setelah shift selesai.`,
+            code: "SHIFT_WINDOW_CLOSED",
+            scheduledEndTime: endHm,
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     // CASE B Double-Scan Cooldown Guard: Check if less than 60s since Check-In -> Reject without burning QR token
     if (existingRecord && existingRecord.status === "CHECKED_IN") {
       const bypassCooldown =

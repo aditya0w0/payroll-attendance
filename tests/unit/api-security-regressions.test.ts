@@ -273,6 +273,15 @@ describe("API security & business-logic regression suite", () => {
   });
 
   describe("handleAttendanceScan anti-cheat, cooldown & concurrency regressions", () => {
+    beforeEach(() => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-23T03:00:00.000Z")); // 10:00 WIB inside 08:00-17:00 shift
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
     it("does NOT leak office expectedIp in 403 WIFI_IP_MISMATCH response", async () => {
       getCurrentUserMock.mockResolvedValue(EMPLOYEE_SESSION);
       prismaMock.officeConfig.findFirst.mockResolvedValue({

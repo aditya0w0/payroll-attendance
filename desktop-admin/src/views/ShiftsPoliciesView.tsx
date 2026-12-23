@@ -46,6 +46,17 @@ function serializeApplicableDays(days: Set<number>): string {
   return ordered.join(",");
 }
 
+function computeEarliestCheckInLabel(startTime: string, earlyMinutes: number): string | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(startTime.trim());
+  if (!match) return null;
+  const startTotal = parseInt(match[1], 10) * 60 + parseInt(match[2], 10);
+  const clamped = Math.max(0, Math.min(240, Math.round(earlyMinutes)));
+  const openTotal = ((startTotal - clamped) % 1440 + 1440) % 1440;
+  const h = String(Math.floor(openTotal / 60)).padStart(2, "0");
+  const m = String(openTotal % 60).padStart(2, "0");
+  return `${h}:${m}`;
+}
+
 export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number }) {
   const { t, locale } = usePreferences();
   const { showToast } = useToast();
@@ -72,6 +83,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   const [endTime, setEndTime] = useState("17:00");
   const [isOvernight, setIsOvernight] = useState(false);
   const [graceMinutes, setGraceMinutes] = useState("10");
+  const [earlyCheckInMinutes, setEarlyCheckInMinutes] = useState("60");
   const [applicableDays, setApplicableDays] = useState("1,2,3,4,5");
   const [deductionPolicyId, setDeductionPolicyId] = useState("");
 
@@ -125,6 +137,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
     setEndTime("17:00");
     setIsOvernight(false);
     setGraceMinutes("10");
+    setEarlyCheckInMinutes("60");
     setApplicableDays("1,2,3,4,5");
     setDeductionPolicyId(policies[0]?.id ?? "");
     setShiftSheetOpen(true);
@@ -137,6 +150,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
     setEndTime(s.endTime);
     setIsOvernight(s.isOvernight);
     setGraceMinutes(String(s.gracePeriodMinutes));
+    setEarlyCheckInMinutes(String(s.earlyCheckInMinutes ?? 60));
     setApplicableDays(s.applicableDays);
     setDeductionPolicyId(s.deductionPolicyId);
     setShiftSheetOpen(true);
@@ -146,12 +160,17 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
     e.preventDefault();
     setSubmitting(true);
     try {
+      const parsedEarly = parseInt(earlyCheckInMinutes, 10);
+      const safeEarlyCheckIn = Number.isFinite(parsedEarly)
+        ? Math.max(0, Math.min(240, parsedEarly))
+        : 60;
       const payload = {
         name: shiftName.trim(),
         startTime,
         endTime,
         isOvernight,
-        gracePeriodMinutes: parseInt(graceMinutes, 10) || 0,
+        gracePeriodMinutes: Math.max(0, Math.min(240, parseInt(graceMinutes, 10) || 0)),
+        earlyCheckInMinutes: safeEarlyCheckIn,
         applicableDays: applicableDays.trim() || "1,2,3,4,5",
         deductionPolicyId,
       };
@@ -357,11 +376,18 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
 
                   {/* Bottom Metadata + Actions */}
                   <div className="mt-5 pt-3.5 border-t border-separator flex items-center justify-between gap-3">
-                    <div className="text-[12px] text-muted tabular-nums truncate">
+                    <div className="text-[12px] text-muted tabular-nums flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
                       <span>
                         {isId ? "Toleransi:" : "Grace:"}{" "}
                         <strong className="font-semibold text-ink">
                           {s.gracePeriodMinutes} {isId ? "Menit" : "min"}
+                        </strong>
+                      </span>
+                      <span>
+                        {isId ? "Buka absen:" : "Check-in opens:"}{" "}
+                        <strong className="font-semibold text-ink">
+                          {computeEarliestCheckInLabel(s.startTime, s.earlyCheckInMinutes ?? 60) ??
+                            `${s.earlyCheckInMinutes ?? 60} ${isId ? "mnt" : "min"}`}
                         </strong>
                       </span>
                     </div>
@@ -614,25 +640,53 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                 className="hig-input tabular-nums"
                 type="number"
                 min={0}
+                max={240}
                 value={graceMinutes}
                 onChange={(e) => setGraceMinutes(e.target.value)}
               />
             </div>
             <div>
-              <label className="block text-[12px] font-medium mb-1.5">{t.shifts.policy}</label>
-              <select
-                className="hig-input"
-                value={deductionPolicyId}
-                onChange={(e) => setDeductionPolicyId(e.target.value)}
-                required
-              >
-                {policies.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              <label className="block text-[12px] font-medium mb-1.5">
+                {t.shifts.earlyCheckInMinutes}
+              </label>
+              <input
+                className="hig-input tabular-nums"
+                type="number"
+                min={0}
+                max={240}
+                value={earlyCheckInMinutes}
+                onChange={(e) => setEarlyCheckInMinutes(e.target.value)}
+              />
+              {(() => {
+                const parsed = parseInt(earlyCheckInMinutes, 10);
+                const previewMins = Number.isFinite(parsed) ? Math.max(0, Math.min(240, parsed)) : 60;
+                const openAt = computeEarliestCheckInLabel(startTime, previewMins);
+                if (!openAt) return null;
+                return (
+                  <p className="mt-1 text-[11px] text-muted tabular-nums">
+                    {isId
+                      ? `Absen masuk dibuka mulai ${openAt} (${previewMins} mnt sebelum shift)`
+                      : `Check-in opens at ${openAt} (${previewMins} min before shift)`}
+                  </p>
+                );
+              })()}
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[12px] font-medium mb-1.5">{t.shifts.policy}</label>
+            <select
+              className="hig-input"
+              value={deductionPolicyId}
+              onChange={(e) => setDeductionPolicyId(e.target.value)}
+              required
+            >
+              {policies.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
           </div>
         </form>
       </Sheet>

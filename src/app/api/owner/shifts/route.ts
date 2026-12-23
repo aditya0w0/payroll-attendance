@@ -16,6 +16,7 @@ const shiftSchema = z
     endTime: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, "Format must be HH:mm"),
     isOvernight: z.boolean().default(false),
     gracePeriodMinutes: z.number().int().min(0).max(240).default(10),
+    earlyCheckInMinutes: z.number().int().min(0).max(240).default(60),
     applicableDays: z.string().default("1,2,3,4,5"),
     deductionPolicyId: z.string().min(1),
   })

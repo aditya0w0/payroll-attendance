@@ -100,6 +100,7 @@ export interface ShiftItem {
   endTime: string;
   isOvernight: boolean;
   gracePeriodMinutes: number;
+  earlyCheckInMinutes?: number;
   applicableDays: string;
   deductionPolicyId: string;
   deductionPolicy?: DeductionPolicyItem;

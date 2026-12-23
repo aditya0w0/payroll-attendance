@@ -13,6 +13,7 @@ export interface ShiftPayload {
   endTime: string;
   isOvernight: boolean;
   gracePeriodMinutes: number;
+  earlyCheckInMinutes?: number;
   applicableDays: string;
   deductionPolicyId: string;
 }

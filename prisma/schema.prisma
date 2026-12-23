@@ -268,9 +268,10 @@ model Shift {
   name               String   // e.g. "Morning Shift (08:00 - 17:00)"
   startTime          String   // "08:00"
   endTime            String   // "17:00"
-  isOvernight        Boolean  @default(false) // e.g. 22:00 - 06:00
-  gracePeriodMinutes Int      @default(10)
-  applicableDays     String   @default("1,2,3,4,5") // Comma-separated 0-6 (Sun-Sat) or 1-5 (Mon-Fri)
+  isOvernight         Boolean  @default(false) // e.g. 22:00 - 06:00
+  gracePeriodMinutes  Int      @default(10)
+  earlyCheckInMinutes Int      @default(60)    // Max minutes before startTime that check-in is allowed (0..240)
+  applicableDays      String   @default("1,2,3,4,5") // Comma-separated 0-6 (Sun-Sat) or 1-5 (Mon-Fri)
   deductionPolicyId  String
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt

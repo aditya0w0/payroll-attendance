@@ -124,6 +124,7 @@ export const en = {
     endTime: "End Time",
     overnight: "Overnight Shift",
     graceMinutes: "Grace Period (min)",
+    earlyCheckInMinutes: "Early Check-In Window (min)",
     applicableDays: "Applicable Days (0=Sun..6=Sat)",
     policy: "Deduction Policy",
     policyName: "Policy Name",

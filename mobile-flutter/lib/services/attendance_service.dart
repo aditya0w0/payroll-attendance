@@ -89,7 +89,6 @@ class AttendanceService {
 
   Future<void> invalidateAttendanceCaches() async {
     _memoryDashboardCache = null;
-    _memoryDashboardCache = null;
     _dashboardFetchedAt = null;
     _memoryHistoryCache = null;
     _historyFetchedAt = null;
@@ -100,6 +99,22 @@ class AttendanceService {
           await file.delete();
         }
       } catch (_) {}
+    }
+  }
+
+  /// Immediately updates cached passkey status and expires the 15s memory TTL
+  /// so SettingsScreen reflects enrollment with zero delay.
+  void markPasskeyEnrolled() {
+    _dashboardFetchedAt = null;
+    if (_memoryDashboardCache != null) {
+      final copy = Map<String, dynamic>.from(_memoryDashboardCache!);
+      final sec = copy['security'] is Map
+          ? Map<String, dynamic>.from(copy['security'] as Map)
+          : <String, dynamic>{};
+      sec['hasPasskey'] = true;
+      copy['security'] = sec;
+      _memoryDashboardCache = copy;
+      unawaited(_writeCache('airapay_cache_dashboard.json', copy));
     }
   }
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
   getCurrentUserMock,
@@ -134,6 +134,8 @@ function buildScanRequest(body: Record<string, unknown>, clientIp = "36.68.53.55
 describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard contract", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-12-23T03:00:00.000Z")); // 10:00 WIB inside 08:00-17:00 shift
     getCurrentUserMock.mockResolvedValue(buildEmployeeSession());
     prismaMock.organization.findUnique.mockResolvedValue({
       timezone: "Asia/Jakarta",
@@ -146,11 +148,15 @@ describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard
     prismaMock.__tx.attendanceRecord.create.mockResolvedValue({
       id: "att_created_1",
       status: "CHECKED_IN",
-      checkInTime: new Date("2026-12-15T01:00:00.000Z"),
+      checkInTime: new Date("2026-12-23T03:00:00.000Z"),
       lateMinutes: 0,
       lateDeduction: 0,
       netDailyEarnings: 150_000,
     });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   describe("GPS accuracy thresholds & indoor Wi-Fi balancing", () => {
@@ -748,6 +754,151 @@ describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard
         radiusMeters: 75,
         maxGpsAccuracy: 80,
       });
+    });
+  });
+
+  describe("Shift early check-in window & post-shift guard", () => {
+    function buildEveningShiftSession(earlyCheckInMinutes?: number) {
+      const session = buildEmployeeSession();
+      session.user.employeeProfile.shift = {
+        ...session.user.employeeProfile.shift,
+        name: "Regular Shift",
+        startTime: "17:00",
+        endTime: "21:01",
+        isOvernight: false,
+        ...(earlyCheckInMinutes !== undefined ? { earlyCheckInMinutes } : {}),
+      } as any;
+      return session;
+    }
+
+    it("rejects check-in at 13:52 WIB for a 17:00 shift (default 60m window) without consuming QR token", async () => {
+      vi.setSystemTime(new Date("2026-12-23T06:52:00.000Z")); // 13:52 WIB
+      getCurrentUserMock.mockResolvedValue(buildEveningShiftSession());
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("EARLY_CHECKIN_RESTRICTED");
+      expect(body.scheduledStartTime).toBe("17:00");
+      expect(body.earliestCheckInTime).toBe("16:00");
+      expect(body.earlyCheckInMinutes).toBe(60);
+      expect(validateAndConsumeQRTokenMock).not.toHaveBeenCalled();
+    });
+
+    it("respects per-shift configurable earlyCheckInMinutes (blocks 16:20, allows 16:30 for 30m window)", async () => {
+      getCurrentUserMock.mockResolvedValue(buildEveningShiftSession(30));
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      vi.setSystemTime(new Date("2026-12-23T09:20:00.000Z")); // 16:20 WIB (40m before 17:00)
+      const earlyRes = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      const earlyBody = await earlyRes.json();
+      expect(earlyRes.status).toBe(403);
+      expect(earlyBody.code).toBe("EARLY_CHECKIN_RESTRICTED");
+      expect(earlyBody.earliestCheckInTime).toBe("16:30");
+      expect(validateAndConsumeQRTokenMock).not.toHaveBeenCalled();
+
+      vi.setSystemTime(new Date("2026-12-23T09:30:00.000Z")); // 16:30 WIB (exactly 30m before 17:00)
+      const okRes = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      const okBody = await okRes.json();
+      expect(okRes.status).toBe(200);
+      expect(okBody.action).toBe("CHECK_IN");
+      expect(validateAndConsumeQRTokenMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("rejects check-in after shift has already ended (21:05 WIB for 17:00-21:01) without consuming QR token", async () => {
+      vi.setSystemTime(new Date("2026-12-23T14:05:00.000Z")); // 21:05 WIB
+      getCurrentUserMock.mockResolvedValue(buildEveningShiftSession(60));
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(403);
+      expect(body.code).toBe("SHIFT_WINDOW_CLOSED");
+      expect(body.scheduledEndTime).toBe("21:01");
+      expect(validateAndConsumeQRTokenMock).not.toHaveBeenCalled();
+    });
+
+    it("still allows overtime CHECK_OUT past scheduledEndTime when already CHECKED_IN", async () => {
+      vi.setSystemTime(new Date("2026-12-23T14:30:00.000Z")); // 21:30 WIB (29m overtime)
+      getCurrentUserMock.mockResolvedValue(buildEveningShiftSession(60));
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+      prismaMock.attendanceRecord.findUnique.mockResolvedValueOnce({
+        id: "att_open_1",
+        status: "CHECKED_IN",
+        checkInTime: new Date("2026-12-23T10:00:00.000Z"), // 17:00 WIB
+        scheduledStartTime: new Date("2026-12-23T10:00:00.000Z"),
+        scheduledEndTime: new Date("2026-12-23T14:01:00.000Z"), // 21:01 WIB
+        dailySalarySnapshot: 150_000,
+        lateMinutes: 0,
+        deductionPolicySnapshot: JSON.stringify({
+          mode: "PER_MINUTE",
+          rate: 500,
+          gracePeriodMinutes: 10,
+          maxDeductionPercent: 100,
+        }),
+        checkInLatitude: OFFICE_LAT,
+        checkInLongitude: OFFICE_LNG,
+      });
+      prismaMock.__tx.attendanceRecord.updateMany.mockResolvedValue({ count: 1 });
+
+      const res = await handleAttendanceScan(
+        buildScanRequest({
+          latitude: OFFICE_LAT,
+          longitude: OFFICE_LNG,
+          accuracy: 10,
+          isMockLocation: false,
+        })
+      );
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.action).toBe("CHECK_OUT");
+    });
+
+    it("exposes earlyCheckInMinutes and checkInStatus in GET /api/employee/dashboard", async () => {
+      vi.setSystemTime(new Date("2026-12-23T06:52:00.000Z")); // 13:52 WIB
+      getCurrentUserMock.mockResolvedValue(buildEveningShiftSession(45));
+      prismaMock.officeConfig.findFirst.mockResolvedValue(buildOfficeConfig());
+
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.employee.shift.earlyCheckInMinutes).toBe(45);
+      expect(body.today.earliestCheckInTime).toBe("16:15");
+      expect(body.today.checkInOpen).toBe(false);
+      expect(body.today.checkInStatus).toBe("TOO_EARLY");
     });
   });
 });

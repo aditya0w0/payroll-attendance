@@ -215,6 +215,7 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
             endTime: defaultShift.endTime,
             isOvernight: defaultShift.isOvernight,
             gracePeriodMinutes: graceMinutes,
+            earlyCheckInMinutes: defaultShift.earlyCheckInMinutes ?? 60,
             applicableDays: defaultShift.applicableDays,
             deductionPolicyId: defaultShift.deductionPolicyId,
           });
