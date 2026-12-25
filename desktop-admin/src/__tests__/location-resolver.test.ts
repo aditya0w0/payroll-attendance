@@ -125,7 +125,7 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
   });
 
   describe("resolveDesktopLocationFix precision & pin-protection invariants", () => {
-    it("applies precise native Windows WinRT fix (<= 150m) without falling back to browser", async () => {
+    it("applies precise native Windows WinRT satellite/tight fix (<= 35m) without falling back to browser", async () => {
       const browserSpy = vi.fn();
       const res = await resolveDesktopLocationFix({
         detected: {
@@ -133,6 +133,7 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
           longitude: 109.65831244,
           accuracyMeters: 22,
           source: "winrt",
+          positionSource: "satellite",
           denied: false,
         },
         tryBrowserGeolocation: browserSpy,
@@ -146,6 +147,26 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
       expect(res.notice.text).toContain("Windows Location Service");
       expect(res.notice.text).toContain("±22m");
       expect(browserSpy).not.toHaveBeenCalled();
+    });
+
+    it("pans only (NEVER overwrites pin) when Windows WinRT Wi-Fi fix is > 35m", async () => {
+      const res = await resolveDesktopLocationFix({
+        detected: {
+          latitude: -6.9305,
+          longitude: 109.6583,
+          accuracyMeters: 85,
+          source: "winrt",
+          positionSource: "wifi",
+          denied: false,
+        },
+        tryBrowserGeolocation: vi.fn(),
+        isWindows: true,
+      });
+
+      expect(res.action).toBe("pan_only");
+      expect(res.zoom).toBe(17);
+      expect(res.notice.tone).toBe("warning");
+      expect(res.notice.text).toContain("maps.app.goo.gl");
     });
 
     it("applies precise native macOS CoreLocation fix (<= 150m)", async () => {

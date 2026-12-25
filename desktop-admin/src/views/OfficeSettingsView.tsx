@@ -302,21 +302,36 @@ export function OfficeSettingsView({
     try {
       const info = await officeConfigService.detectLocalNetwork();
       setLocalNet(info);
-      if (info.wifiBssid) {
+      const discovered = Array.from(
+        new Set(
+          [...(info.wifiBssids ?? []), ...(info.wifiBssid ? [info.wifiBssid] : [])]
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        )
+      );
+      if (discovered.length > 0) {
         const existing = draft.officeWifiBssids
           .split(",")
           .map((s) => s.trim().toLowerCase())
           .filter(Boolean);
-        const normalized = info.wifiBssid.trim().toLowerCase();
-        const nextList = existing.includes(normalized)
-          ? existing.join(", ")
-          : [...existing, normalized].join(", ");
-        updateAndAutoSave({ officeWifiBssids: nextList }, true);
+        const merged = Array.from(new Set([...existing, ...discovered]));
+        updateAndAutoSave({ officeWifiBssids: merged.join(", ") }, true);
+        showToast(
+          discovered.length > 1
+            ? isId
+              ? `${discovered.length} BSSID Wi-Fi ditambahkan (${discovered.join(", ")})`
+              : `${discovered.length} Wi-Fi BSSIDs added (${discovered.join(", ")})`
+            : isId
+            ? `BSSID Wi-Fi ditambahkan: ${discovered[0]}`
+            : `Wi-Fi BSSID added: ${discovered[0]}`,
+          "success"
+        );
+      } else if (info.wifiErrorHint === "windows_location_permission") {
         showToast(
           isId
-            ? `BSSID Wi-Fi ditambahkan: ${normalized}`
-            : `Wi-Fi BSSID added: ${normalized}`,
-          "success"
+            ? "Windows 11 memblokir pembacaan BSSID Wi-Fi. Buka Windows Settings → Privacy & security → Location → aktifkan 'Let desktop apps access your location', lalu klik Deteksi lagi."
+            : "Windows 11 blocked Wi-Fi BSSID access. Enable Windows Settings → Privacy & security → Location → 'Let desktop apps access your location', then retry.",
+          "info"
         );
       } else if (info.connectionType === "ethernet") {
         showToast(
@@ -326,10 +341,16 @@ export function OfficeSettingsView({
           "info"
         );
       } else {
+        const isWin =
+          typeof navigator !== "undefined" && /Windows/i.test(navigator.userAgent || "");
         showToast(
-          isId
-            ? "BSSID Wi-Fi tidak tersedia dari OS (macOS membatasi BSSID tanpa izin Lokasi). Anda dapat menyalin BSSID dari aplikasi Flutter atau halaman router."
-            : "Wi-Fi BSSID unavailable from OS (macOS redacts BSSID without Location Services). Copy it from the Flutter app or router admin page.",
+          isWin
+            ? isId
+              ? "BSSID Wi-Fi tidak tersedia dari Windows. Pastikan izin Lokasi desktop aktif di Windows Settings atau salin BSSID dari aplikasi Android karyawan."
+              : "Wi-Fi BSSID unavailable from Windows. Enable Desktop Location permission in Windows Settings or copy BSSID from the Android employee app."
+            : isId
+            ? "BSSID Wi-Fi tidak tersedia dari OS (macOS membatasi BSSID tanpa izin Lokasi). Anda dapat menyalin BSSID dari aplikasi Android atau halaman router."
+            : "Wi-Fi BSSID unavailable from OS (macOS redacts BSSID without Location Services). Copy it from the Android app or router admin page.",
           "info"
         );
       }

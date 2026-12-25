@@ -1,5 +1,5 @@
 import { getTransport, type ITransport } from "@/core/transport";
-import type { AccountStatus, EmployeeItem, EmploymentStatus } from "@/domain/models";
+import type { AccountStatus, EmployeeItem, EmploymentStatus, SalaryType } from "@/domain/models";
 
 export interface EmployeePairingCode {
   id: string;
@@ -16,6 +16,8 @@ export interface CreateEmployeeInput {
   username?: string;
   email?: string;
   initialPassword?: string;
+  salaryType?: SalaryType;
+  hourlyRate?: number | null;
   dailySalary: number;
   shiftId: string;
   branchId?: string | null;
@@ -28,6 +30,8 @@ export interface UpdateEmployeeInput {
   fullName?: string;
   position?: string | null;
   bankAccount?: string | null;
+  salaryType?: SalaryType;
+  hourlyRate?: number | null;
   dailySalary?: number;
   shiftId?: string;
   branchId?: string | null;

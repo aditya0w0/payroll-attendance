@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:intl/intl.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:permission_handler/permission_handler.dart';
 import '../core/api_client.dart';
@@ -462,9 +463,20 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       _pendingEarlyReason = null;
       scanSucceeded = true;
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(res['message']?.toString() ?? 'Presensi berhasil dicatat.')),
-      );
+      final isCheckOut = res['action']?.toString().toUpperCase() == 'CHECK_OUT';
+      final payslip = res['payslip'] is Map<String, dynamic>
+          ? res['payslip'] as Map<String, dynamic>
+          : (res['attendance'] is Map<String, dynamic>
+              ? res['attendance'] as Map<String, dynamic>
+              : null);
+      if (isCheckOut && payslip != null) {
+        await _showFinalCheckoutSalaryDialog(payslip);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(res['message']?.toString() ?? 'Presensi berhasil dicatat.')),
+        );
+      }
+      if (!mounted) return;
       widget.onScanCompleted();
     } on ApiException catch (e) {
       if (e.code == 'GPS_REQUIRED' ||
@@ -498,6 +510,123 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         }
       }
     }
+  }
+
+  Future<void> _showFinalCheckoutSalaryDialog(Map<String, dynamic> payslip) async {
+    final idr = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+    final gross = (payslip['dailySalary'] as num?)?.toInt() ?? 0;
+    final deduction = (payslip['lateDeduction'] as num?)?.toInt() ?? 0;
+    final net = (payslip['netDailyEarnings'] as num?)?.toInt() ?? 0;
+    final lateMins =
+        (payslip['lateDurationMinutes'] as num?)?.toInt() ??
+        (payslip['lateMinutes'] as num?)?.toInt() ??
+        0;
+    final shiftName = cleanShiftName(payslip['shiftName']?.toString());
+    final checkIn = extractClockTime(payslip['actualCheckIn']);
+    final checkOut = extractClockTime(payslip['actualCheckOut']);
+    final p = HigPalette.of(context);
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Row(
+          children: [
+            Icon(Icons.check_circle_rounded, color: p.green, size: 24),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text(
+                'Absen Pulang Selesai',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '$shiftName · $checkIn - $checkOut',
+              style: TextStyle(fontSize: 12.5, color: p.muted),
+            ),
+            const SizedBox(height: 14),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: p.greenTint,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: p.green.withValues(alpha: 0.28)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Upah Bersih Hari Ini',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: p.muted),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    idr.format(net),
+                    style: TextStyle(
+                      fontSize: 24,
+                      fontWeight: FontWeight.w800,
+                      color: p.green,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text('Upah Kotor Shift', style: TextStyle(fontSize: 12.5, color: p.muted)),
+                Text(
+                  idr.format(gross),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: p.ink,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            if (deduction > 0 || lateMins > 0) ...[
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(
+                    lateMins > 0
+                        ? 'Potongan (Telat ${formatLateDuration(lateMins)})'
+                        : 'Potongan',
+                    style: TextStyle(fontSize: 12.5, color: p.muted),
+                  ),
+                  Text(
+                    '-${idr.format(deduction)}',
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: p.red,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('Selesai'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<String?> _promptEarlyReason(String promptMessage) async {

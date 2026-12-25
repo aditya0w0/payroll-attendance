@@ -220,6 +220,36 @@ export function subtractCalendarDay(dateStr: string): string {
 }
 
 /**
+ * Adds 1 calendar day to a "YYYY-MM-DD" date string safely (DST-independent).
+ */
+export function addCalendarDay(dateStr: string): string {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  const ny = next.getUTCFullYear();
+  const nm = String(next.getUTCMonth() + 1).padStart(2, "0");
+  const nd = String(next.getUTCDate()).padStart(2, "0");
+  return `${ny}-${nm}-${nd}`;
+}
+
+/**
+ * Computes shift scheduled duration in minutes.
+ * Automatically treats endTime <= startTime (e.g. 16:00 - 00:00) as crossing midnight.
+ */
+export function computeShiftDurationMinutes(
+  startTimeStr: string,
+  endTimeStr: string,
+  isOvernight: boolean
+): number {
+  const [startHour = 0, startMin = 0] = startTimeStr.split(":").map(Number);
+  const [endHour = 0, endMin = 0] = endTimeStr.split(":").map(Number);
+  const startTotal = startHour * 60 + startMin;
+  const endTotal = endHour * 60 + endMin;
+  const crossesMidnight = isOvernight || endTotal <= startTotal;
+  const diff = crossesMidnight ? 1440 - startTotal + endTotal : endTotal - startTotal;
+  return Math.max(1, diff);
+}
+
+/**
  * Constructs authoritative scheduled start and end timestamps for a shift given a shiftDate ("YYYY-MM-DD").
  * Supports Asia/Jakarta (WIB), Asia/Makassar (WITA), Asia/Jayapura (WIT), and any IANA timezone.
  */
@@ -236,10 +266,14 @@ export function computeShiftTimestamps(
 
   const scheduledStart = zonedWallTimeToUtc(year, month, day, startHour, startMin, timeZone);
 
+  const startTotal = startHour * 60 + startMin;
+  const endTotal = endHour * 60 + endMin;
+  const crossesMidnight = isOvernight || endTotal <= startTotal;
+
   let endYear = year;
   let endMonth = month;
   let endDay = day;
-  if (isOvernight) {
+  if (crossesMidnight) {
     const next = new Date(Date.UTC(year, month - 1, day + 1));
     endYear = next.getUTCFullYear();
     endMonth = next.getUTCMonth() + 1;
@@ -252,21 +286,18 @@ export function computeShiftTimestamps(
 
 /**
  * Determines the authoritative shiftDate for an active check-in or check-out attempt.
- * Uses minute-level precision and calendar-day arithmetic for overnight shifts.
+ * Uses minute-level precision and calendar-day arithmetic for overnight & midnight (00:00) shifts.
  */
 export function determineActiveShiftDate(
   now: Date,
   startTimeStr: string,
   endTimeStr: string,
   isOvernight: boolean,
-  timeZone: string = BUSINESS_TIMEZONE
+  timeZone: string = BUSINESS_TIMEZONE,
+  earlyCheckInMinutes: number = 60
 ): string {
   const localDate = getJakartaDateString(now, timeZone);
   const localTime = getJakartaTimeString(now, timeZone);
-
-  if (!isOvernight) {
-    return localDate;
-  }
 
   const [startH, startM = 0] = startTimeStr.split(":").map(Number);
   const [endH, endM = 0] = endTimeStr.split(":").map(Number);
@@ -276,6 +307,23 @@ export function determineActiveShiftDate(
   const startTotalMin = startH * 60 + startM;
   const endTotalMin = endH * 60 + endM;
   const currentTotalMin = currentH * 60 + currentM;
+  const crossesMidnight = isOvernight || endTotalMin <= startTotalMin;
+
+  // Handle shifts starting right at/after midnight (e.g. 00:00 - 08:00) whose early
+  // check-in window opens before midnight on the previous evening (e.g. 23:00).
+  const safeEarly = Number.isFinite(earlyCheckInMinutes)
+    ? Math.max(0, Math.min(240, Math.round(earlyCheckInMinutes)))
+    : 60;
+  if (!crossesMidnight && startTotalMin < safeEarly) {
+    const preMidnightOpenMin = 1440 - (safeEarly - startTotalMin);
+    if (currentTotalMin >= preMidnightOpenMin && currentTotalMin > endTotalMin) {
+      return addCalendarDay(localDate);
+    }
+  }
+
+  if (!crossesMidnight) {
+    return localDate;
+  }
 
   // Overnight cutoff = min(start - 2h, end + 4h), at least 01:00
   const overnightCutoffMin = Math.max(60, Math.min(startTotalMin - 120, endTotalMin + 240));

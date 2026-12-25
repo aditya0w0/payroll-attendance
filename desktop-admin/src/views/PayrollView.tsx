@@ -85,7 +85,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
   const [adjAmount, setAdjAmount] = useState("");
   const [savingAdj, setSavingAdj] = useState(false);
 
-  const [salaryScheme, setSalaryScheme] = useState<"DAILY" | "MONTHLY">("DAILY");
+  const [salaryScheme, setSalaryScheme] = useState<"HOURLY" | "DAILY" | "MONTHLY">("DAILY");
   const [salaryAmount, setSalaryAmount] = useState("");
   const [bankAccountInput, setBankAccountInput] = useState("");
   const [savingSalary, setSavingSalary] = useState(false);
@@ -182,8 +182,13 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
     setAdjKind("bonus");
     setAdjLabel("");
     setAdjAmount("");
-    setSalaryScheme("DAILY");
-    setSalaryAmount(String(item.dailySalary || 0));
+    if (item.salaryType === "HOURLY" && item.hourlyRate && item.hourlyRate > 0) {
+      setSalaryScheme("HOURLY");
+      setSalaryAmount(String(item.hourlyRate));
+    } else {
+      setSalaryScheme("DAILY");
+      setSalaryAmount(String(item.dailySalary || 0));
+    }
     setBankAccountInput(item.bankAccount || "");
   };
 
@@ -198,13 +203,23 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
       );
       return;
     }
-    const dailySalary = salaryScheme === "MONTHLY" ? Math.round(rawNum / 22) : rawNum;
     setSavingSalary(true);
     try {
-      await employeeService.update(adjTarget.employeeId, {
-        dailySalary,
-        bankAccount: bankAccountInput.trim() || null,
-      });
+      if (salaryScheme === "HOURLY") {
+        await employeeService.update(adjTarget.employeeId, {
+          salaryType: "HOURLY",
+          hourlyRate: rawNum,
+          bankAccount: bankAccountInput.trim() || null,
+        });
+      } else {
+        const dailySalary = salaryScheme === "MONTHLY" ? Math.round(rawNum / 22) : rawNum;
+        await employeeService.update(adjTarget.employeeId, {
+          salaryType: "DAILY",
+          hourlyRate: null,
+          dailySalary,
+          bankAccount: bankAccountInput.trim() || null,
+        });
+      }
       showToast(isId ? "Gaji dan rekening diperbarui." : "Salary and bank updated.", "success");
       await load();
     } catch (err) {
@@ -636,21 +651,36 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                       className="hig-input"
                       value={salaryScheme}
                       onChange={(e) => {
-                        const next = e.target.value as "DAILY" | "MONTHLY";
+                        const next = e.target.value as "HOURLY" | "DAILY" | "MONTHLY";
                         setSalaryScheme(next);
                         const baseDaily = adjTarget.dailySalary || 0;
-                        setSalaryAmount(
-                          next === "MONTHLY" ? String(baseDaily * 22) : String(baseDaily)
-                        );
+                        if (next === "HOURLY") {
+                          const existingHourly =
+                            adjTarget.hourlyRate && adjTarget.hourlyRate > 0
+                              ? adjTarget.hourlyRate
+                              : Math.round(baseDaily / 8);
+                          setSalaryAmount(String(existingHourly || 100000));
+                        } else if (next === "MONTHLY") {
+                          setSalaryAmount(String(baseDaily * 22));
+                        } else {
+                          setSalaryAmount(String(baseDaily));
+                        }
                       }}
                     >
+                      <option value="HOURLY">{isId ? "Per Jam (Hourly)" : "Hourly"}</option>
                       <option value="DAILY">{isId ? "Harian" : "Daily"}</option>
                       <option value="MONTHLY">{isId ? "Bulanan (÷ 22 hari)" : "Monthly (÷ 22d)"}</option>
                     </select>
                   </div>
                   <div>
                     <label className="block text-[12px] font-medium mb-1.5">
-                      {isId ? "Nominal Gaji (IDR)" : "Salary Amount (IDR)"}
+                      {salaryScheme === "HOURLY"
+                        ? isId
+                          ? "Tarif Per Jam (IDR)"
+                          : "Hourly Rate (IDR)"
+                        : isId
+                        ? "Nominal Gaji (IDR)"
+                        : "Salary Amount (IDR)"}
                     </label>
                     <input
                       className="hig-input tabular-nums"
@@ -663,6 +693,40 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                     />
                   </div>
                 </div>
+
+                {salaryScheme === "HOURLY" && (() => {
+                  const hr = parseInt(salaryAmount.replace(/[^0-9]/g, ""), 10) || 0;
+                  if (hr <= 0) return null;
+                  const perMin = Math.round(hr / 60);
+                  let shiftHours = 8;
+                  if (adjTarget.shift?.startTime && adjTarget.shift?.endTime) {
+                    const [sh, sm] = adjTarget.shift.startTime.split(":").map(Number);
+                    const [eh, em] = adjTarget.shift.endTime.split(":").map(Number);
+                    const sMin = sh * 60 + sm;
+                    const eMin = eh * 60 + em;
+                    const mins =
+                      adjTarget.shift.isOvernight || eMin <= sMin
+                        ? 1440 - sMin + eMin
+                        : eMin - sMin;
+                    if (mins > 0) shiftHours = Math.round((mins / 60) * 10) / 10;
+                  }
+                  const shiftGross = Math.round(hr * shiftHours);
+                  return (
+                    <div className="rounded-xl bg-surface-alt border border-separator px-3.5 py-2.5 text-[12px] text-muted tabular-nums space-y-1">
+                      <div>
+                        {isId ? "Gaji 1 shift" : "Per-shift gross"} ({shiftHours}{" "}
+                        {isId ? "jam" : "hrs"}):{" "}
+                        <strong className="text-ink font-semibold">{formatIdr(shiftGross)}</strong>
+                      </div>
+                      <div>
+                        {isId ? "Potongan telat (÷ 60 menit):" : "Prorated late penalty (÷ 60 min):"}{" "}
+                        <strong className="text-ink font-semibold">
+                          {formatIdr(perMin)} / {isId ? "menit" : "min"}
+                        </strong>
+                      </div>
+                    </div>
+                  );
+                })()}
 
                 <div>
                   <label className="block text-[12px] font-medium mb-1.5">

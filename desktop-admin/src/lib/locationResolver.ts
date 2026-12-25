@@ -426,6 +426,43 @@ export async function resolveDesktopLocationFix(params: {
   if (isNativeOs) {
     const providerName =
       detected.source === "winrt" ? "Windows Location Service" : "macOS CoreLocation";
+    const posSrc = (detected.positionSource || "").toLowerCase();
+
+    if (
+      posSrc === "ip" ||
+      posSrc === "default" ||
+      posSrc === "obfuscated" ||
+      (accNum !== null && accNum >= 5000)
+    ) {
+      return {
+        action: "keep_pin",
+        notice: {
+          tone: "warning",
+          text: `${providerName} hanya membaca perkiraan kasar/IP (±${accNum ?? 50000}m). Pin tidak diubah. Pilih atap kantor di mode Satelit atau tempel link Google Maps (maps.app.goo.gl) di kolom pencarian.`,
+        },
+      };
+    }
+
+    // Windows desktop PCs lack GNSS satellites; Microsoft's Wi-Fi database in Indonesia often
+    // drifts hundreds of meters even when reporting ~50-150m accuracy. Only auto-apply Windows
+    // fixes from hardware satellite GNSS or ultra-tight <= 35m fixes; pan-only otherwise.
+    const isUnverifiedWindowsWifi =
+      detected.source === "winrt" &&
+      posSrc === "wifi" &&
+      (accNum === null || accNum > 35);
+
+    if (isUnverifiedWindowsWifi) {
+      return {
+        action: "pan_only",
+        coords,
+        zoom: 17,
+        notice: {
+          tone: "warning",
+          text: `Windows Location (Wi-Fi ±${accNum ?? "?"}m) sering meleset di PC tanpa GPS satelit. Pin belum diubah — klik tepat di atap kantor (mode Satelit) atau tempel link Google Maps (maps.app.goo.gl) dari HP.`,
+        },
+      };
+    }
+
     if (accNum === null || accNum <= MAX_ACCEPTABLE_DESKTOP_ACCURACY_METERS) {
       const accLabel = accNum ? ` (±${accNum}m)` : "";
       return {
@@ -439,23 +476,13 @@ export async function resolveDesktopLocationFix(params: {
       };
     }
 
-    if (detected.positionSource === "ip" || (accNum !== null && accNum >= 5000)) {
-      return {
-        action: "keep_pin",
-        notice: {
-          tone: "warning",
-          text: `${providerName} hanya membaca IP (±${accNum ?? 50000}m). Pin tidak diubah. Pilih lokasi di mode Satelit atau cari alamat di atas.`,
-        },
-      };
-    }
-
     return {
       action: "pan_only",
       coords,
       zoom: 16,
       notice: {
         tone: "warning",
-        text: `Sinyal ${providerName} kurang presisi (±${accNum}m). Pin tidak diubah. Pilih atap kantor di mode Satelit atau cari alamat di atas.`,
+        text: `Sinyal ${providerName} kurang presisi (±${accNum}m). Pin tidak diubah. Pilih atap kantor di mode Satelit atau tempel link Google Maps di atas.`,
       },
     };
   }

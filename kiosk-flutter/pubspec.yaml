@@ -1,0 +1,24 @@
+name: airapay_qr_kiosk
+description: AiraPay Standalone QR Kiosk Display for Tablets, Monitors & Wall Displays
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ">=3.13.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.7.0
+  flutter_secure_storage: ^11.2.0
+  mobile_scanner: ^7.5.1
+  qr_flutter: ^4.1.0
+  wakelock_plus: ^1.3.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

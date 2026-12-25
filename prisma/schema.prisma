@@ -47,6 +47,7 @@ model Organization {
   redeemedLicenseKeys  TenantLicenseKey[]     @relation("RedeemedByOrg")
   ownedFranchises      FranchiseNetwork[]     @relation("FranchiseOwnerOrg")
   franchiseMemberships FranchiseMembership[]
+  kioskDisplayTokens   KioskDisplayToken[]
 
   @@index([parentPartnerOrgId])
   @@index([partnerLicenseId])
@@ -64,12 +65,13 @@ model Branch {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization      Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  officeConfigs     OfficeConfig[]
-  qrChallenges      QRChallenge[]
-  employees         EmployeeProfile[]
-  attendanceRecords AttendanceRecord[]
-  adminScopes       AdminBranchScope[]
+  organization       Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  officeConfigs      OfficeConfig[]
+  qrChallenges       QRChallenge[]
+  employees          EmployeeProfile[]
+  attendanceRecords  AttendanceRecord[]
+  adminScopes        AdminBranchScope[]
+  kioskDisplayTokens KioskDisplayToken[]
 
   @@unique([organizationId, code])
   @@index([organizationId, isActive])
@@ -227,7 +229,9 @@ model EmployeeProfile {
   fullName         String
   position         String?  // e.g. "Barista", "Kasir Senior"
   bankAccount      String?  // e.g. "BCA ••••4821"
-  dailySalary      Int      // In IDR, e.g. 150000
+  dailySalary      Int      // In IDR, e.g. 150000 (or shift-equivalent daily gross when salaryType = "HOURLY")
+  salaryType       String   @default("DAILY") // "DAILY" | "HOURLY"
+  hourlyRate       Int?     // In IDR/hour, e.g. 100000 when salaryType = "HOURLY"
   shiftId          String
   employmentStatus String   @default("PERMANENT") // "PERMANENT" | "CONTRACT" | "PROBATION"
   joinedAt         DateTime @default(now())
@@ -633,4 +637,24 @@ model OwnerInviteCode {
   updatedAt      DateTime  @updatedAt
 
   @@index([isActive, expiresAt])
+}
+
+model KioskDisplayToken {
+  id              String    @id @default(cuid())
+  organizationId  String
+  branchId        String?
+  label           String
+  tokenHash       String    @unique
+  codePrefix      String
+  isActive        Boolean   @default(true)
+  lastSeenAt      DateTime?
+  createdByUserId String?
+  createdAt       DateTime  @default(now())
+  revokedAt       DateTime?
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  branch       Branch?      @relation(fields: [branchId], references: [id], onDelete: SetNull)
+
+  @@index([organizationId, isActive])
+  @@index([branchId])
 }

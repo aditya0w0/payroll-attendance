@@ -12,12 +12,17 @@ import {
   requireTenantPermission,
 } from "@/lib/rbac";
 
+import { computeShiftDurationMinutes } from "@/lib/timezone";
+import { resolveShiftGrossSalary } from "@/lib/payroll";
+
 const createEmployeeSchema = z.object({
   fullName: z.string().min(2, "Full name must be at least 2 characters"),
   employeeId: z.string().trim().min(2).optional(),
   username: z.string().trim().min(3).optional(),
   email: z.string().trim().email().optional(),
   initialPassword: z.string().min(6).optional(),
+  salaryType: z.enum(["DAILY", "HOURLY"]).default("DAILY"),
+  hourlyRate: z.number().int().positive().max(10_000_000).nullable().optional(),
   dailySalary: z
     .number()
     .int()
@@ -117,13 +122,22 @@ export async function POST(req: NextRequest) {
 
     const {
       fullName,
-      dailySalary,
+      salaryType,
+      hourlyRate,
+      dailySalary: rawDailySalary,
       shiftId,
       employmentStatus,
       position,
       bankAccount,
       branchId: requestedBranchId,
     } = result.data;
+
+    if (salaryType === "HOURLY" && (!hourlyRate || hourlyRate <= 0)) {
+      return NextResponse.json(
+        { error: "Tarif per jam wajib diisi untuk karyawan dengan skema gaji per jam." },
+        { status: 400 }
+      );
+    }
 
     const orgId = access.organizationId;
 
@@ -166,7 +180,7 @@ export async function POST(req: NextRequest) {
     const [validShift, existingAccount, existingTenantCode] = await Promise.all([
       prisma.shift.findFirst({
         where: { id: shiftId, organizationId: orgId },
-        select: { id: true },
+        select: { id: true, startTime: true, endTime: true, isOvernight: true },
       }),
       prisma.user.findFirst({
         where: {
@@ -197,6 +211,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const shiftDurationMinutes =
+      validShift.startTime && validShift.endTime
+        ? computeShiftDurationMinutes(validShift.startTime, validShift.endTime, Boolean(validShift.isOvernight))
+        : 480;
+    const resolvedHourlyRate = salaryType === "HOURLY" ? Math.round(hourlyRate!) : null;
+    const dailySalary =
+      salaryType === "HOURLY"
+        ? resolveShiftGrossSalary({
+            salaryType: "HOURLY",
+            dailySalary: rawDailySalary,
+            hourlyRate: resolvedHourlyRate,
+            shiftDurationMinutes,
+          }).grossDailySalary
+        : rawDailySalary;
+
     const passwordHash = explicitPassword
       ? await bcrypt.hash(explicitPassword, 10)
       : "$2a$10$passwordless.device.bound.placeholder.hash.disabled.x";
@@ -218,6 +247,8 @@ export async function POST(req: NextRequest) {
               employeeId,
               position: position || null,
               bankAccount: bankAccount || null,
+              salaryType,
+              hourlyRate: resolvedHourlyRate,
               dailySalary,
               shiftId,
               employmentStatus,
@@ -234,7 +265,10 @@ export async function POST(req: NextRequest) {
             employeeId: user.employeeProfile.id,
             previousSalary: 0,
             newSalary: dailySalary,
-            reason: "Initial onboarding salary",
+            reason:
+              salaryType === "HOURLY"
+                ? `Initial onboarding hourly salary (Rp ${resolvedHourlyRate?.toLocaleString("id-ID")}/jam)`
+                : "Initial onboarding salary",
             changedByUserId: current.user.id,
           },
         });
@@ -263,6 +297,8 @@ export async function POST(req: NextRequest) {
         fullName,
         employeeId,
         position: position || null,
+        salaryType,
+        hourlyRate: resolvedHourlyRate,
         dailySalary,
         shiftId,
         employmentStatus,

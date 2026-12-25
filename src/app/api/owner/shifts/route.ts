@@ -20,6 +20,13 @@ const shiftSchema = z
     applicableDays: z.string().default("1,2,3,4,5"),
     deductionPolicyId: z.string().min(1),
   })
+  .transform((s) => {
+    const start = hhmmToMinutes(s.startTime);
+    const end = hhmmToMinutes(s.endTime);
+    // Automatically treat shifts ending at 00:00 or earlier than startTime (e.g. 16:00-00:00, 22:00-06:00) as overnight
+    const normalizedOvernight = s.isOvernight || end < start;
+    return { ...s, isOvernight: normalizedOvernight };
+  })
   .refine(
     (s) => {
       const start = hhmmToMinutes(s.startTime);
@@ -27,7 +34,7 @@ const shiftSchema = z
       return s.isOvernight ? end <= start : end > start;
     },
     {
-      message: "Shift endTime must be after startTime unless isOvernight is enabled",
+      message: "Jam selesai tidak boleh sama dengan jam mulai kecuali shift lintas hari (24 jam).",
       path: ["endTime"],
     }
   );

@@ -41,7 +41,16 @@ export async function GET(req: NextRequest) {
       records: {
         include: {
           employee: {
-            select: { fullName: true, employeeId: true, position: true, bankAccount: true, branchId: true },
+            select: {
+              fullName: true,
+              employeeId: true,
+              position: true,
+              bankAccount: true,
+              branchId: true,
+              salaryType: true,
+              hourlyRate: true,
+              shift: { select: { startTime: true, endTime: true, isOvernight: true } },
+            },
           },
         },
       },
@@ -83,6 +92,8 @@ export async function GET(req: NextRequest) {
         fullName: rec.employee.fullName,
         position: rec.employee.position,
         bankAccount: rec.employee.bankAccount,
+        salaryType: rec.employee.salaryType ?? "DAILY",
+        hourlyRate: rec.employee.hourlyRate ?? null,
         dailySalary: rec.dailySalary, // Frozen snapshot rate
         completedDays: rec.completedDays,
         totalLateMinutes: rec.totalLateMinutes,
@@ -125,7 +136,16 @@ export async function GET(req: NextRequest) {
       fullName: true,
       position: true,
       bankAccount: true,
+      salaryType: true,
+      hourlyRate: true,
       dailySalary: true,
+      shift: {
+        select: {
+          startTime: true,
+          endTime: true,
+          isOvernight: true,
+        },
+      },
       attendanceRecords: {
         where: {
           shiftDate: { gte: monthStart, lte: monthEnd },
@@ -170,7 +190,10 @@ export async function GET(req: NextRequest) {
       fullName: emp.fullName,
       position: emp.position,
       bankAccount: emp.bankAccount,
+      salaryType: emp.salaryType ?? "DAILY",
+      hourlyRate: emp.hourlyRate ?? null,
       dailySalary: emp.dailySalary,
+      shift: emp.shift ?? null,
       completedDays: emp.attendanceRecords.length,
       totalLateMinutes,
       lateArrivalCount,

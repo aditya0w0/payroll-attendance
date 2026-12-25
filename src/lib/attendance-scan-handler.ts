@@ -6,12 +6,17 @@ import { validateAndConsumeQRToken } from "@/lib/qr";
 import {
   BUSINESS_TIMEZONE,
   determineActiveShiftDate,
+  computeShiftDurationMinutes,
   computeShiftTimestamps,
   formatJakartaDateTime,
   formatJakartaTime,
   subtractCalendarDay,
 } from "@/lib/timezone";
-import { calculateEarlyCheckOutDeduction, calculateLateDeduction } from "@/lib/payroll";
+import {
+  calculateEarlyCheckOutDeduction,
+  calculateLateDeduction,
+  resolveShiftGrossSalary,
+} from "@/lib/payroll";
 import { recordAuditLog, recordTransactionalAuditLog } from "@/lib/audit";
 import { calculateHaversineDistance } from "@/lib/geo";
 import { extractTrustedClientIp } from "@/lib/client-ip";
@@ -139,13 +144,19 @@ export async function handleAttendanceScan(req: Request) {
 
     const cleanFp = deviceFingerprint?.trim() || "";
     const shift = employee.shift;
+    const rawShiftEarlyWindow = (shift as { earlyCheckInMinutes?: number | null }).earlyCheckInMinutes;
+    const shiftEarlyWindow =
+      typeof rawShiftEarlyWindow === "number" && Number.isFinite(rawShiftEarlyWindow)
+        ? Math.max(0, Math.min(240, Math.round(rawShiftEarlyWindow)))
+        : 60;
     const now = new Date();
     const defaultShiftDate = determineActiveShiftDate(
       now,
       shift.startTime,
       shift.endTime,
       shift.isOvernight,
-      BUSINESS_TIMEZONE
+      BUSINESS_TIMEZONE,
+      shiftEarlyWindow
     );
     const defaultYesterdayShiftDate = subtractCalendarDay(defaultShiftDate);
 
@@ -584,7 +595,8 @@ export async function handleAttendanceScan(req: Request) {
       shift.startTime,
       shift.endTime,
       shift.isOvernight,
-      orgTimeZone
+      orgTimeZone,
+      shiftEarlyWindow
     );
     const yesterdayShiftDate = subtractCalendarDay(shiftDate);
 
@@ -982,7 +994,12 @@ export async function handleAttendanceScan(req: Request) {
           scheduledCheckOut: formatJakartaDateTime(updatedRecord.scheduledEndTime, orgTimeZone),
           actualCheckOut: formatJakartaDateTime(now, orgTimeZone),
           lateDurationMinutes: updatedRecord.lateMinutes,
-          deductionPolicy: `${policyConfig.mode === "PER_HOUR" ? "Rp" + policyConfig.rate.toLocaleString() + "/hour" : "Rp" + policyConfig.rate.toLocaleString() + "/min"}`,
+          deductionPolicy:
+            policyConfig.mode === "PROPORTIONAL_HOURLY"
+              ? `Proporsional (Rp${Math.round(policyConfig.employeeHourlyRate || 0).toLocaleString("id-ID")}/jam ÷ 60)`
+              : policyConfig.mode === "PER_HOUR"
+              ? `Rp${policyConfig.rate.toLocaleString("id-ID")}/jam`
+              : `Rp${policyConfig.rate.toLocaleString("id-ID")}/mnt`,
           lateDeduction: updatedRecord.lateDeduction,
           netDailyEarnings: updatedRecord.netDailyEarnings,
           status: finalStatus,
@@ -1005,6 +1022,22 @@ export async function handleAttendanceScan(req: Request) {
     // CASE B: CHECK-IN (Absen Masuk)
     // =========================================================================
     const policy = shift.deductionPolicy;
+    const shiftDurationMinutes = computeShiftDurationMinutes(
+      shift.startTime,
+      shift.endTime,
+      Boolean(shift.isOvernight)
+    );
+    const empWithHourly = employee as typeof employee & {
+      salaryType?: string | null;
+      hourlyRate?: number | null;
+    };
+    const { grossDailySalary, effectiveHourlyRate } = resolveShiftGrossSalary({
+      salaryType: empWithHourly.salaryType,
+      dailySalary: employee.dailySalary,
+      hourlyRate: empWithHourly.hourlyRate,
+      shiftDurationMinutes,
+    });
+
     const policyConfig = {
       mode: policy.mode,
       rate: policy.rate,
@@ -1012,12 +1045,14 @@ export async function handleAttendanceScan(req: Request) {
       gracePeriodMinutes: policy.gracePeriodMinutes,
       maxDeductionPercent: policy.maxDeductionPercent,
       enableEarlyCheckOutDeduction: (policy as { enableEarlyCheckOutDeduction?: boolean }).enableEarlyCheckOutDeduction ?? true,
+      employeeHourlyRate: effectiveHourlyRate,
+      shiftDurationMinutes,
     };
 
     const latePreview = calculateLateDeduction(
       now,
       scheduledStart,
-      employee.dailySalary,
+      grossDailySalary,
       policyConfig,
       shift.gracePeriodMinutes
     );
@@ -1047,7 +1082,7 @@ export async function handleAttendanceScan(req: Request) {
           scheduledEndTime: scheduledEnd,
           status: "CHECKED_IN",
           lateMinutes: latePreview.lateMinutes,
-          dailySalarySnapshot: employee.dailySalary,
+          dailySalarySnapshot: grossDailySalary,
           deductionPolicySnapshot: JSON.stringify(policyConfig),
           lateDeduction: 0,
           netDailyEarnings: 0,
@@ -1111,9 +1146,6 @@ export async function handleAttendanceScan(req: Request) {
         scheduledCheckOut: formatJakartaDateTime(scheduledEnd, orgTimeZone),
         isLate: latePreview.isLate,
         lateMinutes: latePreview.lateMinutes,
-        dailySalary: employee.dailySalary,
-        pendingDeduction: latePreview.lateDeduction,
-        expectedDailyEarnings: latePreview.netDailyEarnings,
         status: "CHECKED_IN",
       },
       telemetry: {

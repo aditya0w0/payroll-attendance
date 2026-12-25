@@ -23,13 +23,20 @@ export async function GET(req: Request) {
   const now = new Date();
   const orgId = employee.organizationId ?? current.user.organizationId ?? null;
 
+  const rawEarlyWindow = (shift as { earlyCheckInMinutes?: number | null }).earlyCheckInMinutes;
+  const earlyCheckInMinutes =
+    typeof rawEarlyWindow === "number" && Number.isFinite(rawEarlyWindow)
+      ? Math.max(0, Math.min(240, Math.round(rawEarlyWindow)))
+      : 60;
+
   // Speculative WIB fast-path: run org, officeCfg, today, yesterday, and latest in 1 parallel DB wave
   const defaultShiftDate = determineActiveShiftDate(
     now,
     shift.startTime,
     shift.endTime,
     shift.isOvernight,
-    BUSINESS_TIMEZONE
+    BUSINESS_TIMEZONE,
+    earlyCheckInMinutes
   );
   const defaultYesterdayShiftDate = subtractCalendarDay(defaultShiftDate);
 
@@ -152,7 +159,8 @@ export async function GET(req: Request) {
           shift.startTime,
           shift.endTime,
           shift.isOvernight,
-          orgTimeZone
+          orgTimeZone,
+          earlyCheckInMinutes
         );
   const yesterdayShiftDate =
     shiftDate === defaultShiftDate
@@ -226,11 +234,6 @@ export async function GET(req: Request) {
       !(Math.abs(officeCfg.latitude) < 0.0001 && Math.abs(officeCfg.longitude) < 0.0001)
   );
 
-  const rawEarlyWindow = (shift as { earlyCheckInMinutes?: number | null }).earlyCheckInMinutes;
-  const earlyCheckInMinutes =
-    typeof rawEarlyWindow === "number" && Number.isFinite(rawEarlyWindow)
-      ? Math.max(0, Math.min(240, Math.round(rawEarlyWindow)))
-      : 60;
   const earliestCheckIn = new Date(scheduledStart.getTime() - earlyCheckInMinutes * 60_000);
   const checkInStatus: "TOO_EARLY" | "OPEN" | "SHIFT_ENDED" =
     now.getTime() < earliestCheckIn.getTime()
@@ -238,6 +241,8 @@ export async function GET(req: Request) {
       : now.getTime() >= scheduledEnd.getTime()
       ? "SHIFT_ENDED"
       : "OPEN";
+
+  const isCompletedToday = attendanceState === "COMPLETED";
 
   return NextResponse.json({
     security: {
@@ -263,7 +268,6 @@ export async function GET(req: Request) {
       id: employee.id,
       fullName: employee.fullName,
       employeeId: employee.employeeId,
-      dailySalary: employee.dailySalary,
       shift: {
         id: shift.id,
         name: shift.name,
@@ -300,11 +304,10 @@ export async function GET(req: Request) {
               : null,
             status: activeRecord.status,
             lateMinutes: activeRecord.lateMinutes,
-            lateDeduction:
-              attendanceState === "COMPLETED" ? activeRecord.lateDeduction : 0,
-            netDailyEarnings:
-              attendanceState === "COMPLETED" ? activeRecord.netDailyEarnings : 0,
-            dailySalarySnapshot: activeRecord.dailySalarySnapshot,
+            // Final salary & deductions are ONLY revealed after Absen Pulang (COMPLETED)
+            lateDeduction: isCompletedToday ? activeRecord.lateDeduction : null,
+            netDailyEarnings: isCompletedToday ? activeRecord.netDailyEarnings : null,
+            dailySalarySnapshot: isCompletedToday ? activeRecord.dailySalarySnapshot : null,
           }
         : null,
     },

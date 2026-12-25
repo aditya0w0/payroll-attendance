@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:intl/intl.dart';
 import '../services/auth_service.dart';
 import '../services/attendance_service.dart';
 import '../services/update_service.dart';
@@ -75,6 +76,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
       if (mounted) setState(() => _loading = false);
     }
   }
+
+  final _idr = NumberFormat.currency(locale: 'id_ID', symbol: 'Rp ', decimalDigits: 0);
+
+  String _formatIdr(num value) => _idr.format(value);
 
   String _initialsOf(String name) {
     final parts = name.trim().split(RegExp(r'\s+')).where((s) => s.isNotEmpty).toList();
@@ -436,6 +441,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
                     ),
                   ],
+                ],
+                if (!isStaleCachedDay &&
+                    state == 'COMPLETED' &&
+                    active?['netDailyEarnings'] is num) ...[
+                  const SizedBox(height: 16),
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: p.greenTint,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: p.green.withValues(alpha: 0.28)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              'Upah Final Hari Ini',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                                color: p.muted,
+                              ),
+                            ),
+                            if ((active?['lateDeduction'] as num?) != null &&
+                                (active!['lateDeduction'] as num) > 0)
+                              Text(
+                                'Potongan -${_formatIdr(active['lateDeduction'] as num)}',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: p.red,
+                                  fontFeatures: const [FontFeature.tabularFigures()],
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          _formatIdr(active!['netDailyEarnings'] as num),
+                          style: TextStyle(
+                            fontSize: 22,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.5,
+                            color: p.green,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
                 if (state != 'COMPLETED' && state != 'EXCEPTION' || isStaleCachedDay) ...[
                   const SizedBox(height: 18),

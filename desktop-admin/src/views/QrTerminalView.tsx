@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
+  Copy,
   Maximize2,
   Minimize2,
+  MonitorSmartphone,
+  Plus,
   RefreshCw,
   Shield,
+  Trash2,
 } from "lucide-react";
 import type { AttendanceRecordItem, QrChallengeResponse } from "@/domain/models";
 import {
@@ -13,19 +17,26 @@ import {
   organizationService,
   qrTerminalService,
 } from "@/services";
+import type {
+  CreatedKioskDisplayResponse,
+  KioskDisplayTokenItem,
+} from "@/services/qrTerminalService";
 import { DomainError } from "@/core/errors";
 import { setAppFullscreen } from "@/core/platform";
 import { usePreferences } from "@/state/PreferencesContext";
+import { useToast } from "@/state/ToastContext";
 import { formatDurationMinutes, formatIdr, formatTime } from "@/i18n";
 import { formatTenantDisplay } from "@/services/organizationService";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Badge } from "@/components/hig/Badge";
+import { Sheet } from "@/components/hig/Sheet";
 import { ErrorBanner } from "@/components/hig/EmptyState";
 import { QrCodeImage } from "@/components/hig/QrCodeImage";
 
 export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const { locale } = usePreferences();
+  const { showToast } = useToast();
   const clockOffsetMsRef = useRef<number>(0);
   const fetchInFlightRef = useRef<boolean>(false);
 
@@ -33,6 +44,11 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const [workspaceLabel, setWorkspaceLabel] = useState("AiraPay");
   const [orgTimezone, setOrgTimezone] = useState("Asia/Jakarta");
   const [recentScans, setRecentScans] = useState<AttendanceRecordItem[]>([]);
+  const [displays, setDisplays] = useState<KioskDisplayTokenItem[]>([]);
+  const [pairSheetOpen, setPairSheetOpen] = useState(false);
+  const [displayLabelInput, setDisplayLabelInput] = useState("Tablet Lobby");
+  const [creatingDisplay, setCreatingDisplay] = useState(false);
+  const [newlyPairedDisplay, setNewlyPairedDisplay] = useState<CreatedKioskDisplayResponse | null>(null);
   const lastTokenRef = useRef<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number>(15);
   const [totalTtl, setTotalTtl] = useState<number>(15);
@@ -108,6 +124,15 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
     }
   }, [fetchRecentScans]);
 
+  const fetchDisplays = useCallback(async () => {
+    try {
+      const list = await qrTerminalService.listDisplayTokens();
+      setDisplays(list.filter((d) => d.isActive));
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
   const fetchMeta = useCallback(async () => {
     try {
       const [org, cfg] = await Promise.all([
@@ -121,11 +146,53 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
       } else if (cfg?.officeName) {
         setWorkspaceLabel(cfg.officeName.replace(/\s*—\s*/g, " · "));
       }
-      await fetchRecentScans(tz);
+      await Promise.all([fetchRecentScans(tz), fetchDisplays()]);
     } catch {
       // Non-blocking
     }
-  }, [fetchRecentScans, orgTimezone]);
+  }, [fetchDisplays, fetchRecentScans, orgTimezone]);
+
+  const handleCreateDisplay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const label = displayLabelInput.trim();
+    if (label.length < 2) return;
+    setCreatingDisplay(true);
+    try {
+      const created = await qrTerminalService.createDisplayToken({ label });
+      setNewlyPairedDisplay(created);
+      await fetchDisplays();
+      showToast(
+        isId ? `Display "${label}" siap dihubungkan.` : `Display "${label}" ready to pair.`,
+        "success"
+      );
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setCreatingDisplay(false);
+    }
+  };
+
+  const handleRevokeDisplay = async (id: string, label: string) => {
+    try {
+      await qrTerminalService.revokeDisplayToken(id);
+      await fetchDisplays();
+      showToast(
+        isId ? `Display "${label}" dicabut.` : `Display "${label}" revoked.`,
+        "success"
+      );
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    }
+  };
+
+  const copyText = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(isId ? `${label} disalin.` : `${label} copied.`, "success");
+    } catch {
+      showToast(text, "info");
+    }
+  };
 
   useEffect(() => {
     void fetchToken();
@@ -458,8 +525,8 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
           </div>
         </Card>
 
-        {/* Right 5 cols: Live Recent Scans */}
-        <div className="xl:col-span-5">
+        {/* Right 5 cols: Live Recent Scans + Paired Dedicated QR Displays */}
+        <div className="xl:col-span-5 space-y-5">
           <Card padding="none">
             <div className="px-5 py-3.5 border-b border-separator flex items-center justify-between">
               <h3 className="text-[13.5px] font-semibold">
@@ -519,8 +586,185 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
               </div>
             )}
           </Card>
+
+          {/* Dedicated Dumb QR Displays (Standalone Tablet APK & Web /kiosk) */}
+          <Card padding="none">
+            <div className="px-5 py-3.5 border-b border-separator flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <MonitorSmartphone className="w-4 h-4 text-accent shrink-0" />
+                <h3 className="text-[13.5px] font-semibold truncate">
+                  {isId ? "Layar QR Terpisah (Tablet / TV)" : "Dedicated QR Displays"}
+                </h3>
+              </div>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setNewlyPairedDisplay(null);
+                  setDisplayLabelInput(isId ? "Tablet Lobby" : "Lobby Tablet");
+                  setPairSheetOpen(true);
+                }}
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>{isId ? "Hubungkan" : "Pair Display"}</span>
+              </Button>
+            </div>
+
+            {displays.length === 0 ? (
+              <div className="px-5 py-6 text-[12.5px] text-muted leading-relaxed">
+                {isId
+                  ? "Cerminkan QR aktif ke tablet, TV, atau monitor khusus tanpa login Admin. Hanya menampilkan QR — aman untuk ditaruh di pintu masuk."
+                  : "Mirror live rotating QR to a dedicated tablet, TV, or lobby monitor without an Admin login. Read-only display token can be revoked anytime."}
+              </div>
+            ) : (
+              <div className="divide-y divide-separator">
+                {displays.map((d) => (
+                  <div
+                    key={d.id}
+                    className="px-5 py-3 flex items-center justify-between gap-3 text-[12.5px]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold text-ink truncate">{d.label}</div>
+                      <div className="text-[11px] text-muted tabular-nums">
+                        {d.codePrefix}
+                        {d.lastSeenAt
+                          ? ` · ${isId ? "Aktif" : "Seen"} ${formatTime(d.lastSeenAt, locale, orgTimezone)}`
+                          : ` · ${isId ? "Menunggu koneksi" : "Waiting"}`}
+                      </div>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => void handleRevokeDisplay(d.id, d.label)}
+                      title={isId ? "Cabut Akses Display" : "Revoke Display"}
+                    >
+                      <Trash2 className="w-3.5 h-3.5 text-danger" />
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
         </div>
       </div>
+
+      {/* Pair Dedicated QR Display Sheet */}
+      <Sheet
+        open={pairSheetOpen}
+        onClose={() => setPairSheetOpen(false)}
+        title={isId ? "Hubungkan Layar QR Terpisah" : "Pair Dedicated QR Display"}
+        footer={
+          newlyPairedDisplay ? (
+            <Button variant="primary" onClick={() => setPairSheetOpen(false)}>
+              {isId ? "Selesai" : "Done"}
+            </Button>
+          ) : (
+            <>
+              <Button variant="secondary" onClick={() => setPairSheetOpen(false)}>
+                {isId ? "Batal" : "Cancel"}
+              </Button>
+              <Button
+                type="submit"
+                form="pair-kiosk-form"
+                variant="primary"
+                loading={creatingDisplay}
+              >
+                {isId ? "Buat Token Display" : "Generate Display Token"}
+              </Button>
+            </>
+          )
+        }
+      >
+        {newlyPairedDisplay ? (
+          <div className="space-y-4">
+            <div className="rounded-xl bg-surface-alt border border-separator p-4 text-center space-y-3">
+              <div className="text-[12.5px] font-semibold text-ink">
+                {isId
+                  ? `Pindai QR ini dari aplikasi AiraPay QR Kiosk (${newlyPairedDisplay.display.label})`
+                  : `Scan this QR from AiraPay QR Kiosk app (${newlyPairedDisplay.display.label})`}
+              </div>
+              <div className="flex justify-center">
+                <div className="p-3 rounded-2xl bg-white border border-line inline-flex">
+                  <QrCodeImage
+                    value={newlyPairedDisplay.pairingPayload}
+                    alt="Kiosk Pairing QR"
+                    errorCorrectionLevel="M"
+                    className="w-[210px] h-[210px] rounded-lg"
+                  />
+                </div>
+              </div>
+              <p className="text-[11.5px] text-muted leading-relaxed">
+                {isId
+                  ? "Atau buka link Kiosk Web di browser tablet / iPad / TV lalu tekan Layar Penuh. Token ini hanya ditampilkan sekali."
+                  : "Or open the Web Kiosk URL in any tablet / iPad / TV browser and enter Fullscreen. This token is shown once."}
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11.5px] font-medium text-muted">
+                {isId ? "Link Layar QR Web (/kiosk)" : "Web QR Display Link (/kiosk)"}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  className="hig-input font-mono text-[11.5px] flex-1"
+                  value={newlyPairedDisplay.kioskUrl}
+                  readOnly
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void copyText(newlyPairedDisplay.kioskUrl, "Link Kiosk")}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{isId ? "Salin" : "Copy"}</span>
+                </Button>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <label className="block text-[11.5px] font-medium text-muted">
+                {isId ? "Token Display Manual" : "Manual Display Token"}
+              </label>
+              <div className="flex items-center gap-2">
+                <input
+                  className="hig-input font-mono text-[11.5px] flex-1"
+                  value={newlyPairedDisplay.token}
+                  readOnly
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => void copyText(newlyPairedDisplay.token, "Token Display")}
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                  <span>{isId ? "Salin" : "Copy"}</span>
+                </Button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <form id="pair-kiosk-form" onSubmit={handleCreateDisplay} className="space-y-4">
+            <p className="text-[12.5px] text-muted leading-relaxed">
+              {isId
+                ? "Token ini hanya bisa membaca QR presensi aktif (tanpa akses admin, karyawan, atau payroll) dan dapat dicabut kapan saja."
+                : "This token is read-only for active attendance QR codes (zero admin/payroll access) and can be revoked anytime."}
+            </p>
+            <div>
+              <label className="block text-[12px] font-medium mb-1.5">
+                {isId ? "Nama Perangkat Display" : "Display Device Name"}
+              </label>
+              <input
+                className="hig-input"
+                value={displayLabelInput}
+                onChange={(e) => setDisplayLabelInput(e.target.value)}
+                placeholder={isId ? "Contoh: Tablet Lobby Utama" : "e.g. Main Lobby Tablet"}
+                required
+                minLength={2}
+              />
+            </div>
+          </form>
+        )}
+      </Sheet>
     </div>
   );
 }

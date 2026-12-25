@@ -8,10 +8,15 @@ import {
   requireTenantPermission,
 } from "@/lib/rbac";
 
+import { computeShiftDurationMinutes } from "@/lib/timezone";
+import { resolveShiftGrossSalary } from "@/lib/payroll";
+
 const updateSchema = z.object({
   fullName: z.string().optional(),
   position: z.string().trim().max(60).nullable().optional(),
   bankAccount: z.string().trim().max(80).nullable().optional(),
+  salaryType: z.enum(["DAILY", "HOURLY"]).optional(),
+  hourlyRate: z.number().int().positive().max(10_000_000).nullable().optional(),
   dailySalary: z.number().int().positive().max(50_000_000).optional(),
   shiftId: z.string().optional(),
   branchId: z.string().trim().min(1).nullable().optional(),
@@ -63,21 +68,25 @@ export async function PATCH(
     const branchCheck = requireBranchAccess(access, currentProfile.branchId);
     if (!branchCheck.ok) return branchCheck.response;
 
+    let targetShift = currentProfile.shift;
     if (result.data.shiftId) {
       const validShift = await prisma.shift.findFirst({
         where: { id: result.data.shiftId, organizationId: orgId },
-        select: { id: true },
+        select: { id: true, startTime: true, endTime: true, isOvernight: true },
       });
       if (!validShift) {
         return NextResponse.json({ error: "Selected shift not found in workspace" }, { status: 404 });
       }
+      targetShift = validShift as typeof currentProfile.shift;
     }
 
     const {
       fullName,
       position,
       bankAccount,
-      dailySalary,
+      salaryType: requestedSalaryType,
+      hourlyRate: requestedHourlyRate,
+      dailySalary: requestedDailySalary,
       shiftId,
       branchId,
       employmentStatus,
@@ -85,6 +94,44 @@ export async function PATCH(
       salaryChangeReason,
       reason,
     } = result.data;
+
+    const currentSalaryType =
+      (currentProfile as { salaryType?: string | null }).salaryType === "HOURLY" ? "HOURLY" : "DAILY";
+    const currentHourlyRate =
+      (currentProfile as { hourlyRate?: number | null }).hourlyRate ?? null;
+    const nextSalaryType = requestedSalaryType ?? currentSalaryType;
+    const nextHourlyRate =
+      nextSalaryType === "HOURLY"
+        ? requestedHourlyRate !== undefined
+          ? requestedHourlyRate
+          : currentHourlyRate
+        : null;
+
+    if (nextSalaryType === "HOURLY" && (!nextHourlyRate || nextHourlyRate <= 0)) {
+      return NextResponse.json(
+        { error: "Tarif per jam wajib diisi (> Rp 0) untuk skema gaji per jam." },
+        { status: 400 }
+      );
+    }
+
+    const shiftDurationMinutes =
+      targetShift?.startTime && targetShift?.endTime
+        ? computeShiftDurationMinutes(
+            targetShift.startTime,
+            targetShift.endTime,
+            Boolean(targetShift.isOvernight)
+          )
+        : 480;
+
+    const computedDailySalary =
+      nextSalaryType === "HOURLY"
+        ? resolveShiftGrossSalary({
+            salaryType: "HOURLY",
+            dailySalary: requestedDailySalary ?? currentProfile.dailySalary,
+            hourlyRate: nextHourlyRate,
+            shiftDurationMinutes,
+          }).grossDailySalary
+        : requestedDailySalary;
 
     // Enforce seat quota when reactivating an inactive/suspended employee
     if (status === "ACTIVE" && currentProfile.user.status !== "ACTIVE") {
@@ -110,13 +157,19 @@ export async function PATCH(
       fullName: currentProfile.fullName,
       position: currentProfile.position,
       bankAccount: currentProfile.bankAccount,
+      salaryType: currentSalaryType,
+      hourlyRate: currentHourlyRate,
       dailySalary: currentProfile.dailySalary,
       shiftId: currentProfile.shiftId,
       employmentStatus: currentProfile.employmentStatus,
       status: currentProfile.user.status,
     };
 
-    const isSalaryChanged = dailySalary !== undefined && dailySalary !== currentProfile.dailySalary;
+    const resolvedNewDaily = computedDailySalary ?? currentProfile.dailySalary;
+    const isSalaryChanged =
+      resolvedNewDaily !== currentProfile.dailySalary ||
+      nextSalaryType !== currentSalaryType ||
+      nextHourlyRate !== currentHourlyRate;
 
     await prisma.$transaction(async (tx) => {
       // 1. Update Profile
@@ -126,7 +179,11 @@ export async function PATCH(
           fullName: fullName ?? undefined,
           position: position !== undefined ? position || null : undefined,
           bankAccount: bankAccount !== undefined ? bankAccount || null : undefined,
-          dailySalary: dailySalary ?? undefined,
+          ...(requestedSalaryType !== undefined ? { salaryType: nextSalaryType } : {}),
+          ...(requestedSalaryType !== undefined || requestedHourlyRate !== undefined
+            ? { hourlyRate: nextHourlyRate }
+            : {}),
+          dailySalary: computedDailySalary ?? undefined,
           shiftId: shiftId ?? undefined,
           ...(branchId !== undefined ? { branchId: branchId || null } : {}),
           employmentStatus: employmentStatus ?? undefined,
@@ -152,9 +209,13 @@ export async function PATCH(
           data: {
             employeeId: employeeProfileId,
             previousSalary: currentProfile.dailySalary,
-            newSalary: dailySalary!,
+            newSalary: resolvedNewDaily,
             effectiveDate: new Date(),
-            reason: auditReason || "Owner compensation revision",
+            reason:
+              auditReason ||
+              (nextSalaryType === "HOURLY" && nextHourlyRate
+                ? `Updated hourly rate to Rp ${nextHourlyRate.toLocaleString("id-ID")}/jam`
+                : "Owner compensation revision"),
             changedByUserId: current.user.id,
           },
         });
@@ -175,7 +236,9 @@ export async function PATCH(
         fullName: fullName ?? currentProfile.fullName,
         position: position !== undefined ? position : currentProfile.position,
         bankAccount: bankAccount !== undefined ? bankAccount : currentProfile.bankAccount,
-        dailySalary: dailySalary ?? currentProfile.dailySalary,
+        salaryType: nextSalaryType,
+        hourlyRate: nextHourlyRate,
+        dailySalary: resolvedNewDaily,
         shiftId: shiftId ?? currentProfile.shiftId,
         employmentStatus: employmentStatus ?? currentProfile.employmentStatus,
         status: status ?? currentProfile.user.status,

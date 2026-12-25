@@ -31,7 +31,8 @@ export interface AuthSession {
 
 export type EmploymentStatus = "PERMANENT" | "CONTRACT" | "PROBATION";
 export type AccountStatus = "ACTIVE" | "INACTIVE" | "SUSPENDED";
-export type DeductionMode = "PER_MINUTE" | "PER_HOUR";
+export type SalaryType = "DAILY" | "HOURLY";
+export type DeductionMode = "PER_MINUTE" | "PER_HOUR" | "PROPORTIONAL_HOURLY";
 export type HourlyRounding = "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST";
 export type AttendanceStatus =
   | "CHECKED_IN"
@@ -170,6 +171,8 @@ export interface EmployeeItem {
   fullName: string;
   position?: string | null;
   bankAccount?: string | null;
+  salaryType?: SalaryType;
+  hourlyRate?: number | null;
   dailySalary: number;
   shiftId: string;
   branchId?: string | null;
@@ -276,7 +279,14 @@ export interface PayrollSummaryItem {
   fullName: string;
   position?: string | null;
   bankAccount?: string | null;
+  salaryType?: SalaryType;
+  hourlyRate?: number | null;
   dailySalary: number;
+  shift?: {
+    startTime: string;
+    endTime: string;
+    isOvernight: boolean;
+  } | null;
   completedDays: number;
   totalLateMinutes: number;
   lateArrivalCount: number;
@@ -302,8 +312,10 @@ export interface LocalNetworkInfo {
   interfaceName?: string | null;
   wifiSsid?: string | null;
   wifiBssid?: string | null;
+  wifiBssids?: string[];
   gatewayIp?: string | null;
   gatewayMac?: string | null;
+  wifiErrorHint?: string | null;
 }
 
 export type AdminRole =

@@ -7,12 +7,76 @@ const IDR_FORMATTER = new Intl.NumberFormat("id-ID");
 const fmtIdr = (n: number) => IDR_FORMATTER.format(Math.round(n));
 
 export interface DeductionPolicyConfig {
-  mode: "PER_MINUTE" | "PER_HOUR" | string;
-  rate: number; // e.g. 500 for Rp500/min or 10000 for Rp10,000/hr
+  mode: "PER_MINUTE" | "PER_HOUR" | "PROPORTIONAL_HOURLY" | string;
+  rate: number; // e.g. 500 for Rp500/min or 100000 for Rp100,000/hr (ignored for PROPORTIONAL_HOURLY unless no employee rate)
   hourlyRounding?: "EXACT" | "ROUND_UP" | "ROUND_DOWN" | "ROUND_NEAREST" | string;
   gracePeriodMinutes?: number;
   maxDeductionPercent?: number; // default 100
   enableEarlyCheckOutDeduction?: boolean;
+  /** Optional snapshot of employee's effective hourly rate in IDR/hour (used by PROPORTIONAL_HOURLY mode). */
+  employeeHourlyRate?: number | null;
+  /** Optional scheduled shift duration in minutes (used to derive implied hourly rate for DAILY employees). */
+  shiftDurationMinutes?: number | null;
+}
+
+/**
+ * Computes an employee's scheduled gross pay for one shift in strict integer IDR.
+ * - HOURLY: round(hourlyRate * (shiftDurationMinutes / 60))
+ * - DAILY: dailySalary
+ */
+export function resolveShiftGrossSalary(params: {
+  salaryType?: string | null;
+  dailySalary: number;
+  hourlyRate?: number | null;
+  shiftDurationMinutes?: number | null;
+}): { grossDailySalary: number; effectiveHourlyRate: number } {
+  const durationMins =
+    typeof params.shiftDurationMinutes === "number" &&
+    Number.isFinite(params.shiftDurationMinutes) &&
+    params.shiftDurationMinutes > 0
+      ? params.shiftDurationMinutes
+      : 480; // default 8 hours
+
+  if (
+    params.salaryType === "HOURLY" &&
+    typeof params.hourlyRate === "number" &&
+    Number.isFinite(params.hourlyRate) &&
+    params.hourlyRate > 0
+  ) {
+    const cleanHourly = Math.round(params.hourlyRate);
+    const grossDailySalary = Math.max(0, Math.round(cleanHourly * (durationMins / 60)));
+    return { grossDailySalary, effectiveHourlyRate: cleanHourly };
+  }
+
+  const cleanDaily =
+    Number.isFinite(params.dailySalary) && params.dailySalary > 0
+      ? Math.round(params.dailySalary)
+      : 0;
+  const effectiveHourlyRate = Math.max(0, Math.round(cleanDaily / (durationMins / 60)));
+  return { grossDailySalary: cleanDaily, effectiveHourlyRate };
+}
+
+function resolveEffectiveHourlyRateForPolicy(
+  dailySalary: number,
+  policy: DeductionPolicyConfig
+): number {
+  if (
+    typeof policy.employeeHourlyRate === "number" &&
+    Number.isFinite(policy.employeeHourlyRate) &&
+    policy.employeeHourlyRate > 0
+  ) {
+    return policy.employeeHourlyRate;
+  }
+  const durationMins =
+    typeof policy.shiftDurationMinutes === "number" &&
+    Number.isFinite(policy.shiftDurationMinutes) &&
+    policy.shiftDurationMinutes > 0
+      ? policy.shiftDurationMinutes
+      : 480;
+  if (dailySalary > 0) {
+    return dailySalary / (durationMins / 60);
+  }
+  return Number.isFinite(policy.rate) && policy.rate > 0 ? policy.rate : 0;
 }
 
 export interface LateCalculationResult {
@@ -77,9 +141,15 @@ export function calculateLateDeduction(
   let lateDeduction = 0;
   let policyDesc = "";
 
-  if (policy.mode === "PER_HOUR") {
+  if (policy.mode === "PROPORTIONAL_HOURLY") {
+    // Auto-prorated from employee's hourly wage: (hourlyRate / 60) * lateMinutes
+    const hourlyBase = resolveEffectiveHourlyRateForPolicy(safeSalary, policy);
+    const perMinuteRate = hourlyBase / 60.0;
+    lateDeduction = Math.round(lateMinutes * perMinuteRate);
+    policyDesc = `Proporsional Gaji/Jam: ${lateMinutes} mnt x (Rp${fmtIdr(hourlyBase)} ÷ 60) = Rp${fmtIdr(lateDeduction)}`;
+  } else if (policy.mode === "PER_HOUR") {
     const hoursFraction = lateMinutes / 60.0;
-    const rounding = policy.hourlyRounding || "ROUND_UP";
+    const rounding = policy.hourlyRounding || "EXACT";
 
     if (rounding === "ROUND_UP") {
       const units = Math.ceil(hoursFraction);
@@ -94,9 +164,9 @@ export function calculateLateDeduction(
       lateDeduction = units * safeRate;
       policyDesc = `Per Jam (Terdekat): ${units} jam x Rp${fmtIdr(safeRate)} = Rp${fmtIdr(lateDeduction)}`;
     } else {
-      // EXACT
+      // EXACT: rate / 60 per minute
       lateDeduction = Math.round(hoursFraction * safeRate);
-      policyDesc = `Per Jam (Proporsional): ${lateMinutes} mnt x Rp${fmtIdr(safeRate)}/jam = Rp${fmtIdr(lateDeduction)}`;
+      policyDesc = `Per Jam (Proporsional): ${lateMinutes} mnt x (Rp${fmtIdr(safeRate)} ÷ 60) = Rp${fmtIdr(lateDeduction)}`;
     }
   } else {
     // Mode A: PER_MINUTE (Default)
@@ -150,9 +220,12 @@ export function calculateEarlyCheckOutDeduction(
 
   const safeRate = Number.isFinite(policy.rate) && policy.rate > 0 ? policy.rate : 0;
   let earlyDeduction = 0;
-  if (policy.mode === "PER_HOUR") {
+  if (policy.mode === "PROPORTIONAL_HOURLY") {
+    const hourlyBase = resolveEffectiveHourlyRateForPolicy(safeSalary, policy);
+    earlyDeduction = Math.round((earlyMinutes / 60.0) * hourlyBase);
+  } else if (policy.mode === "PER_HOUR") {
     const hrs = earlyMinutes / 60.0;
-    const rounding = policy.hourlyRounding || "ROUND_UP";
+    const rounding = policy.hourlyRounding || "EXACT";
     const units =
       rounding === "ROUND_UP"
         ? Math.ceil(hrs)

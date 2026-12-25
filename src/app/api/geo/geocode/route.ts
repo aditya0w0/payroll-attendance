@@ -62,6 +62,108 @@ async function queryNominatim(q: string) {
   }
 }
 
+const ALLOWED_GOOGLE_MAPS_HOSTS = new Set([
+  "maps.app.goo.gl",
+  "goo.gl",
+  "maps.google.com",
+  "www.google.com",
+  "google.com",
+  "www.google.co.id",
+  "google.co.id",
+]);
+
+function extractCoordsFromMapsText(text: string): { latitude: number; longitude: number } | null {
+  const match =
+    text.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/) ||
+    text.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
+    text.match(/[?&](?:q|ll|query|center)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
+    text.match(/\/place\/(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
+    text.match(/%213d(-?\d{1,2}\.\d+)%214d(-?\d{1,3}\.\d+)/i);
+  if (!match) return null;
+  const lat = parseFloat(match[1]);
+  const lng = parseFloat(match[2]);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return null;
+  }
+  return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
+}
+
+async function resolveGoogleMapsUrl(rawInput: string) {
+  const trimmed = rawInput.trim();
+  const urlMatch = trimmed.match(/https?:\/\/[^\s]+/i);
+  if (!urlMatch) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(urlMatch[0]);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_GOOGLE_MAPS_HOSTS.has(host)) return null;
+  if (host === "goo.gl" && !parsed.pathname.toLowerCase().startsWith("/maps")) return null;
+
+  // Fast path: coordinates already in URL
+  const inline = extractCoordsFromMapsText(parsed.toString());
+  if (inline) {
+    return [
+      {
+        displayName: `Google Maps (${inline.latitude}, ${inline.longitude})`,
+        name: `Google Maps Pin`,
+        latitude: inline.latitude,
+        longitude: inline.longitude,
+        type: "google_maps_link",
+        importance: 1,
+      },
+    ];
+  }
+
+  // Follow redirects safely on allowlisted Google Maps host
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(parsed.toString(), {
+      method: "GET",
+      redirect: "follow",
+      signal: controller.signal,
+      headers: {
+        "User-Agent": "Mozilla/5.0 (compatible; AiraPayGeocoder/1.0)",
+        "Accept-Language": "id,en;q=0.8",
+      },
+    });
+    const finalUrl = res.url || "";
+    try {
+      const finalHost = new URL(finalUrl).hostname.toLowerCase();
+      if (!ALLOWED_GOOGLE_MAPS_HOSTS.has(finalHost)) return null;
+    } catch {
+      return null;
+    }
+
+    let coords = extractCoordsFromMapsText(finalUrl);
+    if (!coords) {
+      const html = (await res.text()).slice(0, 80_000);
+      coords = extractCoordsFromMapsText(html);
+    }
+    if (!coords) return null;
+
+    return [
+      {
+        displayName: `Google Maps (${coords.latitude}, ${coords.longitude})`,
+        name: "Google Maps Pin",
+        latitude: coords.latitude,
+        longitude: coords.longitude,
+        type: "google_maps_link",
+        importance: 1,
+      },
+    ];
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function GET(req: Request) {
   const current = await getCurrentUser(req, { lean: true });
   if (!current) {
@@ -80,6 +182,15 @@ export async function GET(req: Request) {
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return NextResponse.json(
         { results: cached.data },
+        { headers: { "Cache-Control": "private, max-age=86400" } }
+      );
+    }
+
+    const mapsResolved = await resolveGoogleMapsUrl(query);
+    if (mapsResolved && mapsResolved.length > 0) {
+      geocodeCache.set(cacheKey, { data: mapsResolved, timestamp: Date.now() });
+      return NextResponse.json(
+        { results: mapsResolved },
         { headers: { "Cache-Control": "private, max-age=86400" } }
       );
     }

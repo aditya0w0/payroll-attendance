@@ -211,8 +211,8 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   const openNewPolicy = () => {
     setEditingPolicy(null);
     setPolicyName("");
-    setPolicyMode("PER_MINUTE");
-    setPolicyRate("500");
+    setPolicyMode("PROPORTIONAL_HOURLY");
+    setPolicyRate("0");
     setPolicyRounding("EXACT");
     setPolicyGrace("10");
     setPolicyMaxPct("100");
@@ -239,7 +239,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
       const payload = {
         name: policyName.trim(),
         mode: policyMode,
-        rate: parseInt(policyRate, 10) || 0,
+        rate: policyMode === "PROPORTIONAL_HOURLY" ? 0 : parseInt(policyRate, 10) || 0,
         hourlyRounding: policyRounding,
         gracePeriodMinutes: parseInt(policyGrace, 10) || 0,
         maxDeductionPercent: parseInt(policyMaxPct, 10) || 100,
@@ -266,6 +266,10 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
   const previewBillable = Math.max(0, 25 - previewGrace);
   const previewDeduction = (() => {
     if (previewBillable <= 0) return 0;
+    if (policyMode === "PROPORTIONAL_HOURLY") {
+      // Sample illustration using Rp 100.000/jam (100.000 / 60 per minute)
+      return Math.round((previewBillable / 60) * 100_000);
+    }
     if (policyMode !== "PER_HOUR") return previewBillable * previewRate;
     const hoursFraction = previewBillable / 60;
     if (policyRounding === "ROUND_UP") return Math.ceil(hoursFraction) * previewRate;
@@ -395,15 +399,13 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                     <div className="flex items-center gap-2 shrink-0">
                       {s.deductionPolicy && (
                         <span className="text-[12px] text-muted tabular-nums hidden sm:inline">
-                          {s.deductionPolicy.mode === "PER_HOUR"
+                          {s.deductionPolicy.mode === "PROPORTIONAL_HOURLY"
                             ? isId
-                              ? "Potongan Per Jam"
-                              : "Per-Hour"
-                            : isId
-                            ? "Potongan Per Menit"
-                            : "Per-Minute"}{" "}
-                          ({formatIdr(s.deductionPolicy.rate)}
-                          {rateUnit})
+                              ? "Proporsional Gaji/Jam (÷60/mnt)"
+                              : "Auto Salary/Hr (÷60/min)"
+                            : s.deductionPolicy.mode === "PER_HOUR"
+                            ? `${isId ? "Potongan Per Jam" : "Per-Hour"} (${formatIdr(s.deductionPolicy.rate)}${rateUnit})`
+                            : `${isId ? "Potongan Per Menit" : "Per-Minute"} (${formatIdr(s.deductionPolicy.rate)}${rateUnit})`}
                         </span>
                       )}
                       <div className="flex items-center gap-0.5">
@@ -492,7 +494,11 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                         {isId ? "Skema Potongan" : "Deduction Scheme"}
                       </span>
                       <span className="font-semibold text-ink">
-                        {p.mode === "PER_HOUR"
+                        {p.mode === "PROPORTIONAL_HOURLY"
+                          ? isId
+                            ? "Otomatis dari Gaji/Jam (÷ 60 menit)"
+                            : "Auto from Hourly Salary (÷ 60 min)"
+                          : p.mode === "PER_HOUR"
                           ? isId
                             ? "Potongan Per Jam"
                             : "Per-Hour Deduction"
@@ -507,7 +513,13 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                         {isId ? "Tarif Keterlambatan" : "Late Deduction Rate"}
                       </span>
                       <span className="font-semibold text-ink tabular-nums">
-                        {formatIdr(p.rate)} / {unit}
+                        {p.mode === "PROPORTIONAL_HOURLY"
+                          ? isId
+                            ? "Gaji/Jam ÷ 60 per menit"
+                            : "Hourly Wage ÷ 60 / min"
+                          : p.mode === "PER_HOUR" && p.hourlyRounding === "EXACT"
+                          ? `${formatIdr(p.rate)} / ${unit} (${formatIdr(Math.round(p.rate / 60))}/${isId ? "mnt" : "min"})`
+                          : `${formatIdr(p.rate)} / ${unit}`}
                       </span>
                     </div>
 
@@ -585,7 +597,13 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                 className="hig-input tabular-nums"
                 type="time"
                 value={startTime}
-                onChange={(e) => setStartTime(e.target.value)}
+                onChange={(e) => {
+                  const nextStart = e.target.value;
+                  setStartTime(nextStart);
+                  if (nextStart && endTime && endTime < nextStart) {
+                    setIsOvernight(true);
+                  }
+                }}
                 required
               />
             </div>
@@ -595,7 +613,13 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                 className="hig-input tabular-nums"
                 type="time"
                 value={endTime}
-                onChange={(e) => setEndTime(e.target.value)}
+                onChange={(e) => {
+                  const nextEnd = e.target.value;
+                  setEndTime(nextEnd);
+                  if (startTime && nextEnd && nextEnd < startTime) {
+                    setIsOvernight(true);
+                  }
+                }}
                 required
               />
             </div>
@@ -714,36 +738,58 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
               className="hig-input"
               value={policyName}
               onChange={(e) => setPolicyName(e.target.value)}
-              placeholder={isId ? "Contoh: Aturan Standar Toko" : "e.g. Standard Store Policy"}
+              placeholder={isId ? "Contoh: Potongan Proporsional Gaji/Jam" : "e.g. Proportional Hourly Deduction"}
               required
             />
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className={policyMode === "PROPORTIONAL_HOURLY" ? "space-y-2" : "grid grid-cols-2 gap-3"}>
             <div>
               <label className="block text-[12px] font-medium mb-1.5">{t.shifts.mode}</label>
               <select
                 className="hig-input"
                 value={policyMode}
-                onChange={(e) => setPolicyMode(e.target.value as DeductionMode)}
+                onChange={(e) => {
+                  const next = e.target.value as DeductionMode;
+                  setPolicyMode(next);
+                  if (next === "PER_HOUR") {
+                    setPolicyRounding("EXACT");
+                    if (!parseInt(policyRate, 10)) setPolicyRate("100000");
+                  } else if (next === "PER_MINUTE") {
+                    if (!parseInt(policyRate, 10)) setPolicyRate("500");
+                  } else {
+                    setPolicyRate("0");
+                  }
+                }}
               >
-                <option value="PER_MINUTE">
-                  {isId ? "Per Menit" : "Per Minute"}
+                <option value="PROPORTIONAL_HOURLY">
+                  {isId ? "Otomatis dari Gaji/Jam (Gaji ÷ 60 / menit)" : "Auto from Hourly Salary (Rate ÷ 60 / min)"}
                 </option>
                 <option value="PER_HOUR">
-                  {isId ? "Per Jam" : "Per Hour"}
+                  {isId ? "Tarif Tetap Per Jam (÷ 60 / menit)" : "Fixed Per Hour (÷ 60 / min)"}
+                </option>
+                <option value="PER_MINUTE">
+                  {isId ? "Tarif Tetap Per Menit" : "Fixed Per Minute"}
                 </option>
               </select>
             </div>
-            <div>
-              <label className="block text-[12px] font-medium mb-1.5">{t.shifts.rate}</label>
-              <input
-                className="hig-input tabular-nums"
-                type="number"
-                value={policyRate}
-                onChange={(e) => setPolicyRate(e.target.value)}
-                required
-              />
-            </div>
+            {policyMode !== "PROPORTIONAL_HOURLY" && (
+              <div>
+                <label className="block text-[12px] font-medium mb-1.5">{t.shifts.rate}</label>
+                <input
+                  className="hig-input tabular-nums"
+                  type="number"
+                  min={1}
+                  value={policyRate}
+                  onChange={(e) => setPolicyRate(e.target.value)}
+                  required
+                />
+                {policyMode === "PER_HOUR" && previewRate > 0 && (
+                  <p className="mt-1 text-[11px] text-muted tabular-nums">
+                    = {formatIdr(Math.round(previewRate / 60))} / {isId ? "menit" : "min"} ({formatIdr(previewRate)} ÷ 60)
+                  </p>
+                )}
+              </div>
+            )}
           </div>
           <div className={`grid gap-3 ${policyMode === "PER_HOUR" ? "grid-cols-3" : "grid-cols-2"}`}>
             {policyMode === "PER_HOUR" && (
@@ -754,7 +800,7 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
                   value={policyRounding}
                   onChange={(e) => setPolicyRounding(e.target.value as HourlyRounding)}
                 >
-                  <option value="EXACT">{isId ? "Presisi" : "Exact"}</option>
+                  <option value="EXACT">{isId ? "Proporsional (÷ 60 mnt)" : "Exact (÷ 60 min)"}</option>
                   <option value="ROUND_UP">{isId ? "Bulatkan ke Atas" : "Round Up"}</option>
                   <option value="ROUND_DOWN">{isId ? "Bulatkan ke Bawah" : "Round Down"}</option>
                   <option value="ROUND_NEAREST">{isId ? "Bulatkan Terdekat" : "Round Nearest"}</option>
@@ -790,15 +836,30 @@ export function ShiftsPoliciesView({ refreshSignal }: { refreshSignal: number })
             </span>
             <ToggleSwitch checked={policyEarlyOut} onChange={setPolicyEarlyOut} />
           </div>
-          <div className="rounded-xl bg-surface-alt border border-separator px-3.5 py-2.5 text-[12px] text-muted tabular-nums">
-            {isId ? "Contoh telat 25 menit: " : "Example (25m late): "}
-            <strong className="text-ink font-semibold">
-              {previewBillable > 0
-                ? formatIdr(previewDeduction)
+          <div className="rounded-xl bg-surface-alt border border-separator px-3.5 py-2.5 text-[12px] text-muted tabular-nums space-y-1">
+            <div>
+              {policyMode === "PROPORTIONAL_HOURLY"
+                ? isId
+                  ? "Simulasi gaji Rp 100.000/jam (Rp 1.667/mnt), telat 25 menit: "
+                  : "Sample Rp 100,000/hr (Rp 1,667/min), 25m late: "
                 : isId
-                ? "Rp0 (dalam toleransi)"
-                : "Rp0 (within grace)"}
-            </strong>
+                ? "Contoh telat 25 menit: "
+                : "Example (25m late): "}
+              <strong className="text-ink font-semibold">
+                {previewBillable > 0
+                  ? formatIdr(previewDeduction)
+                  : isId
+                  ? "Rp0 (dalam toleransi)"
+                  : "Rp0 (within grace)"}
+              </strong>
+            </div>
+            {policyMode === "PROPORTIONAL_HOURLY" && (
+              <div className="text-[11px] text-subtle">
+                {isId
+                  ? "Otomatis mengikuti gaji per jam tiap karyawan (Gaji/Jam ÷ 60 per menit keterlambatan)."
+                  : "Automatically scales with each employee's hourly wage (Hourly Rate ÷ 60 per late minute)."}
+              </div>
+            )}
           </div>
         </form>
       </Sheet>

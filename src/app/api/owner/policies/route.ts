@@ -4,15 +4,23 @@ import { prisma } from "@/lib/db";
 import { recordAuditLog } from "@/lib/audit";
 import { requireTenantPermission } from "@/lib/rbac";
 
-const policySchema = z.object({
-  name: z.string().min(2).max(120),
-  mode: z.enum(["PER_MINUTE", "PER_HOUR"]),
-  rate: z.number().int().positive().max(10_000_000),
-  hourlyRounding: z.enum(["EXACT", "ROUND_UP", "ROUND_DOWN", "ROUND_NEAREST"]).default("EXACT"),
-  gracePeriodMinutes: z.number().int().min(0).max(240).default(10),
-  maxDeductionPercent: z.number().int().min(1).max(100).default(100),
-  enableEarlyCheckOutDeduction: z.boolean().default(true),
-});
+const policySchema = z
+  .object({
+    name: z.string().min(2).max(120),
+    mode: z.enum(["PER_MINUTE", "PER_HOUR", "PROPORTIONAL_HOURLY"]),
+    rate: z.number().int().min(0).max(10_000_000).default(0),
+    hourlyRounding: z.enum(["EXACT", "ROUND_UP", "ROUND_DOWN", "ROUND_NEAREST"]).default("EXACT"),
+    gracePeriodMinutes: z.number().int().min(0).max(240).default(10),
+    maxDeductionPercent: z.number().int().min(1).max(100).default(100),
+    enableEarlyCheckOutDeduction: z.boolean().default(true),
+  })
+  .refine(
+    (p) => p.mode === "PROPORTIONAL_HOURLY" || p.rate > 0,
+    {
+      message: "Tarif potongan harus lebih dari Rp 0 untuk mode Per Menit / Per Jam",
+      path: ["rate"],
+    }
+  );
 
 export const dynamic = "force-dynamic";
 

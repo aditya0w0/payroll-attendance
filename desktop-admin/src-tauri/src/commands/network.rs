@@ -17,8 +17,11 @@ pub struct LocalNetworkInfo {
     pub interface_name: Option<String>,
     pub wifi_ssid: Option<String>,
     pub wifi_bssid: Option<String>,
+    #[serde(default)]
+    pub wifi_bssids: Vec<String>,
     pub gateway_ip: Option<String>,
     pub gateway_mac: Option<String>,
+    pub wifi_error_hint: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -481,39 +484,169 @@ fn detect_os_network_details(local_lan_ip: Option<String>) -> LocalNetworkInfo {
         }
     }
 
+    let wifi_bssids = wifi_bssid.iter().cloned().collect::<Vec<_>>();
+    let wifi_error_hint = if connection_type == "wifi" && wifi_bssid.is_none() {
+        Some("macos_location_permission".to_string())
+    } else {
+        None
+    };
+
     LocalNetworkInfo {
         local_lan_ip,
         connection_type,
         interface_name,
         wifi_ssid,
         wifi_bssid,
+        wifi_bssids,
         gateway_ip,
         gateway_mac,
+        wifi_error_hint,
     }
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct ParsedWinInterface {
+    interface_name: Option<String>,
+    wifi_ssid: Option<String>,
+    wifi_bssid: Option<String>,
+    wifi_connected: bool,
+    location_blocked: bool,
+}
+
+fn parse_windows_netsh_interfaces(wlan_out: &str) -> ParsedWinInterface {
+    let lower_all = wlan_out.to_lowercase();
+    let location_blocked = lower_all.contains("location permission")
+        || lower_all.contains("access is denied")
+        || lower_all.contains("izin lokasi")
+        || lower_all.contains("privacy settings");
+
+    let mut adapters: Vec<ParsedWinInterface> = Vec::new();
+    let mut current: Option<ParsedWinInterface> = None;
+
+    for line in wlan_out.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((k_raw, v_raw)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let k = k_raw.trim().to_lowercase();
+        let v = v_raw.trim();
+        let v_lower = v.to_lowercase();
+
+        // Start a new adapter record on "Name" / Indonesian "Nama"
+        if k == "name" || k == "nama" {
+            if let Some(prev) = current.take() {
+                adapters.push(prev);
+            }
+            let mut next = ParsedWinInterface::default();
+            if !v.is_empty() {
+                next.interface_name = Some(v.to_string());
+            }
+            current = Some(next);
+            continue;
+        }
+
+        let entry = current.get_or_insert_with(ParsedWinInterface::default);
+
+        if k == "state" || k == "status" {
+            // Avoid matching "disconnected" / "terputus"
+            let is_disconnected = v_lower.contains("disconnect") || v_lower.contains("terputus");
+            if !is_disconnected
+                && (v_lower.contains("connected")
+                    || v_lower.contains("tersambung")
+                    || v_lower.contains("terhubung"))
+            {
+                entry.wifi_connected = true;
+            }
+        } else if k == "ssid" && !v.is_empty() {
+            entry.wifi_ssid = Some(v.to_string());
+        } else if k == "bssid" || k == "ap bssid" || k == "bssid ap" {
+            if let Some(mac) = normalize_mac(v) {
+                entry.wifi_bssid = Some(mac);
+            }
+        }
+    }
+    if let Some(last) = current.take() {
+        adapters.push(last);
+    }
+
+    // Prefer an adapter that has a valid BSSID and is connected, then any with BSSID,
+    // then any connected adapter with an SSID, then the first adapter.
+    let mut best = adapters
+        .into_iter()
+        .max_by_key(|a| {
+            let mut score = 0u8;
+            if a.wifi_connected {
+                score += 4;
+            }
+            if a.wifi_bssid.is_some() {
+                score += 8;
+            }
+            if a.wifi_ssid.is_some() {
+                score += 2;
+            }
+            score
+        })
+        .unwrap_or_default();
+
+    best.location_blocked =
+        location_blocked || (best.wifi_connected && best.wifi_bssid.is_none());
+    best
+}
+
+/// Extracts all unique BSSIDs (e.g., 2.4GHz + 5GHz + mesh APs) broadcasting `target_ssid`
+/// from `netsh wlan show networks mode=bssid`.
+fn parse_windows_netsh_networks_bssids(networks_out: &str, target_ssid: &str) -> Vec<String> {
+    let target_clean = target_ssid.trim();
+    if target_clean.is_empty() {
+        return Vec::new();
+    }
+
+    let mut matched_ssid = false;
+    let mut bssids: Vec<String> = Vec::new();
+
+    for line in networks_out.lines() {
+        let trimmed = line.trim();
+        let Some((k_raw, v_raw)) = trimmed.split_once(':') else {
+            continue;
+        };
+        let k = k_raw.trim().to_lowercase();
+        let v = v_raw.trim();
+
+        if k.starts_with("ssid ") {
+            matched_ssid = v.eq_ignore_ascii_case(target_clean);
+        } else if matched_ssid && k.starts_with("bssid ") {
+            if let Some(mac) = normalize_mac(v) {
+                if !bssids.contains(&mac) {
+                    bssids.push(mac);
+                }
+            }
+        }
+    }
+
+    bssids
 }
 
 #[cfg(target_os = "windows")]
 fn detect_os_network_details(local_lan_ip: Option<String>) -> LocalNetworkInfo {
     let mut connection_type = "unknown".to_string();
-    let mut interface_name: Option<String> = None;
-    let mut wifi_ssid: Option<String> = None;
-    let mut wifi_bssid: Option<String> = None;
-    let mut wifi_connected = false;
+    let mut parsed = ParsedWinInterface::default();
+    let mut wifi_bssids: Vec<String> = Vec::new();
 
     if let Some(wlan_out) = run_cmd_stdout("netsh", &["wlan", "show", "interfaces"]) {
-        for line in wlan_out.lines() {
-            if let Some((k_raw, v_raw)) = line.split_once(':') {
-                let k = k_raw.trim().to_lowercase();
-                let v = v_raw.trim();
-                if k == "name" && interface_name.is_none() && !v.is_empty() {
-                    interface_name = Some(v.to_string());
-                } else if k == "state" && v.to_lowercase().contains("connected") {
-                    wifi_connected = true;
-                } else if k == "ssid" && !v.is_empty() {
-                    wifi_ssid = Some(v.to_string());
-                } else if k == "bssid" || k == "ap bssid" {
-                    if let Some(mac) = normalize_mac(v) {
-                        wifi_bssid = Some(mac);
+        parsed = parse_windows_netsh_interfaces(&wlan_out);
+        if let Some(ref bssid) = parsed.wifi_bssid {
+            wifi_bssids.push(bssid.clone());
+        }
+        if let Some(ref ssid) = parsed.wifi_ssid {
+            if let Some(nets_out) =
+                run_cmd_stdout("netsh", &["wlan", "show", "networks", "mode=bssid"])
+            {
+                for mac in parse_windows_netsh_networks_bssids(&nets_out, ssid) {
+                    if !wifi_bssids.contains(&mac) {
+                        wifi_bssids.push(mac);
                     }
                 }
             }
@@ -544,20 +677,38 @@ fn detect_os_network_details(local_lan_ip: Option<String>) -> LocalNetworkInfo {
         }
     }
 
-    if wifi_bssid.is_some() || (wifi_connected && wifi_ssid.is_some()) {
+    if parsed.wifi_bssid.is_some()
+        || !wifi_bssids.is_empty()
+        || (parsed.wifi_connected && parsed.wifi_ssid.is_some())
+        || parsed.wifi_connected
+    {
         connection_type = "wifi".to_string();
     } else if local_lan_ip.is_some() {
         connection_type = "ethernet".to_string();
     }
 
+    let primary_bssid = parsed
+        .wifi_bssid
+        .or_else(|| wifi_bssids.first().cloned());
+
+    let wifi_error_hint = if primary_bssid.is_none()
+        && (connection_type == "wifi" || parsed.location_blocked)
+    {
+        Some("windows_location_permission".to_string())
+    } else {
+        None
+    };
+
     LocalNetworkInfo {
         local_lan_ip,
         connection_type,
-        interface_name,
-        wifi_ssid,
-        wifi_bssid,
+        interface_name: parsed.interface_name,
+        wifi_ssid: parsed.wifi_ssid,
+        wifi_bssid: primary_bssid,
+        wifi_bssids,
         gateway_ip,
         gateway_mac,
+        wifi_error_hint,
     }
 }
 
@@ -573,8 +724,10 @@ fn detect_os_network_details(local_lan_ip: Option<String>) -> LocalNetworkInfo {
         interface_name: None,
         wifi_ssid: None,
         wifi_bssid: None,
+        wifi_bssids: Vec::new(),
         gateway_ip: None,
         gateway_mac: None,
+        wifi_error_hint: None,
     }
 }
 
@@ -616,15 +769,56 @@ mod tests {
     }
 
     #[test]
-    fn classifies_wifi_when_bssid_present_even_on_non_english_windows_state() {
-        let has_bssid = normalize_mac("aa:bb:cc:11:22:33").is_some();
-        let wifi_connected_en = false; // e.g., Indonesian Windows "Tersambung" instead of "connected"
-        let conn = if has_bssid || wifi_connected_en {
-            "wifi"
-        } else {
-            "ethernet"
-        };
-        assert_eq!(conn, "wifi");
+    fn parses_multi_adapter_and_indonesian_windows_netsh_interfaces() {
+        let sample = r#"
+There are 2 interfaces on the system:
+
+    Nama                   : Wi-Fi Direct
+    Status                 : terputus
+
+    Nama                   : Wi-Fi
+    Status                 : tersambung
+    SSID                   : KantorTahuri_5G
+    AP BSSID               : AA-BB-CC-11-22-33
+"#;
+        let parsed = parse_windows_netsh_interfaces(sample);
+        assert!(parsed.wifi_connected);
+        assert_eq!(parsed.interface_name.as_deref(), Some("Wi-Fi"));
+        assert_eq!(parsed.wifi_ssid.as_deref(), Some("KantorTahuri_5G"));
+        assert_eq!(parsed.wifi_bssid.as_deref(), Some("aa:bb:cc:11:22:33"));
+        assert!(!parsed.location_blocked);
+    }
+
+    #[test]
+    fn flags_windows_11_location_permission_block_when_bssid_missing() {
+        let sample = r#"
+    Name                   : Wi-Fi
+    State                  : connected
+    SSID                   : OfficeWiFi
+"#;
+        let parsed = parse_windows_netsh_interfaces(sample);
+        assert!(parsed.wifi_connected);
+        assert!(parsed.wifi_bssid.is_none());
+        assert!(parsed.location_blocked);
+    }
+
+    #[test]
+    fn extracts_all_dual_band_bssids_for_connected_ssid() {
+        let sample = r#"
+SSID 1 : KantorTahuri
+    BSSID 1                 : aa:bb:cc:11:22:33
+    BSSID 2                 : aa:bb:cc:11:22:34
+SSID 2 : TetanggaWiFi
+    BSSID 1                 : 11:22:33:44:55:66
+"#;
+        let bssids = parse_windows_netsh_networks_bssids(sample, "KantorTahuri");
+        assert_eq!(
+            bssids,
+            vec![
+                "aa:bb:cc:11:22:33".to_string(),
+                "aa:bb:cc:11:22:34".to_string()
+            ]
+        );
     }
 
     #[test]

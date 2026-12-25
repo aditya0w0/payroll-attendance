@@ -106,7 +106,7 @@ class UpdateService {
       final info = await PackageInfo.fromPlatform();
       return info.version;
     } catch (_) {
-      return '1.0.9';
+      return '1.0.10';
     }
   }
 
@@ -187,7 +187,12 @@ class UpdateService {
             hasUpdate: false,
           );
         }
-        rethrow;
+        // Fallback directly to public airapay-releases GitHub API if backend is rate-limited (502) or unreachable
+        res = await _fetchLatestFromGitHub(channel);
+        if (res == null) rethrow;
+      } catch (_) {
+        res = await _fetchLatestFromGitHub(channel);
+        if (res == null) rethrow;
       }
     }
 
