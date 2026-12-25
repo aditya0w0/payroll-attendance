@@ -577,8 +577,8 @@ export function EmployeesView({
             <div className="space-y-4 text-center pt-1">
               <p className="text-[12.5px] text-muted">
                 {isId
-                  ? "Scan QR atau masukkan kode ini di aplikasi AiraPay karyawan."
-                  : "Scan the QR or enter this code in the AiraPay employee app."}
+                  ? "Scan QR atau masukkan kode ini di aplikasi Zulkan karyawan."
+                  : "Scan the QR or enter this code in the Zulkan employee app."}
               </p>
 
               <div className="relative inline-flex p-3 rounded-2xl bg-white border border-line shadow-sm">
@@ -1018,8 +1018,8 @@ export function EmployeesView({
                   ? "Scan QR atau masukkan kode di HP baru. Perangkat lama otomatis dicabut."
                   : "Scan the QR or enter this code on the new phone. The old device will be revoked."
                 : isId
-                ? "Scan QR atau masukkan kode ini di aplikasi AiraPay karyawan."
-                : "Scan the QR or enter this code in the AiraPay employee app."}
+                ? "Scan QR atau masukkan kode ini di aplikasi Zulkan karyawan."
+                : "Scan the QR or enter this code in the Zulkan employee app."}
             </p>
 
             <div className="relative inline-flex p-3.5 rounded-2xl bg-white border border-line shadow-sm">

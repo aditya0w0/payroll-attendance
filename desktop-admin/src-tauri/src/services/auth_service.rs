@@ -183,9 +183,9 @@ impl AuthService {
 
         let mut user = Self::parse_user_from_value(data.get("user").unwrap_or(&Value::Null))?;
 
-        if user.role != "OWNER" {
+        if !matches!(user.role.as_str(), "OWNER" | "MANAGER") {
             return Err(AppError::Auth(
-                "Only Owner accounts may access the AiraPay Admin Desktop.".into(),
+                "Only Owner or delegated Manager accounts may access Zulkan Admin Desktop.".into(),
             ));
         }
 
@@ -343,9 +343,9 @@ impl AuthService {
             .ok_or_else(|| AppError::Auth("Login response missing session token.".into()))?;
 
         let user = Self::parse_user_from_value(res.data.get("user").unwrap_or(&Value::Null))?;
-        if user.role != "OWNER" {
+        if !matches!(user.role.as_str(), "OWNER" | "MANAGER") {
             return Err(AppError::Auth(
-                "Only Owner accounts may access the AiraPay Admin Desktop.".into(),
+                "Only Owner or delegated Manager accounts may access Zulkan Admin Desktop.".into(),
             ));
         }
 
@@ -380,7 +380,7 @@ impl AuthService {
             Ok(resp) => {
                 let mut user =
                     Self::parse_user_from_value(resp.data.get("user").unwrap_or(&Value::Null))?;
-                if user.role != "OWNER" {
+                if !matches!(user.role.as_str(), "OWNER" | "MANAGER") {
                     let _ = self.secret_store.delete_secret(SESSION_TOKEN_KEY);
                     return Ok(AuthSession {
                         authenticated: false,

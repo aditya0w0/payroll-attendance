@@ -80,4 +80,34 @@ describe("Attendance approval & rejection state resolution", () => {
       )
     ).toBe(true);
   });
+
+  it("shows unreviewed late check-ins (e.g. 17:45 on 17:00 shift) and clears once waived or dismissed", () => {
+    const lateWorking = {
+      status: "CHECKED_IN" as const,
+      checkOutTime: null,
+      shiftDate: today,
+      isEarlyCheckOut: false,
+      earlyCheckOutApproved: false,
+      lateMinutes: 35,
+      lateDeductionWaived: false,
+      lateReviewDismissed: false,
+      manualCorrectionNote: null,
+    };
+    expect(isAttendancePendingApproval(lateWorking, today)).toBe(true);
+
+    const lateCompleted = {
+      ...lateWorking,
+      status: "LATE_COMPLETED" as const,
+      checkOutTime: "2026-12-19T17:00:00Z",
+    };
+    expect(isAttendancePendingApproval(lateCompleted, today)).toBe(true);
+
+    expect(
+      isAttendancePendingApproval({ ...lateWorking, lateDeductionWaived: true }, today)
+    ).toBe(false);
+
+    expect(
+      isAttendancePendingApproval({ ...lateCompleted, lateReviewDismissed: true }, today)
+    ).toBe(false);
+  });
 });

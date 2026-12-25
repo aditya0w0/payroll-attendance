@@ -56,7 +56,7 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AiraPay',
+      title: 'Zulkan',
       debugShowCheckedModeBanner: false,
       themeMode: ThemeMode.system,
       theme: _lightTheme,
@@ -73,7 +73,7 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
                   children: [
                     CircularProgressIndicator.adaptive(),
                     SizedBox(height: 12),
-                    Text('Memuat sesi AiraPay...'),
+                    Text('Memuat sesi Zulkan...'),
                   ],
                 ),
               ),

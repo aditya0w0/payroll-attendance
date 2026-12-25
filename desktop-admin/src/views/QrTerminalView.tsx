@@ -41,7 +41,7 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
   const fetchInFlightRef = useRef<boolean>(false);
 
   const [challenge, setChallenge] = useState<QrChallengeResponse | null>(null);
-  const [workspaceLabel, setWorkspaceLabel] = useState("AiraPay");
+  const [workspaceLabel, setWorkspaceLabel] = useState("Zulkan");
   const [orgTimezone, setOrgTimezone] = useState("Asia/Jakarta");
   const [recentScans, setRecentScans] = useState<AttendanceRecordItem[]>([]);
   const [displays, setDisplays] = useState<KioskDisplayTokenItem[]>([]);
@@ -680,8 +680,8 @@ export function QrTerminalView({ refreshSignal }: { refreshSignal: number }) {
             <div className="rounded-xl bg-surface-alt border border-separator p-4 text-center space-y-3">
               <div className="text-[12.5px] font-semibold text-ink">
                 {isId
-                  ? `Pindai QR ini dari aplikasi AiraPay QR Kiosk (${newlyPairedDisplay.display.label})`
-                  : `Scan this QR from AiraPay QR Kiosk app (${newlyPairedDisplay.display.label})`}
+                  ? `Pindai QR ini dari aplikasi Zulkan QR Kiosk (${newlyPairedDisplay.display.label})`
+                  : `Scan this QR from Zulkan QR Kiosk app (${newlyPairedDisplay.display.label})`}
               </div>
               <div className="flex justify-center">
                 <div className="p-3 rounded-2xl bg-white border border-line inline-flex">

@@ -122,6 +122,35 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
       const recovered = recoverShortPlusCode("3MC5+X7", -6.99, 109.65);
       expect(recovered).toEqual({ latitude: -6.927563, longitude: 109.658187 });
     });
+
+    it("resolves pasted Google Maps short URLs directly via searchPlaces without splitting", async () => {
+      const shortUrl = "https://maps.app.goo.gl/XyZ123AbCdEf";
+      const searchMock = vi.fn(async (q: string) => {
+        if (q === shortUrl) {
+          return [
+            {
+              displayName: "Google Maps Pin (-6.927563, 109.658188)",
+              name: "Google Maps Pin",
+              latitude: -6.927563,
+              longitude: 109.658188,
+            },
+          ];
+        }
+        return [];
+      });
+
+      const resolved = await resolveSearchLocation({
+        query: shortUrl,
+        currentPin: { latitude: -6.2, longitude: 106.8 },
+        searchPlaces: searchMock,
+      });
+
+      expect(searchMock).toHaveBeenCalledTimes(1);
+      expect(searchMock).toHaveBeenCalledWith(shortUrl);
+      expect(resolved).not.toBeNull();
+      expect(resolved?.coords).toEqual({ latitude: -6.927563, longitude: 109.658188 });
+      expect(resolved?.zoom).toBe(18);
+    });
   });
 
   describe("resolveDesktopLocationFix precision & pin-protection invariants", () => {

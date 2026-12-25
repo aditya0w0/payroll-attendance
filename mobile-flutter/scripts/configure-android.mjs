@@ -42,7 +42,7 @@ if (missingPermissions.length > 0) {
   );
 }
 
-manifest = manifest.replace(/android:label="[^"]*"/, 'android:label="AiraPay"');
+manifest = manifest.replace(/android:label="[^"]*"/, 'android:label="Zulkan"');
 
 // Harden Android backup policy so session tokens / offline caches are never backed up to ADB/cloud
 if (manifest.includes("android:allowBackup=")) {

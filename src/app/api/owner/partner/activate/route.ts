@@ -2,7 +2,11 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getCurrentUser } from "@/lib/auth";
 import { requireOwnerOrgId } from "@/lib/tenant";
-import { activatePartnerLicenseAtomic, LicenseError } from "@/lib/licensing";
+import {
+  activatePartnerLicenseAtomic,
+  LicenseError,
+  upgradeExistingOwnerWithLicenseKeyAtomic,
+} from "@/lib/licensing";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 
 export const dynamic = "force-dynamic";
@@ -28,17 +32,53 @@ export async function POST(req: Request) {
 
   try {
     const organizationId = await requireOwnerOrgId(current.user);
+    const ipAddress = extractTrustedClientIp(req);
+    const userAgent = req.headers.get("user-agent");
+
+    // 1. Check if this is a Master Owner handover key or Reseller key (AIRA-XXXX-XXXX-XXXX)
+    const keyUpgrade = await upgradeExistingOwnerWithLicenseKeyAtomic({
+      organizationId,
+      actorUserId: current.user.id,
+      actorEmail: current.user.email,
+      actorName: current.user.username,
+      licenseKey: parsed.data.activationCode,
+      ipAddress,
+      userAgent,
+    });
+
+    if (keyUpgrade) {
+      return NextResponse.json({
+        success: true,
+        upgradedTenantType: keyUpgrade.organization.tenantType,
+        partnerLicense: keyUpgrade.partnerLicense
+          ? {
+              id: keyUpgrade.partnerLicense.id,
+              codePrefix: keyUpgrade.partnerLicense.codePrefix,
+              status: keyUpgrade.partnerLicense.status,
+              maxSubTenants: keyUpgrade.partnerLicense.maxSubTenants,
+              usedSubTenants: keyUpgrade.partnerLicense.usedSubTenants,
+              maxSeatPool: keyUpgrade.partnerLicense.maxSeatPool,
+              allocatedSeats: keyUpgrade.partnerLicense.allocatedSeats,
+              expiresAt: keyUpgrade.partnerLicense.expiresAt,
+              activatedAt: keyUpgrade.partnerLicense.activatedAt,
+            }
+          : null,
+      });
+    }
+
+    // 2. Fallback to legacy PartnerLicense activation code (PART-XXXX-XXXX-XXXX)
     const license = await activatePartnerLicenseAtomic({
       organizationId,
       actorUserId: current.user.id,
       actorName: current.user.username,
       activationCode: parsed.data.activationCode,
-      ipAddress: extractTrustedClientIp(req),
-      userAgent: req.headers.get("user-agent"),
+      ipAddress,
+      userAgent,
     });
 
     return NextResponse.json({
       success: true,
+      upgradedTenantType: "PARTNER",
       partnerLicense: {
         id: license.id,
         codePrefix: license.codePrefix,

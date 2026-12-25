@@ -393,7 +393,7 @@ class AttendanceService {
     if (perm == LocationPermission.denied || perm == LocationPermission.deniedForever) {
       throw ApiException(
         statusCode: 403,
-        message: 'Izin lokasi diperlukan untuk verifikasi area kerja AiraPay.',
+        message: 'Izin lokasi diperlukan untuk verifikasi area kerja Zulkan.',
       );
     }
 

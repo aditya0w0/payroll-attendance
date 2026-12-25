@@ -13,6 +13,8 @@ export interface AttendanceCorrectionInput {
   checkOutTime?: string;
   status?: AttendanceStatus;
   earlyCheckOutApproved?: boolean;
+  waiveLateDeduction?: boolean;
+  lateReviewDismissed?: boolean;
   correctionReason: string;
 }
 

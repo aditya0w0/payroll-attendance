@@ -35,7 +35,7 @@ if (missing.length > 0) {
   manifest = manifest.replace("<application", `${missing.join("\n")}\n    <application`);
 }
 
-manifest = manifest.replace(/android:label="[^"]*"/, 'android:label="AiraPay QR Kiosk"');
+manifest = manifest.replace(/android:label="[^"]*"/, 'android:label="Zulkan QR Kiosk"');
 if (manifest.includes("android:allowBackup=")) {
   manifest = manifest.replace(/android:allowBackup="[^"]*"/, 'android:allowBackup="false"');
 } else {

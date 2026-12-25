@@ -15,7 +15,7 @@ export async function executeRevokeDeviceAccess({
   ipAddress = "127.0.0.1",
   userAgent = "Owner Console",
 }: {
-  ownerUser: { id: string; username: string; organizationId?: string | null };
+  ownerUser: { id: string; username: string; organizationId?: string | null; role?: string };
   deviceId?: string;
   userId?: string;
   reason?: string;
@@ -87,7 +87,7 @@ export async function executeRevokeDeviceAccess({
     // D. Cryptographically linked, Ed25519-signed audit record
     await recordTransactionalAuditLog(tx, {
       actorId: ownerUser.id,
-      actorRole: "OWNER",
+      actorRole: ownerUser.role || "OWNER",
       actorName: ownerUser.username,
       action: "DEVICE_ACCESS_REVOKED",
       targetEntity: "DEVICE_SECURITY",

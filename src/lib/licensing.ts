@@ -262,9 +262,90 @@ export async function redeemTenantLicenseKeyAtomic(params: {
 
     const existingUser = await tx.user.findUnique({
       where: { email },
-      select: { id: true },
+      select: { id: true, email: true, username: true, role: true, organizationId: true },
     });
+
+    const isSovereignHandoverKey = !isPartnerIssued && key.targetTenantType === "PLATFORM_OWNER";
+
     if (existingUser) {
+      // Allow an existing OWNER to seamlessly upgrade their workspace via a sovereign Master Owner handover key
+      if (isSovereignHandoverKey && existingUser.role === "OWNER" && existingUser.organizationId) {
+        const nowUpgrade = new Date();
+        const claimUpgrade = await tx.tenantLicenseKey.updateMany({
+          where: { id: key.id, status: "AVAILABLE" },
+          data: {
+            status: "REDEEMED",
+            redeemedByEmail: email,
+            redeemedByOrgId: existingUser.organizationId,
+            redeemedAt: nowUpgrade,
+          },
+        });
+        if (claimUpgrade.count !== 1) {
+          throw new LicenseError("License key has already been redeemed", 409);
+        }
+
+        const upgradedOrg = await tx.organization.update({
+          where: { id: existingUser.organizationId },
+          data: {
+            tenantType: "PLATFORM_OWNER",
+            planCode: "ENTERPRISE",
+            maxEmployees: 0,
+            licenseStatus: "ACTIVE",
+            licenseExpiresAt: null,
+            parentPartnerOrgId: null,
+            partnerLicenseId: null,
+          },
+        });
+
+        const defaultBranch = await ensureDefaultBranch(tx, upgradedOrg.id, "Kantor Utama");
+
+        await recordTransactionalAuditLog(tx, {
+          organizationId: upgradedOrg.id,
+          actorId: existingUser.id,
+          actorRole: "OWNER",
+          actorName: params.ownerName || existingUser.username,
+          action: "PLATFORM_OWNER_HANDOVER_UPGRADED",
+          targetEntity: "ORGANIZATION",
+          targetId: upgradedOrg.id,
+          newValues: {
+            keyPrefix: key.keyPrefix,
+            tenantType: "PLATFORM_OWNER",
+            planCode: "ENTERPRISE",
+            maxEmployees: 0,
+            mode: params.mode,
+          },
+          ipAddress: params.ipAddress,
+          userAgent: params.userAgent,
+        });
+
+        return {
+          organization: {
+            id: upgradedOrg.id,
+            name: upgradedOrg.name,
+            slug: upgradedOrg.slug,
+            joinCode: upgradedOrg.joinCode,
+            tenantType: upgradedOrg.tenantType,
+            planCode: upgradedOrg.planCode,
+            maxEmployees: upgradedOrg.maxEmployees,
+            licenseStatus: upgradedOrg.licenseStatus,
+            licenseExpiresAt: upgradedOrg.licenseExpiresAt,
+          },
+          owner: {
+            id: existingUser.id,
+            email: existingUser.email,
+            username: existingUser.username,
+            role: existingUser.role,
+            organizationId: upgradedOrg.id,
+          },
+          defaultBranch: {
+            id: defaultBranch.id,
+            name: defaultBranch.name,
+            code: defaultBranch.code,
+          },
+          keyPrefix: key.keyPrefix,
+        };
+      }
+
       throw new LicenseError("An account with this email already exists", 409);
     }
 
@@ -490,5 +571,123 @@ export async function redeemTenantLicenseKeyAtomic(params: {
       },
       keyPrefix: key.keyPrefix,
     };
+  });
+}
+
+/**
+ * Allows an already-signed-in OWNER to redeem a Platform-Owner-issued Master Owner (`PLATFORM_OWNER`)
+ * or Reseller (`PARTNER`) license key (`AIRA-...`) to upgrade their existing workspace in-place.
+ */
+export async function upgradeExistingOwnerWithLicenseKeyAtomic(params: {
+  organizationId: string;
+  actorUserId: string;
+  actorEmail: string;
+  actorName: string;
+  licenseKey: string;
+  ipAddress?: string | null;
+  userAgent?: string | null;
+}) {
+  const normalized = normalizeLicenseCode(params.licenseKey);
+  if (normalized.length < 8) {
+    throw new LicenseError("Invalid license key format", 400);
+  }
+  const keyHash = hashLicenseCode(normalized);
+
+  return prisma.$transaction(async (tx) => {
+    const lookupKey = await tx.tenantLicenseKey.findUnique({
+      where: { keyHash },
+    });
+    if (!lookupKey) {
+      return null;
+    }
+
+    if (typeof tx.$executeRaw === "function") {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`license_key:${lookupKey.id}`}))`;
+    }
+
+    const key = await tx.tenantLicenseKey.findUnique({ where: { id: lookupKey.id } });
+    if (!key) throw new LicenseError("License key not found", 404);
+    if (key.status !== "AVAILABLE") {
+      throw new LicenseError(`License key is ${key.status.toLowerCase()}`, 409);
+    }
+    if (key.expiresAt && key.expiresAt.getTime() < Date.now()) {
+      throw new LicenseError("License key has expired", 403);
+    }
+    if (key.partnerLicenseId || (key.targetTenantType !== "PLATFORM_OWNER" && key.targetTenantType !== "PARTNER")) {
+      throw new LicenseError(
+        "Only a Master Owner handover key or Reseller key can upgrade an existing workspace",
+        403
+      );
+    }
+
+    const now = new Date();
+    const claimed = await tx.tenantLicenseKey.updateMany({
+      where: { id: key.id, status: "AVAILABLE" },
+      data: {
+        status: "REDEEMED",
+        redeemedByEmail: params.actorEmail.trim().toLowerCase(),
+        redeemedByOrgId: params.organizationId,
+        redeemedAt: now,
+      },
+    });
+    if (claimed.count !== 1) {
+      throw new LicenseError("License key has already been redeemed", 409);
+    }
+
+    const isSovereign = key.targetTenantType === "PLATFORM_OWNER";
+    const licenseExpiresAt =
+      !isSovereign && key.durationDays > 0
+        ? new Date(now.getTime() + key.durationDays * 24 * 60 * 60 * 1000)
+        : null;
+
+    const upgradedOrg = await tx.organization.update({
+      where: { id: params.organizationId },
+      data: {
+        tenantType: isSovereign ? "PLATFORM_OWNER" : "PARTNER",
+        planCode: isSovereign ? "ENTERPRISE" : key.planCode,
+        maxEmployees: isSovereign ? 0 : key.maxEmployees,
+        licenseStatus: "ACTIVE",
+        licenseExpiresAt,
+        ...(isSovereign ? { parentPartnerOrgId: null, partnerLicenseId: null } : {}),
+      },
+    });
+
+    let partnerLicense = null;
+    if (!isSovereign) {
+      const pCode = generatePartnerActivationCode();
+      partnerLicense = await tx.partnerLicense.create({
+        data: {
+          organizationId: upgradedOrg.id,
+          activationCodeHash: pCode.hash,
+          codePrefix: pCode.prefix,
+          status: "ACTIVE",
+          maxSubTenants: Math.max(1, key.partnerMaxSubTenants ?? 10),
+          maxSeatPool: Math.max(1, key.partnerMaxSeatPool ?? 250),
+          expiresAt: licenseExpiresAt,
+          activatedAt: now,
+          notes: key.label || `Upgraded via ${key.keyPrefix}`,
+        },
+      });
+    }
+
+    await recordTransactionalAuditLog(tx, {
+      organizationId: upgradedOrg.id,
+      actorId: params.actorUserId,
+      actorRole: "OWNER",
+      actorName: params.actorName,
+      action: isSovereign ? "PLATFORM_OWNER_HANDOVER_UPGRADED" : "PARTNER_LICENSE_ACTIVATED",
+      targetEntity: "ORGANIZATION",
+      targetId: upgradedOrg.id,
+      newValues: {
+        keyPrefix: key.keyPrefix,
+        tenantType: upgradedOrg.tenantType,
+        planCode: upgradedOrg.planCode,
+        maxEmployees: upgradedOrg.maxEmployees,
+      },
+      ipAddress: params.ipAddress,
+      userAgent: params.userAgent,
+    });
+
+    return { organization: upgradedOrg, partnerLicense, keyPrefix: key.keyPrefix };
   });
 }

@@ -312,7 +312,7 @@ class UpdateService {
       if (result.type != ResultType.done) {
         final reason = switch (result.type) {
           ResultType.permissionDenied =>
-            'Izin pemasangan aplikasi ditolak. Aktifkan izin "Pasang aplikasi tak dikenal" untuk AiraPay.',
+            'Izin pemasangan aplikasi ditolak. Aktifkan izin "Pasang aplikasi tak dikenal" untuk Zulkan.',
           ResultType.fileNotFound => 'File pemasangan APK tidak ditemukan. Silakan unduh ulang.',
           ResultType.noAppToOpen => 'Perangkat tidak menemukan pemasang paket Android.',
           _ => 'Gagal membuka pemasang Android. Pastikan izin "Pasang aplikasi tak dikenal" aktif.',

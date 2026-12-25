@@ -4,6 +4,7 @@ import "leaflet/dist/leaflet.css";
 import { AlertTriangle, CheckCircle2, Layers, Loader2, LocateFixed, MapPin, Search, ZoomIn, ZoomOut } from "lucide-react";
 import { officeConfigService, type PlaceSearchResult } from "@/services/officeConfigService";
 import {
+  isGoogleMapsUrl,
   parseDirectCoordinates,
   parsePlusCodeQuery,
   resolveDesktopLocationFix,
@@ -149,8 +150,8 @@ export function MapLocationPicker({
     }
   };
 
-  const handleImmediateSearchLock = async () => {
-    const q = query.trim();
+  const handleImmediateSearchLock = async (overrideQuery?: string) => {
+    const q = (overrideQuery ?? query).trim();
     if (q.length < 2) return;
 
     setSearching(true);
@@ -161,7 +162,7 @@ export function MapLocationPicker({
           latitude: Number.isFinite(latitude) ? latitude : -6.9338,
           longitude: Number.isFinite(longitude) ? longitude : 109.6541,
         },
-        cachedResults: results,
+        cachedResults: overrideQuery ? [] : results,
         searchPlaces: (text) => officeConfigService.searchPlaces(text),
       });
 
@@ -320,7 +321,7 @@ export function MapLocationPicker({
 
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 3 || parseDirectCoordinates(q) || parsePlusCodeQuery(q)) {
+    if (q.length < 3 || parseDirectCoordinates(q) || parsePlusCodeQuery(q) || /https?:\/\//i.test(q)) {
       setResults([]);
       return;
     }
@@ -351,6 +352,15 @@ export function MapLocationPicker({
             aria-label={searchPlaceholder}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
+            onPaste={(e) => {
+              const pasted = e.clipboardData?.getData("text")?.trim();
+              if (pasted && (parseDirectCoordinates(pasted) || isGoogleMapsUrl(pasted))) {
+                e.preventDefault();
+                setQuery(pasted);
+                setResults([]);
+                void handleImmediateSearchLock(pasted);
+              }
+            }}
             onKeyDown={(e) => {
               if (e.key === "Enter") {
                 e.preventDefault();

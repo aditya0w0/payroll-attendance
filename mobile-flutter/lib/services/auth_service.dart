@@ -352,7 +352,7 @@ class AuthService {
         if (rawResp == null || rawResp.isEmpty) {
           throw ApiException(
             statusCode: 404,
-            message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+            message: 'Tidak ada Passkey Zulkan tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
           );
         }
         responsePayload = Map<String, dynamic>.from(jsonDecode(rawResp) as Map);
@@ -377,7 +377,7 @@ class AuthService {
           }
           throw ApiException(
             statusCode: 404,
-            message: 'Tidak ada Passkey AiraPay tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
+            message: 'Tidak ada Passkey Zulkan tersimpan di perangkat ini. Gunakan Kode Login dari Admin.',
           );
         }
         final diag = formatNativeDiagnostics(e, rpId: rpId);

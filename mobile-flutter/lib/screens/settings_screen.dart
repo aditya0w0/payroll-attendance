@@ -130,7 +130,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     setState(() {
       _downloading = true;
       _downloadProgress = 0;
-      _updateStatus = 'Mengunduh AiraPay ${formatVersionTag(info.latestVersion)}...';
+      _updateStatus = 'Mengunduh Zulkan ${formatVersionTag(info.latestVersion)}...';
     });
     try {
       await widget.updater.downloadAndInstall(

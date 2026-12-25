@@ -64,7 +64,7 @@ export default function ActivateLicensePage() {
             </svg>
           </div>
           <div>
-            <h1 className="text-lg font-semibold tracking-tight">Aktivasi Lisensi AiraPay</h1>
+            <h1 className="text-lg font-semibold tracking-tight">Aktivasi Lisensi Zulkan</h1>
             <p className="text-xs text-[#6e6e73]">Buat workspace bisnis baru dengan license key.</p>
           </div>
         </div>
@@ -79,7 +79,8 @@ export default function ActivateLicensePage() {
               <div className="text-sm space-y-1">
                 <p className="font-semibold text-[#1d1d1f]">{result.organizationName} aktif</p>
                 <p className="text-xs text-[#3c3c43]">
-                  Paket {result.planCode} · Kuota {result.maxEmployees} karyawan
+                  Paket {result.planCode} · Kuota{" "}
+                  {result.maxEmployees === 0 ? "Unlimited" : `${result.maxEmployees} karyawan`}
                 </p>
                 <p className="text-xs text-[#3c3c43]">Login Owner: {result.ownerEmail}</p>
               </div>
@@ -95,10 +96,10 @@ export default function ActivateLicensePage() {
               </div>
             )}
             <Link
-              href="/login"
+              href="/"
               className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-[#007aff] hover:bg-[#0066d6] text-white text-sm font-medium py-2.5 transition"
             >
-              Masuk ke Workspace
+              Unduh &amp; Masuk di Zulkan Desktop
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M5 12h14" />
                 <path d="m12 5 7 7-7 7" />

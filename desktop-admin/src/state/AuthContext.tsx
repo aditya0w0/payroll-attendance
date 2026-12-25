@@ -130,8 +130,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         return Boolean(session.authenticated && session.user);
       } catch (err) {
         const domainErr = DomainError.fromUnknown(err);
-        // If the short-lived activation token expired (401) or email already exists (409), return to Google sign-in cleanly
-        if (domainErr.status === 401 || domainErr.status === 409) {
+        // Only return to Google sign-in if the short-lived activation token expired (401)
+        // or the Google account itself is already registered; keep the input open for bad/used keys.
+        if (
+          domainErr.status === 401 ||
+          (domainErr.status === 409 && /already exists|sudah terdaftar/i.test(domainErr.message))
+        ) {
           setPendingActivation(null);
         }
         setError(domainErr.message);

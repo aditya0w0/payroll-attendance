@@ -121,7 +121,7 @@ export async function verifyKioskDisplayToken(
       .catch(() => {});
   }
 
-  const orgName = record.organization?.name || "AiraPay";
+  const orgName = record.organization?.name || "Zulkan";
   const branchOrLoc = record.branch?.name || record.organization?.locationLabel || null;
   const workspaceLabel = branchOrLoc ? `${orgName} · ${branchOrLoc}` : orgName;
 

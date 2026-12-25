@@ -202,7 +202,7 @@ export async function POST(req: Request) {
     }
     if (error?.message === "INVITE_EXPIRED") {
       return NextResponse.json(
-        { error: "Kode aktivasi ini sudah kedaluwarsa. Hubungi tim AiraPay." },
+        { error: "Kode aktivasi ini sudah kedaluwarsa. Hubungi tim Zulkan." },
         { status: 403 }
       );
     }

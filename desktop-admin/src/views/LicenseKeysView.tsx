@@ -45,6 +45,7 @@ function statusTone(status: string): "green" | "orange" | "red" | "blue" | "neut
 
 export function LicenseKeysView({
   access,
+  onAccessChanged,
   refreshSignal,
 }: {
   access: AdminAccessInfo | null;
@@ -192,9 +193,31 @@ export function LicenseKeysView({
     }
   };
 
+  const [upgradeKey, setUpgradeKey] = useState("");
+  const [upgradingKey, setUpgradingKey] = useState(false);
+
+  const handleActivateUpgradeKey = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!upgradeKey.trim()) return;
+    setUpgradingKey(true);
+    try {
+      await partnerLicenseService.activate(upgradeKey.trim().toUpperCase());
+      setUpgradeKey("");
+      showToast(
+        isId ? "Lisensi workspace berhasil ditingkatkan!" : "Workspace license upgraded!",
+        "success"
+      );
+      onAccessChanged?.();
+    } catch (err: any) {
+      showToast(err?.message || (isId ? "Gagal mengaktifkan key." : "Activation failed."), "error");
+    } finally {
+      setUpgradingKey(false);
+    }
+  };
+
   if (!canIssue) {
     return (
-      <Card className="max-w-xl space-y-3">
+      <Card className="max-w-xl space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-accent-tint text-accent flex items-center justify-center">
@@ -205,8 +228,10 @@ export function LicenseKeysView({
                 {isId ? "Status Lisensi Workspace" : "Workspace License"}
               </h2>
               <p className="text-[12.5px] text-muted">
-                {access?.planCode ?? "STANDARD"} · {access?.maxEmployees ?? 50}{" "}
-                {isId ? "karyawan" : "seats"}
+                {access?.planCode ?? "STANDARD"} ·{" "}
+                {access?.maxEmployees === 0
+                  ? "Unlimited"
+                  : `${access?.maxEmployees ?? 50} ${isId ? "karyawan" : "seats"}`}
               </p>
             </div>
           </div>
@@ -214,6 +239,28 @@ export function LicenseKeysView({
             {access?.licenseStatus ?? "ACTIVE"}
           </Badge>
         </div>
+
+        {access?.isOwner && (
+          <form onSubmit={handleActivateUpgradeKey} className="pt-3 border-t border-separator space-y-2.5">
+            <label className="block text-[12px] font-medium text-muted">
+              {isId
+                ? "Aktifkan Key Master Owner (Handover) atau Reseller"
+                : "Activate Master Owner (Handover) or Reseller Key"}
+            </label>
+            <div className="flex items-center gap-2">
+              <Input
+                value={upgradeKey}
+                onChange={(e) => setUpgradeKey(e.target.value.toUpperCase())}
+                placeholder="AIRA-XXXX-XXXX-XXXX"
+                className="font-mono uppercase"
+                required
+              />
+              <Button type="submit" variant="primary" loading={upgradingKey} disabled={!upgradeKey.trim()}>
+                {isId ? "Aktifkan" : "Activate"}
+              </Button>
+            </div>
+          </form>
+        )}
       </Card>
     );
   }
@@ -491,8 +538,8 @@ export function LicenseKeysView({
             <div className="rounded-xl bg-success-tint border border-[var(--hig-green)]/25 p-4 space-y-2.5">
               <p className="text-[12px] font-medium text-success">
                 {isId
-                  ? "Simpan key sekarang (tampil sekali). Client cukup login Google di AiraPay Desktop lalu tempel key ini."
-                  : "Copy now (shown once). Clients sign in with Google in AiraPay Desktop and paste this key."}
+                  ? "Simpan key sekarang (tampil sekali). Client cukup login Google di Zulkan Desktop lalu tempel key ini."
+                  : "Copy now (shown once). Clients sign in with Google in Zulkan Desktop and paste this key."}
               </p>
               <div className="flex items-center gap-2">
                 <code className="flex-1 bg-surface border border-line rounded-lg px-3 py-2 font-mono text-[14px] font-semibold">

@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  isAttendanceLatePendingReview,
   isAttendancePendingApproval,
   isAttendanceRejected,
   type AttendanceRecordItem,
   type AttendanceStatus,
 } from "@/domain/models";
-import { attendanceService } from "@/services";
+import { attendanceService, organizationService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
@@ -42,34 +43,86 @@ function initialsOf(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
-function getTodayJakartaDateStr(): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Asia/Jakarta",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(new Date());
+function getTodayDateStrInTz(timeZone: string): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  }
 }
 
-function isoToJakartaHHMM(iso: string | null | undefined): string {
+function isoToTzHHMM(iso: string | null | undefined, timeZone: string): string {
   if (!iso) return "";
   const dt = new Date(iso);
   if (Number.isNaN(dt.getTime())) return "";
-  return dt.toLocaleTimeString("en-GB", {
-    timeZone: "Asia/Jakarta",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  try {
+    return dt.toLocaleTimeString("en-GB", {
+      timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  } catch {
+    return dt.toLocaleTimeString("en-GB", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+  }
 }
 
-function jakartaDateTimeToIso(shiftDate: string, hhmm: string): string | undefined {
+function tzOffsetString(timeZone: string, dateStr: string): string {
+  if (timeZone === "Asia/Jakarta") return "+07:00";
+  if (timeZone === "Asia/Makassar") return "+08:00";
+  if (timeZone === "Asia/Jayapura") return "+09:00";
+  try {
+    const probe = new Date(`${dateStr}T12:00:00Z`);
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      timeZoneName: "shortOffset",
+    }).formatToParts(probe);
+    const raw = parts.find((p) => p.type === "timeZoneName")?.value ?? "";
+    const m = /GMT([+-])(\d{1,2})(?::(\d{2}))?/i.exec(raw);
+    if (m) {
+      return `${m[1]}${m[2].padStart(2, "0")}:${(m[3] || "00").padStart(2, "0")}`;
+    }
+  } catch {
+    // fallback below
+  }
+  return "+07:00";
+}
+
+function tzLabelFor(timeZone: string): string {
+  if (timeZone === "Asia/Jakarta") return "WIB";
+  if (timeZone === "Asia/Makassar") return "WITA";
+  if (timeZone === "Asia/Jayapura") return "WIT";
+  return timeZone;
+}
+
+function tzDateTimeToIso(shiftDate: string, hhmm: string, timeZone: string): string | undefined {
   const clean = hhmm.trim();
   if (!clean) return undefined;
   if (/^\d{2}:\d{2}$/.test(clean) && /^\d{4}-\d{2}-\d{2}$/.test(shiftDate)) {
-    return `${shiftDate}T${clean}:00+07:00`;
+    return `${shiftDate}T${clean}:00${tzOffsetString(timeZone, shiftDate)}`;
   }
   return clean;
+}
+
+function hhmmToMinutes(hhmm: string): number | null {
+  const m = /^(\d{2}):(\d{2})$/.exec(hhmm.trim());
+  if (!m) return null;
+  return Number(m[1]) * 60 + Number(m[2]);
 }
 
 export function AttendanceView({
@@ -86,6 +139,7 @@ export function AttendanceView({
   const isId = locale === "id";
 
   const [tab, setTab] = useState<"daily" | "approvals">("daily");
+  const [orgTz, setOrgTz] = useState("Asia/Jakarta");
   const [records, setRecords] = useState<AttendanceRecordItem[]>([]);
   const [shiftDate, setShiftDate] = useState("");
   const [statusFilter, setStatusFilter] = useState<AttendanceStatus | "">("");
@@ -97,6 +151,7 @@ export function AttendanceView({
   const [checkOutTime, setCheckOutTime] = useState("");
   const [status, setStatus] = useState<AttendanceStatus>("COMPLETED");
   const [earlyApproved, setEarlyApproved] = useState(false);
+  const [waiveLate, setWaiveLate] = useState(false);
   const [reason, setReason] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const loadSeqRef = React.useRef(0);
@@ -110,12 +165,16 @@ export function AttendanceView({
       setError(null);
     }
     try {
-      const list = await attendanceService.list({
-        shiftDate: shiftDate || undefined,
-        status: statusFilter || undefined,
-      });
+      const [list, orgInfo] = await Promise.all([
+        attendanceService.list({
+          shiftDate: shiftDate || undefined,
+          status: statusFilter || undefined,
+        }),
+        silent ? Promise.resolve(null) : organizationService.get().catch(() => null),
+      ]);
       if (reqId !== loadSeqRef.current) return;
       setRecords(list);
+      if (orgInfo?.timezone) setOrgTz(orgInfo.timezone);
     } catch (err) {
       if (reqId !== loadSeqRef.current) return;
       if (!silent) setError(DomainError.fromUnknown(err).message);
@@ -146,22 +205,28 @@ export function AttendanceView({
     };
   }, [load, isActive]);
 
-  const todayJakarta = getTodayJakartaDateStr();
+  const todayInOrgTz = getTodayDateStrInTz(orgTz);
 
   const pendingApprovals = useMemo(
-    () => records.filter((r) => isAttendancePendingApproval(r, todayJakarta)),
-    [records, todayJakarta]
+    () => records.filter((r) => isAttendancePendingApproval(r, todayInOrgTz)),
+    [records, todayInOrgTz]
   );
 
   const openCorrect = (
     rec: AttendanceRecordItem,
-    overrides?: { status?: AttendanceStatus; checkOutTime?: string; earlyApproved?: boolean }
+    overrides?: {
+      status?: AttendanceStatus;
+      checkOutTime?: string;
+      earlyApproved?: boolean;
+      waiveLate?: boolean;
+    }
   ) => {
     setCorrecting(rec);
-    setCheckInTime(isoToJakartaHHMM(rec.checkInTime));
-    setCheckOutTime(overrides?.checkOutTime ?? isoToJakartaHHMM(rec.checkOutTime));
+    setCheckInTime(isoToTzHHMM(rec.checkInTime, orgTz));
+    setCheckOutTime(overrides?.checkOutTime ?? isoToTzHHMM(rec.checkOutTime, orgTz));
     setStatus(overrides?.status ?? rec.status);
     setEarlyApproved(overrides?.earlyApproved ?? Boolean(rec.earlyCheckOutApproved));
+    setWaiveLate(overrides?.waiveLate ?? Boolean(rec.lateDeductionWaived));
     setReason("");
   };
 
@@ -177,16 +242,34 @@ export function AttendanceView({
     if (!correcting) return;
     setSubmitting(true);
     try {
-      const outDate =
-        checkInTime && checkOutTime && checkOutTime < checkInTime
+      // Detect post-midnight check-in on overnight shifts (e.g. 22:00-06:00 shift with 00:15 check-in)
+      const shiftStartMin = hhmmToMinutes(correcting.shift.startTime);
+      const shiftEndMin = hhmmToMinutes(correcting.shift.endTime);
+      const checkInMin = hhmmToMinutes(checkInTime);
+      const checkOutMin = hhmmToMinutes(checkOutTime);
+      const isOvernightShift =
+        shiftStartMin !== null && shiftEndMin !== null && shiftEndMin <= shiftStartMin;
+
+      const inDate =
+        isOvernightShift &&
+        shiftStartMin !== null &&
+        checkInMin !== null &&
+        shiftStartMin - checkInMin > 360
           ? addCalendarDay(correcting.shiftDate)
           : correcting.shiftDate;
+
+      const outDate =
+        checkInMin !== null && checkOutMin !== null && checkOutMin < checkInMin
+          ? addCalendarDay(inDate)
+          : inDate;
+
       await attendanceService.correct({
         recordId: correcting.id,
-        checkInTime: jakartaDateTimeToIso(correcting.shiftDate, checkInTime),
-        checkOutTime: jakartaDateTimeToIso(outDate, checkOutTime),
+        checkInTime: tzDateTimeToIso(inDate, checkInTime, orgTz),
+        checkOutTime: tzDateTimeToIso(outDate, checkOutTime, orgTz),
         status,
         earlyCheckOutApproved: earlyApproved,
+        waiveLateDeduction: waiveLate,
         correctionReason: reason.trim(),
       });
       setCorrecting(null);
@@ -200,10 +283,48 @@ export function AttendanceView({
     }
   };
 
+  const quickWaiveLate = async (rec: AttendanceRecordItem, waive: boolean) => {
+    if (resolvingIdsRef.current.has(rec.id)) return;
+    resolvingIdsRef.current.add(rec.id);
+    try {
+      await attendanceService.correct({
+        recordId: rec.id,
+        ...(rec.checkOutTime
+          ? { status: waive ? "COMPLETED" : "LATE_COMPLETED" }
+          : {}),
+        waiveLateDeduction: waive,
+        lateReviewDismissed: true,
+        correctionReason: waive
+          ? isId
+            ? "Potongan keterlambatan dihapus oleh Owner dari konsol desktop"
+            : "Owner waived late deduction from desktop console"
+          : isId
+          ? "Potongan keterlambatan dipertahankan oleh Owner dari konsol desktop"
+          : "Owner confirmed late deduction from desktop console",
+      });
+      showToast(
+        waive
+          ? isId
+            ? "Potongan keterlambatan dihapus."
+            : "Late deduction erased."
+          : isId
+          ? "Potongan keterlambatan dikonfirmasi."
+          : "Late deduction kept.",
+        "success"
+      );
+      await load();
+      onResolved?.();
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      resolvingIdsRef.current.delete(rec.id);
+    }
+  };
+
   const quickResolve = async (rec: AttendanceRecordItem, approve: boolean) => {
     if (approve && !rec.checkOutTime) {
       openCorrect(rec, {
-        status: rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED",
+        status: rec.lateMinutes > 0 && !rec.lateDeductionWaived ? "LATE_COMPLETED" : "COMPLETED",
         checkOutTime: rec.shift.endTime || "17:00",
         earlyApproved: true,
       });
@@ -214,7 +335,11 @@ export function AttendanceView({
     try {
       await attendanceService.correct({
         recordId: rec.id,
-        status: approve ? (rec.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED") : "REJECTED",
+        status: approve
+          ? rec.lateMinutes > 0 && !rec.lateDeductionWaived
+            ? "LATE_COMPLETED"
+            : "COMPLETED"
+          : "REJECTED",
         earlyCheckOutApproved: approve,
         correctionReason: approve
           ? isId
@@ -236,6 +361,9 @@ export function AttendanceView({
 
   const getStatusPresentation = (rec: AttendanceRecordItem): { label: string; tone: BadgeTone } => {
     if (rec.status === "COMPLETED") {
+      if (rec.lateDeductionWaived) {
+        return { label: isId ? "Tepat Waktu (Bebas Telat)" : "On Time (Late Waived)", tone: "green" };
+      }
       return { label: isId ? "Tepat Waktu" : "On Time", tone: "green" };
     }
     if (rec.status === "LATE_COMPLETED") {
@@ -245,8 +373,14 @@ export function AttendanceView({
       };
     }
     if (rec.status === "CHECKED_IN" && !rec.checkOutTime) {
-      if (rec.shiftDate < todayJakarta) {
+      if (rec.shiftDate < todayInOrgTz) {
         return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "orange" };
+      }
+      if (rec.lateMinutes > 0 && !rec.lateDeductionWaived) {
+        return {
+          label: `${isId ? "Bekerja · Telat" : "Working · Late"} ${formatDurationMinutes(rec.lateMinutes, locale)}`,
+          tone: "orange",
+        };
       }
       return { label: isId ? "Sedang Bekerja" : "Working", tone: "blue" };
     }
@@ -332,7 +466,7 @@ export function AttendanceView({
                       <TableCell className="tabular-nums font-medium">
                         {rec.checkOutTime ? (
                           formatTime(rec.checkOutTime, locale)
-                        ) : rec.shiftDate < todayJakarta ? (
+                        ) : rec.shiftDate < todayInOrgTz ? (
                           <span className="text-danger">-</span>
                         ) : (
                           <span className="text-muted">-</span>
@@ -343,7 +477,13 @@ export function AttendanceView({
                       </TableCell>
                       <TableCell className="tabular-nums font-semibold">
                         {rec.status === "CHECKED_IN" ? (
-                          <span className="text-muted">-</span>
+                          <span className="text-muted">
+                            {rec.lateDeductionWaived
+                              ? isId
+                                ? "Bebas Telat"
+                                : "Waived"
+                              : "-"}
+                          </span>
                         ) : rec.lateDeduction > 0 ? (
                           <span className="text-danger">-{formatIdr(rec.lateDeduction)}</span>
                         ) : (
@@ -368,8 +508,8 @@ export function AttendanceView({
             title={isId ? "Semua presensi sudah bersih" : "All attendance records are resolved"}
             description={
               isId
-                ? "Tidak ada pengecualian atau absen pulang tertunda yang perlu disetujui."
-                : "There are no pending exceptions or missing check-outs awaiting approval."
+                ? "Tidak ada keterlambatan, pengecualian, atau absen pulang tertunda yang perlu disetujui."
+                : "There are no pending late deductions, exceptions, or missing check-outs awaiting approval."
             }
           />
         </Card>
@@ -377,6 +517,13 @@ export function AttendanceView({
         <div className="space-y-3">
           {pendingApprovals.map((rec) => {
             const badge = getStatusPresentation(rec);
+            const hasExceptionOrCheckoutIssue =
+              rec.status === "EXCEPTION" ||
+              (rec.status === "CHECKED_IN" && !rec.checkOutTime && rec.shiftDate < todayInOrgTz) ||
+              (Boolean(rec.isEarlyCheckOut) && !rec.earlyCheckOutApproved);
+            const isLateReviewOnly =
+              !hasExceptionOrCheckoutIssue && isAttendanceLatePendingReview(rec);
+
             return (
               <Card
                 key={rec.id}
@@ -395,36 +542,71 @@ export function AttendanceView({
                       <span className="text-[14px] font-semibold">{rec.employee.fullName}</span>
                       <Badge tone={badge.tone}>{badge.label}</Badge>
                       <span className="text-[11px] text-muted tabular-nums">
-                        {rec.shiftDate} · {formatTime(rec.checkInTime, locale)}
+                        {rec.shiftDate} · {cleanShiftName(rec.shift.name)} ({rec.shift.startTime}) ·{" "}
+                        {isId ? "Masuk" : "In"} {formatTime(rec.checkInTime, locale)}
                       </span>
                     </div>
                     <p className="text-[12px] text-muted">
                       {rec.manualCorrectionNote ||
-                        (isId
+                        (isLateReviewOnly
+                          ? isId
+                            ? `Terlambat ${formatDurationMinutes(rec.lateMinutes, locale)} dari jadwal shift ${rec.shift.startTime}. Hapus potongan jika keterlambatan diizinkan.`
+                            : `Late by ${formatDurationMinutes(rec.lateMinutes, locale)} after ${rec.shift.startTime} shift start. Erase deduction if excused.`
+                          : isId
                           ? "Memerlukan verifikasi jam pulang atau pengecualian shift dari pemilik."
                           : "Requires Owner review for shift exception or missing check-out.")}
                     </p>
                     <div className="text-[12px] font-semibold text-accent tabular-nums">
-                      {isId ? "Dampak:" : "Impact:"} {formatIdr(rec.dailySalarySnapshot)}
+                      {isLateReviewOnly && rec.lateDeduction > 0
+                        ? `${isId ? "Potongan telat:" : "Late deduction:"} -${formatIdr(rec.lateDeduction)}`
+                        : isLateReviewOnly
+                        ? `${isId ? "Gaji shift:" : "Shift pay:"} ${formatIdr(rec.dailySalarySnapshot)} · ${
+                            isId ? "Potongan dihitung saat pulang" : "Deduction applies at check-out"
+                          }`
+                        : `${isId ? "Dampak:" : "Impact:"} ${formatIdr(rec.dailySalarySnapshot)}`}
                     </div>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2 shrink-0">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void quickResolve(rec, false)}
-                  >
-                    {isId ? "Tolak" : "Reject"}
+                <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <Button size="sm" variant="ghost" onClick={() => openCorrect(rec)}>
+                    {t.attendance.correctButton}
                   </Button>
-                  <button
-                    type="button"
-                    onClick={() => void quickResolve(rec, true)}
-                    className="h-8 px-3.5 rounded-[8px] bg-success hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
-                  >
-                    {isId ? "Setujui" : "Approve"}
-                  </button>
+                  {isLateReviewOnly ? (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void quickWaiveLate(rec, false)}
+                      >
+                        {isId ? "Pertahankan" : "Keep Penalty"}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => void quickWaiveLate(rec, true)}
+                        className="h-8 px-3.5 rounded-[8px] bg-success hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
+                      >
+                        {isId ? "Hapus Potongan" : "Erase Deduction"}
+                      </button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => void quickResolve(rec, false)}
+                      >
+                        {isId ? "Tolak" : "Reject"}
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => void quickResolve(rec, true)}
+                        className="h-8 px-3.5 rounded-[8px] bg-success hover:opacity-90 text-white text-[12px] font-semibold transition-opacity"
+                      >
+                        {isId ? "Setujui" : "Approve"}
+                      </button>
+                    </>
+                  )}
                 </div>
               </Card>
             );
@@ -452,7 +634,7 @@ export function AttendanceView({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[12px] font-medium mb-1">
-                {isId ? "Jam Masuk (WIB)" : "Check-In (WIB)"}
+                {isId ? `Jam Masuk (${tzLabelFor(orgTz)})` : `Check-In (${tzLabelFor(orgTz)})`}
               </label>
               <input
                 type="time"
@@ -463,7 +645,7 @@ export function AttendanceView({
             </div>
             <div>
               <label className="block text-[12px] font-medium mb-1">
-                {isId ? "Jam Pulang (WIB)" : "Check-Out (WIB)"}
+                {isId ? `Jam Pulang (${tzLabelFor(orgTz)})` : `Check-Out (${tzLabelFor(orgTz)})`}
               </label>
               <input
                 type="time"
@@ -487,6 +669,19 @@ export function AttendanceView({
               <option value="REJECTED">{isId ? "Ditolak" : "Rejected"}</option>
             </select>
           </div>
+          <div className="flex items-center justify-between gap-3 py-1">
+            <div>
+              <div className="text-[13px] font-medium">
+                {isId ? "Hapus Potongan Keterlambatan" : "Waive Late Deduction"}
+              </div>
+              <div className="text-[11px] text-muted">
+                {isId
+                  ? "Jam masuk asli tetap tercatat, potongan telat menjadi Rp 0."
+                  : "Keeps actual check-in time while erasing the late deduction to Rp 0."}
+              </div>
+            </div>
+            <ToggleSwitch checked={waiveLate} onChange={setWaiveLate} />
+          </div>
           <div className="flex items-center justify-between py-1">
             <span className="text-[13px] font-medium">{t.attendance.earlyApproved}</span>
             <ToggleSwitch checked={earlyApproved} onChange={setEarlyApproved} />
@@ -500,7 +695,7 @@ export function AttendanceView({
               minLength={5}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder={isId ? "Contoh: Lupa scan pulang saat tutup toko" : "e.g. Forgot to scan out at closing"}
+              placeholder={isId ? "Contoh: Izin macet / lupa scan pulang" : "e.g. Excused traffic / forgot check-out"}
               required
             />
           </div>

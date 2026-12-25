@@ -111,8 +111,8 @@ export function UpdateNotificationCard() {
                   : "OTA install encountered an issue. You can download the installer directly.")
               : info?.notes ||
                 (isId
-                  ? "Versi terbaru AiraPay Admin siap dipasang sekarang."
-                  : "A newer version of AiraPay Admin is ready to install.")}
+                  ? "Versi terbaru Zulkan Admin siap dipasang sekarang."
+                  : "A newer version of Zulkan Admin is ready to install.")}
           </p>
 
           {status === "downloading" && (

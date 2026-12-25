@@ -62,7 +62,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _promptNewEmployeeRegistration(Map<String, dynamic> storeInfo) async {
     final joinCode = storeInfo['joinCode']?.toString() ?? '';
     final org = (storeInfo['organization'] as Map<String, dynamic>?) ?? {};
-    final orgName = org['name']?.toString() ?? 'Toko AiraPay';
+    final orgName = org['name']?.toString() ?? 'Toko Zulkan';
     final shifts = (storeInfo['shifts'] as List<dynamic>? ?? [])
         .whereType<Map<String, dynamic>>()
         .toList();
@@ -264,7 +264,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                           SizedBox(height: 2),
                           Text(
-                            'Arahkan ke QR Karyawan di aplikasi AiraPay Admin',
+                            'Arahkan ke QR Karyawan di aplikasi Zulkan Admin',
                             style: TextStyle(fontSize: 12),
                           ),
                         ],
@@ -477,7 +477,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 16),
                   Text(
-                    'AiraPay Presensi',
+                    'Zulkan Presensi',
                     textAlign: TextAlign.center,
                     style: TextStyle(
                       fontSize: 25,

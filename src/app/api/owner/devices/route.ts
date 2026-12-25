@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { getCurrentUser } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { executeRevokeDeviceAccess } from "@/lib/device-service";
-import { requireTenantPermission } from "@/lib/rbac";
+import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
 
 const deviceActionSchema = z.object({
   action: z.enum([
@@ -29,9 +29,14 @@ export async function GET(req: Request) {
   if (!auth.ok) return auth.response;
 
   const orgId = auth.access.organizationId;
+  const branchUserFilter =
+    auth.access.branchIds !== null
+      ? { employeeProfile: { branchId: { in: auth.access.branchIds } } }
+      : {};
+
   const [devices, unlockRequests] = await Promise.all([
     prisma.deviceRegistration.findMany({
-      where: { user: { organizationId: orgId } },
+      where: { user: { organizationId: orgId, ...branchUserFilter } },
       include: {
         user: {
           select: {
@@ -39,7 +44,7 @@ export async function GET(req: Request) {
             email: true,
             username: true,
             employeeProfile: {
-              select: { fullName: true, employeeId: true },
+              select: { fullName: true, employeeId: true, branchId: true },
             },
           },
         },
@@ -47,7 +52,7 @@ export async function GET(req: Request) {
       orderBy: { registeredAt: "desc" },
     }),
     prisma.deviceUnlockRequest.findMany({
-      where: { user: { organizationId: orgId } },
+      where: { user: { organizationId: orgId, ...branchUserFilter } },
       include: {
         user: {
           select: {
@@ -55,7 +60,7 @@ export async function GET(req: Request) {
             email: true,
             username: true,
             employeeProfile: {
-              select: { fullName: true, employeeId: true },
+              select: { fullName: true, employeeId: true, branchId: true },
             },
           },
         },
@@ -113,6 +118,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "Request not found or already processed" }, { status: 404 });
       }
 
+      const branchCheck = requireBranchAccess(auth.access, request.user.employeeProfile?.branchId ?? null);
+      if (!branchCheck.ok) return branchCheck.response;
+
       await prisma.$transaction(async (tx) => {
         // Concurrency Guard: Atomic update transition PENDING -> APPROVED
         const updateRes = await tx.deviceUnlockRequest.updateMany({
@@ -148,7 +156,7 @@ export async function POST(req: Request) {
 
       await recordAuditLog({
         actorId: current.user.id,
-        actorRole: "OWNER",
+        actorRole: current.user.role,
         actorName: current.user.username,
         action: action === "APPROVE_REPLACEMENT" ? "DEVICE_REPLACEMENT_APPROVED" : "DEVICE_UNLOCK_APPROVED_BY_OWNER",
         targetEntity: "DEVICE_SECURITY",
@@ -178,7 +186,7 @@ export async function POST(req: Request) {
 
       const request = await prisma.deviceUnlockRequest.findUnique({
         where: { id: requestId },
-        include: { user: true },
+        include: { user: { include: { employeeProfile: true } } },
       });
 
       if (
@@ -189,6 +197,9 @@ export async function POST(req: Request) {
       ) {
         return NextResponse.json({ error: "Request not found or already processed" }, { status: 404 });
       }
+
+      const branchCheck = requireBranchAccess(auth.access, request.user.employeeProfile?.branchId ?? null);
+      if (!branchCheck.ok) return branchCheck.response;
 
       const rejectRes = await prisma.deviceUnlockRequest.updateMany({
         where: { id: requestId, status: "PENDING" },
@@ -204,7 +215,7 @@ export async function POST(req: Request) {
 
       await recordAuditLog({
         actorId: current.user.id,
-        actorRole: "OWNER",
+        actorRole: current.user.role,
         actorName: current.user.username,
         action: "DEVICE_UNLOCK_REJECTED",
         targetEntity: "DEVICE_SECURITY",
@@ -232,6 +243,9 @@ export async function POST(req: Request) {
         return NextResponse.json({ error: "User not found" }, { status: 404 });
       }
 
+      const branchCheck = requireBranchAccess(auth.access, targetUser.employeeProfile?.branchId ?? null);
+      if (!branchCheck.ok) return branchCheck.response;
+
       const prevDev = targetUser.deviceRegistration?.deviceName || "None";
       const prevTier = targetUser.deviceRegistration?.assuranceTier || "None";
 
@@ -258,7 +272,7 @@ export async function POST(req: Request) {
 
       await recordAuditLog({
         actorId: current.user.id,
-        actorRole: "OWNER",
+        actorRole: current.user.role,
         actorName: current.user.username,
         action: "DEVICE_REGISTRATION_RESET_BY_OWNER",
         targetEntity: "DEVICE_SECURITY",
@@ -276,6 +290,41 @@ export async function POST(req: Request) {
 
     // 4. UNILATERALLY REVOKE ACCESS IMMEDIATELY
     if (action === "REVOKE_ACCESS") {
+      if (auth.access.branchIds !== null) {
+        if (!deviceId && !userId) {
+          return NextResponse.json({ error: "Target deviceId or userId is required" }, { status: 400 });
+        }
+        const targetDevice = await prisma.deviceRegistration.findFirst({
+          where: {
+            OR: [
+              ...(deviceId ? [{ id: deviceId }] : []),
+              ...(userId ? [{ userId }] : []),
+            ],
+          },
+          include: {
+            user: {
+              select: {
+                organizationId: true,
+                role: true,
+                employeeProfile: { select: { branchId: true } },
+              },
+            },
+          },
+        });
+        if (
+          !targetDevice ||
+          targetDevice.user.organizationId !== ownerOrgId ||
+          targetDevice.user.role !== "EMPLOYEE"
+        ) {
+          return NextResponse.json({ error: "Device registration not found" }, { status: 404 });
+        }
+        const branchCheck = requireBranchAccess(
+          auth.access,
+          targetDevice.user.employeeProfile?.branchId ?? null
+        );
+        if (!branchCheck.ok) return branchCheck.response;
+      }
+
       const ip = req.headers.get("x-forwarded-for") || "127.0.0.1";
       const ua = req.headers.get("user-agent") || "Owner Console";
 

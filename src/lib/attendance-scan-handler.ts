@@ -303,7 +303,7 @@ export async function handleAttendanceScan(req: Request) {
           {
             error:
               bssidFallbackConfigured && !normalizedClientBssid
-                ? "Perangkat wajib terhubung ke WiFi kantor (gunakan aplikasi AiraPay Native agar verifikasi hardware BSSID aktif)."
+                ? "Perangkat wajib terhubung ke WiFi kantor (gunakan aplikasi Zulkan Native agar verifikasi hardware BSSID aktif)."
                 : "Perangkat wajib terhubung ke jaringan WiFi kantor untuk presensi.",
             code: "WIFI_IP_MISMATCH",
             clientIp,
@@ -847,13 +847,24 @@ export async function handleAttendanceScan(req: Request) {
     // =========================================================================
     if (existingRecord && existingRecord.status === "CHECKED_IN") {
       const policyConfig = JSON.parse(existingRecord.deductionPolicySnapshot);
-      const lateCalc = calculateLateDeduction(
+      const isLateWaived = Boolean(policyConfig?.lateDeductionWaived);
+      const rawLateCalc = calculateLateDeduction(
         existingRecord.checkInTime,
         existingRecord.scheduledStartTime,
         existingRecord.dailySalarySnapshot,
         policyConfig,
         shift.gracePeriodMinutes
       );
+      const lateCalc = isLateWaived
+        ? {
+            ...rawLateCalc,
+            isLate: false,
+            lateMinutes: 0,
+            lateDeduction: 0,
+            netDailyEarnings: existingRecord.dailySalarySnapshot,
+            policyDescription: "Potongan keterlambatan dihapus oleh Owner.",
+          }
+        : rawLateCalc;
       const earlyCalc = isEarlyCheckOut
         ? calculateEarlyCheckOutDeduction(
             minutesEarly,
@@ -867,7 +878,11 @@ export async function handleAttendanceScan(req: Request) {
             netDailyEarnings: lateCalc.netDailyEarnings,
           };
 
-      const finalStatus = existingRecord.lateMinutes > 0 ? "LATE_COMPLETED" : "COMPLETED";
+      const finalStatus =
+        !isLateWaived && (lateCalc.lateMinutes > 0 || existingRecord.lateMinutes > 0)
+          ? "LATE_COMPLETED"
+          : "COMPLETED";
+      const resolvedLateMinutes = isLateWaived ? 0 : lateCalc.lateMinutes;
 
       const updatedRecord = await prisma.$transaction(async (tx) => {
         await assertPayrollPeriodUnlocked(tx, employeeOrgId, shiftDate);
@@ -878,6 +893,7 @@ export async function handleAttendanceScan(req: Request) {
           data: {
             checkOutTime: now,
             status: finalStatus,
+            lateMinutes: resolvedLateMinutes,
             lateDeduction: earlyCalc.totalDeduction,
             netDailyEarnings: earlyCalc.netDailyEarnings,
             checkOutDeviceFingerprint: deviceFingerprint || null,
@@ -904,6 +920,7 @@ export async function handleAttendanceScan(req: Request) {
           ...existingRecord,
           checkOutTime: now,
           status: finalStatus,
+          lateMinutes: resolvedLateMinutes,
           lateDeduction: earlyCalc.totalDeduction,
           netDailyEarnings: earlyCalc.netDailyEarnings,
           isEarlyCheckOut,

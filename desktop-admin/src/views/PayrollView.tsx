@@ -278,7 +278,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `airapay-payroll-${data.monthStr}.csv`;
+    a.download = `zulkan-payroll-${data.monthStr}.csv`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -305,7 +305,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
     try {
       const { downloadEmployeePayslipPdf } = await import("@/lib/payslipPdf");
       const filename = downloadEmployeePayslipPdf(item, {
-        organizationName: orgProfile?.name || "AiraPay",
+        organizationName: orgProfile?.name || "Zulkan",
         locationLabel: orgProfile?.locationLabel,
         periodLabel,
         monthStr: data.monthStr,
@@ -326,7 +326,7 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
     try {
       const { downloadAllPayslipsPdf } = await import("@/lib/payslipPdf");
       const filename = downloadAllPayslipsPdf(data.summaries, {
-        organizationName: orgProfile?.name || "AiraPay",
+        organizationName: orgProfile?.name || "Zulkan",
         locationLabel: orgProfile?.locationLabel,
         periodLabel,
         monthStr: data.monthStr,
@@ -900,10 +900,10 @@ export function PayrollView({ refreshSignal }: { refreshSignal: number }) {
                 </div>
                 <div>
                   <div className="text-[15px] font-bold tracking-tight text-[#1D1D1F]">
-                    {orgProfile?.displayName || orgProfile?.name || "AiraPay"}
+                    {orgProfile?.displayName || orgProfile?.name || "Zulkan"}
                   </div>
                   <div className="text-[11px] text-[#59595E]">
-                    {isId ? "Slip Gaji Resmi · AiraPay" : "Official Payslip · AiraPay"}
+                    {isId ? "Slip Gaji Resmi · Zulkan" : "Official Payslip · Zulkan"}
                   </div>
                 </div>
               </div>

@@ -6,9 +6,9 @@ export default function HomePage() {
       <header className="flex justify-between items-center py-4 border-b border-black/10 dark:border-white/15">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-lg bg-[#0062c4] text-white flex items-center justify-center font-bold text-sm">
-            A
+            Z
           </div>
-          <span className="text-sm font-semibold tracking-tight">AiraPay</span>
+          <span className="text-sm font-semibold tracking-tight">Zulkan</span>
         </div>
         <span className="text-xs text-[#59595e] dark:text-[#aeaeb2]">Unduhan Aplikasi</span>
       </header>
@@ -19,7 +19,7 @@ export default function HomePage() {
             Presensi Native &amp; Penggajian Harian
           </h1>
           <p className="text-sm sm:text-base text-[#59595e] dark:text-[#aeaeb2] leading-relaxed">
-            AiraPay dijalankan melalui aplikasi Admin Desktop (macOS &amp; Windows) dan aplikasi
+            Zulkan dijalankan melalui aplikasi Admin Desktop (macOS &amp; Windows) dan aplikasi
             Karyawan Android untuk presisi GNSS, verifikasi Wi-Fi BSSID, dan Passkey perangkat.
           </p>
         </div>
@@ -33,7 +33,7 @@ export default function HomePage() {
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <h2 className="text-base font-semibold">AiraPay Admin Desktop</h2>
+                <h2 className="text-base font-semibold">Zulkan Admin Desktop</h2>
                 <p className="text-xs sm:text-sm text-[#59595e] dark:text-[#aeaeb2] leading-relaxed max-w-md">
                   Kiosk QR dinamis, geofence satelit, manajemen shift, dan finalisasi payroll untuk macOS dan Windows.
                 </p>
@@ -52,7 +52,7 @@ export default function HomePage() {
           >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="space-y-1">
-                <h2 className="text-base font-semibold">AiraPay Employee (Android)</h2>
+                <h2 className="text-base font-semibold">Zulkan Employee (Android)</h2>
                 <p className="text-xs sm:text-sm text-[#59595e] dark:text-[#aeaeb2] leading-relaxed max-w-md">
                   Pemindaian QR cepat, GNSS presisi tinggi, verifikasi BSSID Wi-Fi native, dan riwayat gaji harian.
                 </p>
@@ -66,7 +66,7 @@ export default function HomePage() {
       </main>
 
       <footer className="py-4 border-t border-black/10 dark:border-white/15 flex flex-col sm:flex-row justify-between items-center text-xs text-[#59595e] dark:text-[#aeaeb2] gap-2">
-        <span>AiraPay</span>
+        <span>Zulkan</span>
         <span>macOS · Windows · Android</span>
       </footer>
     </div>

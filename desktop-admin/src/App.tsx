@@ -246,7 +246,7 @@ function WorkspaceRouter() {
     }
     setShowGuide(false);
     triggerActiveRefresh();
-    const label = tenantDisplay || officeSubtitle || "AiraPay";
+    const label = tenantDisplay || officeSubtitle || "Zulkan";
     showToast(
       locale === "id" ? "Selamat Datang di Owner Console" : "Welcome to Owner Console",
       "success",
@@ -329,7 +329,7 @@ function WorkspaceRouter() {
           aria-hidden="true"
           className="w-5 h-5 rounded-full border-2 border-line border-t-accent animate-spin"
         />
-        <span>{locale === "id" ? "Memuat sesi AiraPay Admin..." : "Loading AiraPay Admin session..."}</span>
+        <span>{locale === "id" ? "Memuat sesi Zulkan Admin..." : "Loading Zulkan Admin session..."}</span>
       </div>
     );
   }
@@ -428,6 +428,8 @@ function WorkspaceRouter() {
       <SettingsSheet
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
+        access={adminAccess}
+        onAccessChanged={triggerActiveRefresh}
         onOpenSetupGuide={() => {
           setSettingsOpen(false);
           setShowGuide(true);

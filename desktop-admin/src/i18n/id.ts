@@ -2,7 +2,7 @@ import type { TranslationKeys } from "./en";
 
 export const id: { [K in keyof TranslationKeys]: Record<string, unknown> } & TranslationKeys = {
   app: {
-    name: "AiraPay",
+    name: "Zulkan",
     subtitle: "Konsol Pemilik",
     connected: "Terhubung",
     previewMode: "Mode Pratinjau",
@@ -45,7 +45,7 @@ export const id: { [K in keyof TranslationKeys]: Record<string, unknown> } & Tra
     preferences: "Preferensi",
   },
   auth: {
-    title: "Masuk ke AiraPay",
+    title: "Masuk ke Zulkan",
     subtitle: "Masuk dengan akun Google Pemilik atau kredensial admin lokal.",
     continueGoogle: "Lanjutkan dengan Google",
     waitingBrowser: "Menunggu proses masuk Google di peramban...",
@@ -227,11 +227,11 @@ export const id: { [K in keyof TranslationKeys]: Record<string, unknown> } & Tra
     autoInstall: "Pasang pembaruan secara otomatis",
     checkButton: "Periksa Pembaruan",
     checking: "Memeriksa pembaruan...",
-    upToDate: "AiraPay Admin sudah versi terbaru.",
+    upToDate: "Zulkan Admin sudah versi terbaru.",
     availableTitle: "Pembaruan Tersedia",
     downloading: "Mengunduh dan memasang pembaruan...",
     readyTitle: "Pembaruan Siap",
-    readyDesc: "Mulai ulang AiraPay Admin untuk menyelesaikan pemasangan versi baru.",
+    readyDesc: "Mulai ulang Zulkan Admin untuk menyelesaikan pemasangan versi baru.",
     installNow: "Pasang Pembaruan",
     restartNow: "Mulai Ulang Sekarang",
   },
@@ -240,7 +240,7 @@ export const id: { [K in keyof TranslationKeys]: Record<string, unknown> } & Tra
     back: "Kembali",
     next: "Lanjut",
     replayIntro: "Lihat Pengantar",
-    slide1Badge: "Selamat Datang di AiraPay",
+    slide1Badge: "Selamat Datang di Zulkan",
     slide1Title: "Absensi Anti-Titip & Penggajian Otomatis",
     slide1Desc: "Kelola presensi QR terverifikasi, kunci lokasi toko, dan penggajian bulanan dalam satu konsol desktop.",
     slide1Pill1: "Kiosk QR Dinamis",

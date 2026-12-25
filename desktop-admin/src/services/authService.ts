@@ -35,6 +35,14 @@ export class AuthService {
   logout(): Promise<void> {
     return this.transport.logout();
   }
+
+  setPassword(newPassword: string): Promise<{ success: boolean; message?: string }> {
+    return this.transport.request({
+      method: "POST",
+      path: "/api/owner/password",
+      body: { newPassword },
+    });
+  }
 }
 
 export const authService = new AuthService();

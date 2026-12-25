@@ -91,7 +91,7 @@ function drawFooter(
   doc.setFontSize(7.5);
   doc.setTextColor(142, 142, 147);
   doc.text(
-    `${refId}  -  ${isId ? "Dicetak otomatis via AiraPay Admin" : "Generated via AiraPay Admin"} (${generatedAt})`,
+    `${refId}  -  ${isId ? "Dicetak otomatis via Zulkan Admin" : "Generated via Zulkan Admin"} (${generatedAt})`,
     margin,
     286
   );
@@ -105,7 +105,7 @@ function renderPayslipPage(doc: jsPDF, item: PayrollSummaryItem, meta: PayslipMe
   const contentW = pageW - margin * 2;
   const maxBodyY = 266;
 
-  const orgName = sanitizePdfText(meta.organizationName, "AiraPay Workspace");
+  const orgName = sanitizePdfText(meta.organizationName, "Zulkan Workspace");
   const locLabel = sanitizePdfText(meta.locationLabel);
   const displayOrg = locLabel ? `${orgName} - ${locLabel}` : orgName;
   const safeEmpName = sanitizePdfText(item.fullName, "Karyawan");
@@ -130,7 +130,7 @@ function renderPayslipPage(doc: jsPDF, item: PayrollSummaryItem, meta: PayslipMe
   doc.setFillColor(0, 113, 227);
   doc.rect(0, 0, pageW, 4, "F");
 
-  // Header: Vector AiraPay Mark + Organization Name (clamped to left 104mm so it never collides with Slip Title)
+  // Header: Vector Zulkan Mark + Organization Name (clamped to left 104mm so it never collides with Slip Title)
   drawAiraPayVectorMark(doc, margin, 14, 13);
 
   doc.setFont("helvetica", "bold");
@@ -142,7 +142,7 @@ function renderPayslipPage(doc: jsPDF, item: PayrollSummaryItem, meta: PayslipMe
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
   doc.setTextColor(110, 110, 115);
-  doc.text("Powered by AiraPay Payroll & Attendance", margin + 17, orgLines.length > 1 ? 28.5 : 24.5);
+  doc.text("Powered by Zulkan Payroll & Attendance", margin + 17, orgLines.length > 1 ? 28.5 : 24.5);
 
   // Right Header: Slip Title & Status Pill
   doc.setFont("helvetica", "bold");

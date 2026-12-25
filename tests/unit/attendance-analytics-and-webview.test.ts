@@ -124,4 +124,69 @@ describe("attendance analytics engine (src/lib/attendance-analytics.ts)", () => 
     expect(result.kpi.totalAbsent).toBe(0);
     expect(Number.isNaN(result.kpi.attendanceRatePercentage)).toBe(false);
   });
+
+  it("excludes REJECTED and EXCEPTION records from presence, late minutes, and wages", () => {
+    const targetDates = getDateRangeList("7d", refDateStr);
+    const employees: AttendanceAnalyticsEmployee[] = [
+      {
+        id: "emp_1",
+        fullName: "Siti Rahma",
+        employeeId: "EMP-002",
+        dailySalary: 150_000,
+        joinedAt: "2026-01-01",
+        shift: { id: "s1", name: "Shift Pagi", applicableDays: "1,2,3,4,5" },
+      },
+    ];
+    const records: AttendanceAnalyticsRecord[] = [
+      {
+        id: "r_ok",
+        employeeId: "emp_1",
+        shiftDate: "2026-11-03",
+        checkInTime: "2026-11-03T01:00:00.000Z",
+        checkOutTime: "2026-11-03T10:00:00.000Z",
+        status: "COMPLETED",
+        lateMinutes: 0,
+        lateDeduction: 0,
+        netDailyEarnings: 150_000,
+      },
+      {
+        id: "r_rejected",
+        employeeId: "emp_1",
+        shiftDate: "2026-11-04",
+        checkInTime: "2026-11-04T01:30:00.000Z",
+        checkOutTime: null,
+        status: "REJECTED",
+        lateMinutes: 30,
+        lateDeduction: 15_000,
+        netDailyEarnings: 0,
+      },
+      {
+        id: "r_exc",
+        employeeId: "emp_1",
+        shiftDate: "2026-11-05",
+        checkInTime: "2026-11-05T01:20:00.000Z",
+        checkOutTime: null,
+        status: "EXCEPTION",
+        lateMinutes: 20,
+        lateDeduction: 10_000,
+        netDailyEarnings: 0,
+      },
+    ];
+
+    const result = computeAttendanceAnalytics({
+      range: "7d",
+      employees,
+      attendanceRecords: records,
+      targetDates,
+    });
+
+    expect(result.kpi.totalPresent).toBe(1);
+    expect(result.kpi.totalPresentOnTime).toBe(1);
+    expect(result.kpi.totalPresentLate).toBe(0);
+    expect(result.kpi.totalLateMinutes).toBe(0);
+    expect(result.kpi.totalAccumulatedWages).toBe(150_000);
+    expect(result.employeeRoster[0].presentCount).toBe(1);
+    expect(result.employeeRoster[0].lateCount).toBe(0);
+    expect(result.employeeRoster[0].totalLateMinutes).toBe(0);
+  });
 });

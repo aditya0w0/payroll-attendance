@@ -152,7 +152,7 @@ export async function POST(req: NextRequest) {
     if (branchId === undefined && branches.length > 1) {
       return NextResponse.json({
         status: "SELECT_BRANCH",
-        organizationName: org?.name || "AiraPay",
+        organizationName: org?.name || "Zulkan",
         userName: user.employeeProfile?.fullName || user.username,
         allowAllBranches: access.branchIds === null,
         branches,
@@ -227,13 +227,13 @@ export async function POST(req: NextRequest) {
       reason: "Owner/Admin paired standalone QR Kiosk display via direct account login",
     });
 
-    const orgLabel = org?.locationLabel || org?.name || "AiraPay";
+    const orgLabel = org?.locationLabel || org?.name || "Zulkan";
     const workspaceLabel = finalBranchName ? `${orgLabel} · ${finalBranchName}` : orgLabel;
 
     return NextResponse.json({
       status: "PAIRED",
       token: plainToken,
-      organizationName: org?.name || "AiraPay",
+      organizationName: org?.name || "Zulkan",
       workspaceLabel,
       display: {
         id: created.id,

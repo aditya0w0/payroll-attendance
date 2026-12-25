@@ -195,12 +195,23 @@ export function OnboardingWizardView({ onComplete }: OnboardingWizardViewProps) 
       try {
         const safeRatePerMinute = Math.max(1, Math.round(ratePerMinute || 500));
         if (defaultPolicy) {
-          const preservedMode = defaultPolicy.mode === "PER_HOUR" ? "PER_HOUR" : "PER_MINUTE";
+          const preservedMode =
+            defaultPolicy.mode === "PER_HOUR"
+              ? "PER_HOUR"
+              : defaultPolicy.mode === "PROPORTIONAL_HOURLY"
+                ? "PROPORTIONAL_HOURLY"
+                : "PER_MINUTE";
+          const nextRate =
+            preservedMode === "PER_HOUR"
+              ? safeRatePerMinute * 60
+              : preservedMode === "PROPORTIONAL_HOURLY"
+                ? defaultPolicy.rate
+                : safeRatePerMinute;
           await shiftPolicyService.updatePolicy({
             id: defaultPolicy.id,
             name: defaultPolicy.name,
             mode: preservedMode,
-            rate: preservedMode === "PER_HOUR" ? safeRatePerMinute * 60 : safeRatePerMinute,
+            rate: nextRate,
             hourlyRounding: defaultPolicy.hourlyRounding,
             gracePeriodMinutes: graceMinutes,
             maxDeductionPercent: defaultPolicy.maxDeductionPercent,

@@ -301,10 +301,10 @@ export function KioskDisplayClient() {
             <div className="w-12 h-12 rounded-2xl bg-[#0071e3] mx-auto flex items-center justify-center font-bold text-lg shadow-lg">
               QR
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">AiraPay QR Kiosk</h1>
+            <h1 className="text-2xl font-bold tracking-tight">Zulkan QR Kiosk</h1>
             <p className="text-sm text-white/65 leading-relaxed">
               Layar tampilan QR khusus tablet, monitor, atau TV kantor. Tempel Token Display atau link dari menu{" "}
-              <strong className="text-white">Terminal QR</strong> di AiraPay Admin.
+              <strong className="text-white">Terminal QR</strong> di Zulkan Admin.
             </p>
           </div>
 
@@ -372,7 +372,7 @@ export function KioskDisplayClient() {
             // eslint-disable-next-line @next/next/no-img-element
             <img
               src={qrDataUrl}
-              alt="Live AiraPay Attendance QR"
+              alt="Live Zulkan Attendance QR"
               className="w-full h-full object-contain rounded-xl"
               draggable={false}
             />
@@ -409,7 +409,7 @@ export function KioskDisplayClient() {
         <div className="flex flex-col items-center lg:items-start text-center lg:text-left gap-5 max-w-sm">
           <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0071e3]/20 border border-[#0071e3]/40 text-[#5ac8fa] text-sm font-semibold">
             <span className="w-2 h-2 rounded-full bg-[#30d158] animate-pulse" />
-            <span>{challenge?.workspaceLabel || "AiraPay QR Kiosk"}</span>
+            <span>{challenge?.workspaceLabel || "Zulkan QR Kiosk"}</span>
           </div>
 
           <div className="space-y-1.5">
@@ -417,7 +417,7 @@ export function KioskDisplayClient() {
               Pindai untuk Presensi
             </h1>
             <p className="text-sm sm:text-base text-white/65">
-              Buka aplikasi <strong className="text-white">AiraPay Employee</strong> lalu arahkan kamera ke kode QR ini.
+              Buka aplikasi <strong className="text-white">Zulkan Employee</strong> lalu arahkan kamera ke kode QR ini.
             </p>
           </div>
 

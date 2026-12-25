@@ -29,7 +29,7 @@ class AiraPayKioskApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'AiraPay QR Kiosk',
+      title: 'Zulkan QR Kiosk',
       debugShowCheckedModeBanner: false,
       theme: ThemeData.dark(useMaterial3: true).copyWith(
         scaffoldBackgroundColor: const Color(0xFF0A0A0C),
@@ -265,7 +265,7 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
           setState(() {
             _pendingBranches = rawBranches;
             _allowAllBranches = body['allowAllBranches'] == true;
-            _pendingOrgName = body['organizationName']?.toString() ?? 'AiraPay';
+            _pendingOrgName = body['organizationName']?.toString() ?? 'Zulkan';
           });
         }
         return;
@@ -465,7 +465,7 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: const Text(
-                  'Arahkan kamera ke QR Pairing Display di AiraPay Admin Desktop → Terminal QR.',
+                  'Arahkan kamera ke QR Pairing Display di Zulkan Admin Desktop → Terminal QR.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, color: Colors.white),
                 ),
@@ -508,7 +508,7 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
                         ),
                         const SizedBox(height: 16),
                         const Text(
-                          'AiraPay QR Kiosk',
+                          'Zulkan QR Kiosk',
                           textAlign: TextAlign.center,
                           style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
                         ),
@@ -749,7 +749,7 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
   int _totalTtl = 15;
   int _secondsLeft = 15;
   Duration _clockOffset = Duration.zero;
-  String _workspaceLabel = 'AiraPay QR Kiosk';
+  String _workspaceLabel = 'Zulkan QR Kiosk';
   String _displayLabel = '';
   String _timezone = 'Asia/Jakarta';
   String _clockText = '--:--:--';
@@ -1041,7 +1041,7 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            'Buka AiraPay Employee di HP Anda lalu arahkan kamera ke kode QR di layar ini.',
+            'Buka Zulkan Employee di HP Anda lalu arahkan kamera ke kode QR di layar ini.',
             textAlign: isLandscape ? TextAlign.left : TextAlign.center,
             style: TextStyle(
               fontSize: size.shortestSide >= 600 ? 17 : 14,

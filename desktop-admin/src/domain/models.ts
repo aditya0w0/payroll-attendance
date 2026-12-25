@@ -49,11 +49,30 @@ export function isAttendanceRejected(rec: Pick<AttendanceRecordItem, "status" | 
   return false;
 }
 
-export function isAttendancePendingApproval(
+export function isAttendanceLatePendingReview(
   rec: Pick<
     AttendanceRecordItem,
-    "status" | "checkOutTime" | "shiftDate" | "isEarlyCheckOut" | "earlyCheckOutApproved" | "manualCorrectionNote"
-  >,
+    "status" | "lateMinutes" | "lateDeductionWaived" | "lateReviewDismissed" | "manualCorrectionNote"
+  >
+): boolean {
+  if (isAttendanceRejected(rec)) return false;
+  if (rec.lateDeductionWaived || rec.lateReviewDismissed) return false;
+  return (rec.lateMinutes ?? 0) > 0;
+}
+
+export function isAttendancePendingApproval(
+  rec: Partial<
+    Pick<
+      AttendanceRecordItem,
+      | "lateMinutes"
+      | "lateDeductionWaived"
+      | "lateReviewDismissed"
+    >
+  > &
+    Pick<
+      AttendanceRecordItem,
+      "status" | "checkOutTime" | "shiftDate" | "isEarlyCheckOut" | "earlyCheckOutApproved" | "manualCorrectionNote"
+    >,
   todayDate: string
 ): boolean {
   if (isAttendanceRejected(rec)) return false;
@@ -63,6 +82,13 @@ export function isAttendancePendingApproval(
     if (rec.manualCorrectionNote && /rejected|ditolak/i.test(rec.manualCorrectionNote)) {
       return false;
     }
+    return true;
+  }
+  if (
+    !rec.lateDeductionWaived &&
+    !rec.lateReviewDismissed &&
+    (rec.lateMinutes ?? 0) > 0
+  ) {
     return true;
   }
   return false;
@@ -210,6 +236,8 @@ export interface AttendanceRecordItem {
   earlyCheckOutMinutes?: number;
   earlyCheckOutReason?: string | null;
   earlyCheckOutApproved?: boolean;
+  lateDeductionWaived?: boolean;
+  lateReviewDismissed?: boolean;
   manualCorrectionNote?: string | null;
   employee: {
     fullName: string;

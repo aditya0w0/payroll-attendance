@@ -712,7 +712,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
               ),
               const SizedBox(height: 6),
               const Text(
-                'Aktifkan izin kamera agar AiraPay dapat memindai kode QR presensi di layar Kiosk.',
+                'Aktifkan izin kamera agar Zulkan dapat memindai kode QR presensi di layar Kiosk.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 13),
               ),

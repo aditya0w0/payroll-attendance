@@ -246,7 +246,7 @@ export function computeAttendanceAnalytics(params: {
     let dayLate = 0;
 
     for (const rec of dayRecords) {
-      if (rec.status === "EXCEPTION") continue;
+      if (rec.status === "EXCEPTION" || rec.status === "REJECTED") continue;
       if (rec.lateMinutes > 0) {
         dayLate++;
         totalPresentLate++;
@@ -299,7 +299,7 @@ export function computeAttendanceAnalytics(params: {
 
     const formattedRecords = empRecords
       .map((r) => {
-        if (r.status !== "EXCEPTION") {
+        if (r.status !== "EXCEPTION" && r.status !== "REJECTED") {
           if (r.lateMinutes > 0) {
             empLate++;
           } else {

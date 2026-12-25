@@ -1,5 +1,6 @@
 import crypto from "crypto";
 import { prisma } from "./db";
+import { ensureDefaultBranch } from "./branches";
 
 function slugifyOrgName(input: string): string {
   const base = input
@@ -87,6 +88,11 @@ export async function ensureOwnerOrganization(userId: string, displayName?: stri
       data: { organizationId: createdOrg.id },
     });
 
+    const defaultBranch =
+      typeof (tx as any).branch?.findFirst === "function"
+        ? await ensureDefaultBranch(tx, createdOrg.id, "Kantor Utama")
+        : null;
+
     const defaultPolicy = await tx.deductionPolicy.create({
       data: {
         organizationId: createdOrg.id,
@@ -115,6 +121,7 @@ export async function ensureOwnerOrganization(userId: string, displayName?: stri
     await tx.officeConfig.create({
       data: {
         organizationId: createdOrg.id,
+        ...(defaultBranch ? { branchId: defaultBranch.id } : {}),
         officeName: orgName,
         latitude: 0,
         longitude: 0,
@@ -159,12 +166,17 @@ export async function provisionGoogleOwnerInTx(
       organizationId: org.id,
       email,
       username,
-      passwordHash: "$2a$10$auth0.google.only.placeholder.hash.0000000000000000000",
+      passwordHash: "$2a$10$auth0.google.only.placeholder.hash.000000000000000000",
       role: "OWNER",
       status: "ACTIVE",
     },
     include: { employeeProfile: true },
   });
+
+  const defaultBranch =
+    typeof (tx as any).branch?.findFirst === "function"
+      ? await ensureDefaultBranch(tx, org.id, "Kantor Utama")
+      : null;
 
   const defaultPolicy = await tx.deductionPolicy.create({
     data: {
@@ -194,6 +206,7 @@ export async function provisionGoogleOwnerInTx(
   await tx.officeConfig.create({
     data: {
       organizationId: org.id,
+      ...(defaultBranch ? { branchId: defaultBranch.id } : {}),
       officeName: orgName,
       latitude: 0,
       longitude: 0,

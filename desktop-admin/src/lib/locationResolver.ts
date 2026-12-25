@@ -259,6 +259,12 @@ function parseDmsCoordinates(input: string): { latitude: number; longitude: numb
   return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
 }
 
+export function isGoogleMapsUrl(input: string): boolean {
+  return /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.page|maps\.google\.[a-z.]+|(?:www\.)?google\.[a-z.]+\/maps)/i.test(
+    input.trim()
+  );
+}
+
 export function parseDirectCoordinates(
   input: string
 ): { latitude: number; longitude: number } | null {
@@ -267,9 +273,10 @@ export function parseDirectCoordinates(
   // 1. Google Maps exact pin (!3dLAT!4dLNG) takes precedence over camera viewport (@LAT,LNG)
   const match =
     trimmed.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/) ||
+    trimmed.match(/%213d(-?\d{1,2}\.\d+)%214d(-?\d{1,3}\.\d+)/i) ||
     trimmed.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    trimmed.match(/[?&](?:q|ll|query|center)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    trimmed.match(/\/place\/(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
+    trimmed.match(/[?&](?:q|ll|query|center)=(?:loc:)?(-?\d{1,2}\.\d+)[,+\s]+(-?\d{1,3}\.\d+)/i) ||
+    trimmed.match(/\/(?:place|search)\/(-?\d{1,2}\.\d+),\s*\+?(-?\d{1,3}\.\d+)/) ||
     trimmed.match(/^\(?\s*(-?\d{1,2}\.\d+)\s*,\s*(-?\d{1,3}\.\d+)\s*\)?$/) ||
     trimmed.match(/^\(?\s*(-?\d{1,2}\.\d+)\s+(-?\d{1,3}\.\d+)\s*\)?$/);
 
@@ -298,6 +305,7 @@ export function parseDirectCoordinates(
 /**
  * Resolves a Search & Lock query supporting:
  * - Direct coordinates, DMS, Google Maps URLs, and Full Plus Codes
+ * - Short Google Maps links (maps.app.goo.gl, goo.gl/maps, g.page) via server-side redirect resolver
  * - Short Google Plus Codes + locality (e.g. `3MC5+X7 Kertijayan, Pekalongan Regency, Central Java`)
  * - Standard street/landmark geocoding with English-Indonesian fallback normalization
  */
@@ -324,6 +332,25 @@ export async function resolveSearchLocation(params: {
       zoom: 18,
       noticeText: `Koordinat dikunci tepat: ${direct.latitude}, ${direct.longitude}`,
     };
+  }
+
+  // Pass pasted URLs (such as maps.app.goo.gl short links) directly to /api/geo/geocode without comma splitting
+  if (/https?:\/\//i.test(q)) {
+    const hits = await params.searchPlaces(q).catch(() => []);
+    if (hits.length > 0) {
+      const best = hits[0];
+      const coords = {
+        latitude: Number(best.latitude.toFixed(6)),
+        longitude: Number(best.longitude.toFixed(6)),
+      };
+      return {
+        coords,
+        label: best.displayName || `${coords.latitude}, ${coords.longitude}`,
+        zoom: 18,
+        noticeText: `Link Google Maps berhasil diekstrak: ${coords.latitude}, ${coords.longitude}`,
+      };
+    }
+    return null;
   }
 
   const plus = parsePlusCodeQuery(q);
@@ -512,7 +539,7 @@ export async function resolveDesktopLocationFix(params: {
 
   const settingsHint = isWindows
     ? "Aktifkan Windows Settings → Privacy & security → Location → 'Let desktop apps access your location' (dan nyalakan Wi-Fi agar triangulasi presisi)"
-    : "Aktifkan System Settings → Privacy & Security → Location Services untuk AiraPay Admin (dan pastikan Wi-Fi menyala)";
+    : "Aktifkan System Settings → Privacy & Security → Location Services untuk Zulkan Admin (dan pastikan Wi-Fi menyala)";
 
   return {
     action: "pan_only",

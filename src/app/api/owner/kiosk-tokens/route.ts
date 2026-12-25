@@ -77,6 +77,11 @@ export async function POST(req: NextRequest) {
       if (!validBranch) {
         return NextResponse.json({ error: "Cabang tidak ditemukan." }, { status: 404 });
       }
+    } else if (auth.access.branchIds !== null) {
+      return NextResponse.json(
+        { error: "Pilih cabang yang berada dalam wewenang Anda." },
+        { status: 403 }
+      );
     }
 
     const { plainToken, tokenHash, codePrefix } = generateKioskDisplayToken();
@@ -158,6 +163,11 @@ export async function DELETE(req: NextRequest) {
   if (existing.branchId) {
     const bc = requireBranchAccess(auth.access, existing.branchId);
     if (!bc.ok) return bc.response;
+  } else if (auth.access.branchIds !== null) {
+    return NextResponse.json(
+      { error: "Anda tidak memiliki izin mencabut token display seluruh organisasi." },
+      { status: 403 }
+    );
   }
 
   await prisma.kioskDisplayToken.update({

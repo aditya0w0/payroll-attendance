@@ -67,7 +67,7 @@ impl ApiTransport for ReqwestApiTransport {
                 .join(&normalized_path)
                 .map_err(|e| AppError::Config(format!("Invalid request path: {e}")))?;
             if resolved_url.origin() != parsed_base.origin() {
-                return Err(AppError::Auth("Blocked cross-origin API request.".into()));
+                return Err(AppError::Config("Blocked cross-origin API request.".into()));
             }
             let url = resolved_url.to_string();
 

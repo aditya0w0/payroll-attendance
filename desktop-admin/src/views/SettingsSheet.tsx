@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpen, Check, Copy, Loader2, LogOut } from "lucide-react";
-import type { OrganizationInfo } from "@/domain/models";
-import { organizationService } from "@/services";
+import { BookOpen, Check, Copy, KeyRound, Loader2, Lock, LogOut } from "lucide-react";
+import type { AdminAccessInfo, OrganizationInfo } from "@/domain/models";
+import { authService, organizationService, partnerLicenseService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { useAuth } from "@/state/AuthContext";
 import { usePreferences } from "@/state/PreferencesContext";
@@ -17,11 +17,15 @@ export function SettingsSheet({
   onClose,
   onOpenSetupGuide,
   onOrganizationUpdated,
+  access,
+  onAccessChanged,
 }: {
   open: boolean;
   onClose: () => void;
   onOpenSetupGuide?: () => void;
   onOrganizationUpdated?: (org: OrganizationInfo) => void;
+  access?: AdminAccessInfo | null;
+  onAccessChanged?: () => void;
 }) {
   const { user, logout } = useAuth();
   const { appearance, setAppearance, locale, setLocale, t } = usePreferences();
@@ -33,6 +37,10 @@ export function SettingsSheet({
   const [locationLabel, setLocationLabel] = useState("");
   const [savingTenant, setSavingTenant] = useState(false);
   const [savedTenant, setSavedTenant] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [licenseUpgradeKey, setLicenseUpgradeKey] = useState("");
+  const [activatingUpgrade, setActivatingUpgrade] = useState(false);
 
   const {
     status: updateStatus,
@@ -51,6 +59,8 @@ export function SettingsSheet({
   useEffect(() => {
     if (!open) return;
     setSavedTenant(false);
+    setNewPassword("");
+    setLicenseUpgradeKey("");
     organizationService
       .get()
       .then((info) => {
@@ -90,6 +100,59 @@ export function SettingsSheet({
     } finally {
       savingTenantRef.current = false;
       setSavingTenant(false);
+    }
+  };
+
+  const handleSetPassword = async () => {
+    const clean = newPassword.trim();
+    if (clean.length < 8) {
+      showToast(
+        isId ? "Password minimal 8 karakter." : "Password must be at least 8 characters.",
+        "error"
+      );
+      return;
+    }
+    setSavingPassword(true);
+    try {
+      await authService.setPassword(clean);
+      setNewPassword("");
+      showToast(
+        isId
+          ? "Password Kiosk & Admin berhasil disimpan."
+          : "Kiosk & Admin password saved.",
+        "success"
+      );
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setSavingPassword(false);
+    }
+  };
+
+  const handleActivateUpgradeKey = async () => {
+    const clean = licenseUpgradeKey.trim().toUpperCase();
+    if (clean.length < 8) {
+      showToast(
+        isId ? "Masukkan kode lisensi yang valid." : "Enter a valid license key.",
+        "error"
+      );
+      return;
+    }
+    setActivatingUpgrade(true);
+    try {
+      await partnerLicenseService.activate(clean);
+      setLicenseUpgradeKey("");
+      showToast(
+        isId
+          ? "Lisensi handover / reseller berhasil diaktifkan."
+          : "Handover / reseller license activated.",
+        "success"
+      );
+      onAccessChanged?.();
+    } catch (err) {
+      showToast(DomainError.fromUnknown(err).message, "error");
+    } finally {
+      setActivatingUpgrade(false);
     }
   };
 
@@ -214,6 +277,87 @@ export function SettingsSheet({
                   <Copy className="w-3.5 h-3.5" />
                   <span>{isId ? "Salin" : "Copy"}</span>
                 </Button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Account Security & Handover / License Upgrade */}
+        <div className="space-y-2">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-subtle">
+            {isId ? "Keamanan Kiosk & Lisensi" : "Kiosk Security & License"}
+          </div>
+          <div className="rounded-xl border border-line divide-y divide-separator overflow-hidden">
+            <div className="px-4 py-3 space-y-2">
+              <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isId ? "Password Kiosk & Admin" : "Kiosk & Admin Password"}</span>
+              </div>
+              <p className="text-[11px] text-muted">
+                {isId
+                  ? "Atur password agar akun Google tetap dapat login langsung atau membuka kunci Kiosk."
+                  : "Set a password so Google-only accounts can sign in directly or unpair Kiosk displays."}
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  className="hig-input flex-1"
+                  value={newPassword}
+                  onChange={(e) => setNewPassword(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleSetPassword();
+                    }
+                  }}
+                  placeholder={isId ? "Password baru (min. 8 karakter)" : "New password (min. 8 chars)"}
+                />
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={savingPassword}
+                  disabled={newPassword.trim().length < 8}
+                  onClick={() => void handleSetPassword()}
+                >
+                  {isId ? "Simpan" : "Save"}
+                </Button>
+              </div>
+            </div>
+
+            {access?.isOwner && !access?.isPlatformOwner && (
+              <div className="px-4 py-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-[12px] font-medium text-muted">
+                  <KeyRound className="w-3.5 h-3.5" />
+                  <span>{isId ? "Aktifkan Key Handover / Reseller" : "Activate Handover / Reseller Key"}</span>
+                </div>
+                <p className="text-[11px] text-muted">
+                  {isId
+                    ? "Punya kode Master Owner (AIRA-...) atau Reseller (PART-...)? Masukkan di sini untuk meng-upgrade workspace."
+                    : "Have a Master Owner (AIRA-...) or Reseller (PART-...) key? Enter it here to upgrade this workspace."}
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    className="hig-input flex-1 font-mono uppercase"
+                    value={licenseUpgradeKey}
+                    onChange={(e) => setLicenseUpgradeKey(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleActivateUpgradeKey();
+                      }
+                    }}
+                    placeholder="AIRA-XXXX-XXXX-XXXX"
+                  />
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    loading={activatingUpgrade}
+                    disabled={licenseUpgradeKey.trim().length < 8}
+                    onClick={() => void handleActivateUpgradeKey()}
+                  >
+                    {isId ? "Aktifkan" : "Activate"}
+                  </Button>
+                </div>
               </div>
             )}
           </div>

@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "AiraPay: Presensi Native & Penggajian Harian",
+  title: "Zulkan: Presensi Native & Penggajian Harian",
   description:
-    "Pusat distribusi aplikasi native AiraPay Admin Desktop (macOS/Windows) dan AiraPay Employee (Android).",
+    "Pusat distribusi aplikasi native Zulkan Admin Desktop (macOS/Windows) dan Zulkan Employee (Android).",
   icons: {
     icon: [
       { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },

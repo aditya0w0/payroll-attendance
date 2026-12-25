@@ -11,8 +11,20 @@ const correctionSchema = z.object({
   checkOutTime: z.string().optional(),
   status: z.enum(["CHECKED_IN", "COMPLETED", "LATE_COMPLETED", "EXCEPTION", "REJECTED"]).optional(),
   earlyCheckOutApproved: z.boolean().optional(),
+  waiveLateDeduction: z.boolean().optional(),
+  lateReviewDismissed: z.boolean().optional(),
   correctionReason: z.string().min(5, "Mandatory correction reason of at least 5 characters is required"),
 });
+
+function parsePolicySnapshot(raw: string | null | undefined): Record<string, any> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
 
 export const dynamic = "force-dynamic";
 
@@ -48,7 +60,7 @@ export async function GET(req: NextRequest) {
     ];
   }
 
-  const records = await prisma.attendanceRecord.findMany({
+  const rawRecords = await prisma.attendanceRecord.findMany({
     relationLoadStrategy: "join",
     where,
     select: {
@@ -63,6 +75,7 @@ export async function GET(req: NextRequest) {
       status: true,
       lateMinutes: true,
       dailySalarySnapshot: true,
+      deductionPolicySnapshot: true,
       lateDeduction: true,
       netDailyEarnings: true,
       checkInLatitude: true,
@@ -98,6 +111,15 @@ export async function GET(req: NextRequest) {
     take: 100,
   });
 
+  const records = rawRecords.map(({ deductionPolicySnapshot, ...rest }) => {
+    const snap = parsePolicySnapshot(deductionPolicySnapshot);
+    return {
+      ...rest,
+      lateDeductionWaived: Boolean(snap.lateDeductionWaived),
+      lateReviewDismissed: Boolean(snap.lateReviewDismissed),
+    };
+  });
+
   return NextResponse.json({ records });
 }
 
@@ -122,7 +144,16 @@ export async function PATCH(req: NextRequest) {
       return NextResponse.json({ error: "Validation error", details: result.error.flatten() }, { status: 400 });
     }
 
-    const { recordId, checkInTime, checkOutTime, status, earlyCheckOutApproved, correctionReason } = result.data;
+    const {
+      recordId,
+      checkInTime,
+      checkOutTime,
+      status,
+      earlyCheckOutApproved,
+      waiveLateDeduction,
+      lateReviewDismissed,
+      correctionReason,
+    } = result.data;
 
     const orgId = access.organizationId;
 
@@ -171,14 +202,35 @@ export async function PATCH(req: NextRequest) {
       );
     }
 
-    const policyConfig = JSON.parse(existing.deductionPolicySnapshot);
-    const lateCalc = calculateLateDeduction(
+    const policyConfig = parsePolicySnapshot(existing.deductionPolicySnapshot);
+    const resolvedLateWaived =
+      waiveLateDeduction !== undefined
+        ? waiveLateDeduction
+        : Boolean(policyConfig.lateDeductionWaived);
+    const resolvedLateDismissed =
+      lateReviewDismissed !== undefined
+        ? lateReviewDismissed
+        : resolvedLateWaived
+          ? true
+          : Boolean(policyConfig.lateReviewDismissed);
+
+    const rawLateCalc = calculateLateDeduction(
       newCheckIn,
       existing.scheduledStartTime,
       existing.dailySalarySnapshot,
-      policyConfig,
+      policyConfig as any,
       existing.shift.gracePeriodMinutes
     );
+
+    const effectiveLateCalc = resolvedLateWaived
+      ? {
+          ...rawLateCalc,
+          isLate: false,
+          lateMinutes: 0,
+          lateDeduction: 0,
+          netDailyEarnings: existing.dailySalarySnapshot,
+        }
+      : rawLateCalc;
 
     const recalculatedEarly = newCheckOut
       ? newCheckOut.getTime() < existing.scheduledEndTime.getTime()
@@ -190,8 +242,13 @@ export async function PATCH(req: NextRequest) {
         ? 0
         : existing.earlyCheckOutMinutes;
 
-    const finalStatus =
-      resolvedStatus || (lateCalc.isLate ? "LATE_COMPLETED" : "COMPLETED");
+    let finalStatus =
+      resolvedStatus || (effectiveLateCalc.isLate ? "LATE_COMPLETED" : "COMPLETED");
+    if (resolvedLateWaived && finalStatus === "LATE_COMPLETED" && newCheckOut) {
+      finalStatus = "COMPLETED";
+    } else if (!resolvedLateWaived && waiveLateDeduction === false && finalStatus === "COMPLETED" && effectiveLateCalc.isLate && newCheckOut) {
+      finalStatus = "LATE_COMPLETED";
+    }
 
     const previousValues = {
       checkInTime: existing.checkInTime,
@@ -201,6 +258,7 @@ export async function PATCH(req: NextRequest) {
       lateDeduction: existing.lateDeduction,
       netDailyEarnings: existing.netDailyEarnings,
       earlyCheckOutApproved: existing.earlyCheckOutApproved,
+      lateDeductionWaived: Boolean(policyConfig.lateDeductionWaived),
     };
 
     const resolvedEarlyApproved =
@@ -211,17 +269,32 @@ export async function PATCH(req: NextRequest) {
         ? calculateEarlyCheckOutDeduction(
             recalculatedEarlyMinutes,
             existing.dailySalarySnapshot,
-            lateCalc.lateDeduction,
-            policyConfig
+            effectiveLateCalc.lateDeduction,
+            policyConfig as any
           )
         : {
-            totalDeduction: lateCalc.lateDeduction,
-            netDailyEarnings: lateCalc.netDailyEarnings,
+            totalDeduction: effectiveLateCalc.lateDeduction,
+            netDailyEarnings: effectiveLateCalc.netDailyEarnings,
           };
 
     const isRejected = finalStatus === "REJECTED";
-    const resolvedDeduction = isRejected ? existing.dailySalarySnapshot : earlyCalc.totalDeduction;
-    const resolvedNetEarnings = isRejected ? 0 : earlyCalc.netDailyEarnings;
+    const isStillCheckedIn = finalStatus === "CHECKED_IN" && !newCheckOut;
+    const resolvedDeduction = isRejected
+      ? existing.dailySalarySnapshot
+      : isStillCheckedIn
+        ? 0
+        : earlyCalc.totalDeduction;
+    const resolvedNetEarnings = isRejected
+      ? 0
+      : isStillCheckedIn
+        ? 0
+        : earlyCalc.netDailyEarnings;
+
+    const updatedPolicySnapshot = JSON.stringify({
+      ...policyConfig,
+      lateDeductionWaived: resolvedLateWaived,
+      lateReviewDismissed: resolvedLateDismissed,
+    });
 
     // Atomic transaction with per-period advisory lock prevents TOCTOU against concurrent payroll finalization
     const updated = await prisma.$transaction(async (tx) => {
@@ -248,9 +321,10 @@ export async function PATCH(req: NextRequest) {
           checkInTime: newCheckIn,
           checkOutTime: newCheckOut,
           status: finalStatus,
-          lateMinutes: lateCalc.lateMinutes,
+          lateMinutes: effectiveLateCalc.lateMinutes,
           lateDeduction: resolvedDeduction,
           netDailyEarnings: resolvedNetEarnings,
+          deductionPolicySnapshot: updatedPolicySnapshot,
           isEarlyCheckOut: recalculatedEarly,
           earlyCheckOutMinutes: recalculatedEarlyMinutes,
           earlyCheckOutApproved: resolvedEarlyApproved,
@@ -264,7 +338,7 @@ export async function PATCH(req: NextRequest) {
     await recordAuditLog({
       organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: current.user.role,
       actorName: current.user.username,
       action: "ATTENDANCE_MANUALLY_CORRECTED",
       targetEntity: "ATTENDANCE",
@@ -274,10 +348,12 @@ export async function PATCH(req: NextRequest) {
         checkInTime: newCheckIn,
         checkOutTime: newCheckOut,
         status: updated.status,
-        lateMinutes: lateCalc.lateMinutes,
+        lateMinutes: effectiveLateCalc.lateMinutes,
         lateDeduction: resolvedDeduction,
         netDailyEarnings: resolvedNetEarnings,
         earlyCheckOutApproved: resolvedEarlyApproved,
+        lateDeductionWaived: resolvedLateWaived,
+        lateReviewDismissed: resolvedLateDismissed,
         reason: correctionReason,
       },
       reason: correctionReason,
@@ -286,7 +362,11 @@ export async function PATCH(req: NextRequest) {
     return NextResponse.json({
       success: true,
       message: "Attendance corrected and audit log recorded.",
-      record: updated,
+      record: {
+        ...updated,
+        lateDeductionWaived: resolvedLateWaived,
+        lateReviewDismissed: resolvedLateDismissed,
+      },
     });
   } catch (error: any) {
     if (error?.message === "PERIOD_FINALIZED") {

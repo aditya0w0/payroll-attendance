@@ -35,51 +35,54 @@ export async function GET(req: Request) {
         ? { branchId: { in: access.branchIds } }
         : {};
 
-    const [employees, attendanceRecords] = await Promise.all([
-      prisma.employeeProfile.findMany({
-        where: {
-          organizationId: orgId,
-          user: { status: "ACTIVE" },
-          ...(employeeId ? { id: employeeId } : {}),
-          ...empBranchFilter,
-        },
-        select: {
-          id: true,
-          fullName: true,
-          employeeId: true,
-          dailySalary: true,
-          joinedAt: true,
-          shift: {
-            select: {
-              id: true,
-              name: true,
-              applicableDays: true,
-            },
+    const employees = await prisma.employeeProfile.findMany({
+      where: {
+        organizationId: orgId,
+        user: { status: "ACTIVE" },
+        ...(employeeId ? { id: employeeId } : {}),
+        ...empBranchFilter,
+      },
+      select: {
+        id: true,
+        fullName: true,
+        employeeId: true,
+        dailySalary: true,
+        joinedAt: true,
+        shift: {
+          select: {
+            id: true,
+            name: true,
+            applicableDays: true,
           },
         },
-      }),
-      prisma.attendanceRecord.findMany({
-        where: {
-          organizationId: orgId,
-          shiftDate: { in: targetDates },
-          ...(employeeId ? { employeeId } : {}),
-        },
-        select: {
-          id: true,
-          employeeId: true,
-          shiftDate: true,
-          checkInTime: true,
-          checkOutTime: true,
-          status: true,
-          lateMinutes: true,
-          lateDeduction: true,
-          netDailyEarnings: true,
-        },
-        orderBy: {
-          checkInTime: "desc",
-        },
-      }),
-    ]);
+      },
+    });
+
+    const employeeIds = employees.map((e) => e.id);
+    const attendanceRecords =
+      employeeIds.length === 0
+        ? []
+        : await prisma.attendanceRecord.findMany({
+            where: {
+              organizationId: orgId,
+              shiftDate: { in: targetDates },
+              employeeId: { in: employeeIds },
+            },
+            select: {
+              id: true,
+              employeeId: true,
+              shiftDate: true,
+              checkInTime: true,
+              checkOutTime: true,
+              status: true,
+              lateMinutes: true,
+              lateDeduction: true,
+              netDailyEarnings: true,
+            },
+            orderBy: {
+              checkInTime: "desc",
+            },
+          });
 
     const analytics = computeAttendanceAnalytics({
       range,

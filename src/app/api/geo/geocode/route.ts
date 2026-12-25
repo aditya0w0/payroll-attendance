@@ -65,20 +65,25 @@ async function queryNominatim(q: string) {
 const ALLOWED_GOOGLE_MAPS_HOSTS = new Set([
   "maps.app.goo.gl",
   "goo.gl",
+  "g.page",
   "maps.google.com",
+  "maps.google.co.id",
   "www.google.com",
   "google.com",
   "www.google.co.id",
   "google.co.id",
+  "consent.google.com",
+  "consent.google.co.id",
 ]);
 
 function extractCoordsFromMapsText(text: string): { latitude: number; longitude: number } | null {
   const match =
     text.match(/!3d(-?\d{1,2}\.\d+)!4d(-?\d{1,3}\.\d+)/) ||
+    text.match(/%213d(-?\d{1,2}\.\d+)%214d(-?\d{1,3}\.\d+)/i) ||
     text.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    text.match(/[?&](?:q|ll|query|center)=(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    text.match(/\/place\/(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
-    text.match(/%213d(-?\d{1,2}\.\d+)%214d(-?\d{1,3}\.\d+)/i);
+    text.match(/[?&](?:q|ll|query|center)=(?:loc:)?(-?\d{1,2}\.\d+)[,+\s]+(-?\d{1,3}\.\d+)/i) ||
+    text.match(/\/(?:place|search)\/(-?\d{1,2}\.\d+),\s*\+?(-?\d{1,3}\.\d+)/) ||
+    text.match(/center=(-?\d{1,2}\.\d+)%2C(-?\d{1,3}\.\d+)/i);
   if (!match) return null;
   const lat = parseFloat(match[1]);
   const lng = parseFloat(match[2]);
@@ -110,7 +115,7 @@ async function resolveGoogleMapsUrl(rawInput: string) {
     return [
       {
         displayName: `Google Maps (${inline.latitude}, ${inline.longitude})`,
-        name: `Google Maps Pin`,
+        name: "Google Maps Pin",
         latitude: inline.latitude,
         longitude: inline.longitude,
         type: "google_maps_link",
@@ -119,7 +124,7 @@ async function resolveGoogleMapsUrl(rawInput: string) {
     ];
   }
 
-  // Follow redirects safely on allowlisted Google Maps host
+  // Follow redirects safely on allowlisted Google Maps hosts (including consent.google.com continue URLs)
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5000);
   try {
@@ -128,21 +133,27 @@ async function resolveGoogleMapsUrl(rawInput: string) {
       redirect: "follow",
       signal: controller.signal,
       headers: {
-        "User-Agent": "Mozilla/5.0 (compatible; AiraPayGeocoder/1.0)",
+        "User-Agent": "Mozilla/5.0 (compatible; ZulkanGeocoder/1.0)",
         "Accept-Language": "id,en;q=0.8",
       },
     });
     const finalUrl = res.url || "";
+    let finalParsed: URL;
     try {
-      const finalHost = new URL(finalUrl).hostname.toLowerCase();
-      if (!ALLOWED_GOOGLE_MAPS_HOSTS.has(finalHost)) return null;
+      finalParsed = new URL(finalUrl);
+      if (!ALLOWED_GOOGLE_MAPS_HOSTS.has(finalParsed.hostname.toLowerCase())) return null;
     } catch {
       return null;
     }
 
-    let coords = extractCoordsFromMapsText(finalUrl);
+    // If redirected to consent.google.com, inspect its `continue` target URL first
+    const continueParam = finalParsed.searchParams.get("continue");
+    let coords =
+      extractCoordsFromMapsText(finalUrl) ||
+      (continueParam ? extractCoordsFromMapsText(continueParam) : null);
+
     if (!coords) {
-      const html = (await res.text()).slice(0, 80_000);
+      const html = (await res.text()).slice(0, 120_000);
       coords = extractCoordsFromMapsText(html);
     }
     if (!coords) return null;

@@ -258,8 +258,8 @@ export function LoginView() {
                       src={introHeroKioskImg}
                       alt={
                         isId
-                          ? "Bingkai pemindai aluminium dan kaca optik terverifikasi AiraPay"
-                          : "AiraPay anodized aluminum and optical glass verification frame"
+                          ? "Bingkai pemindai aluminium dan kaca optik terverifikasi Zulkan"
+                          : "Zulkan anodized aluminum and optical glass verification frame"
                       }
                       width={1344}
                       height={756}
@@ -332,8 +332,8 @@ export function LoginView() {
                       src={introPresenceTrustImg}
                       alt={
                         isId
-                          ? "Cincin geofence dan sinyal kedekatan kantor AiraPay"
-                          : "AiraPay precision geofence ring and verified store proximity hardware"
+                          ? "Cincin geofence dan sinyal kedekatan kantor Zulkan"
+                          : "Zulkan precision geofence ring and verified store proximity hardware"
                       }
                       width={1152}
                       height={864}
@@ -479,8 +479,8 @@ export function LoginView() {
                       src={introPayrollClarityImg}
                       alt={
                         isId
-                          ? "Kartu buku besar gaji berlapis terverifikasi AiraPay"
-                          : "AiraPay layered payroll ledger cards with metallic verification seal"
+                          ? "Kartu buku besar gaji berlapis terverifikasi Zulkan"
+                          : "Zulkan layered payroll ledger cards with metallic verification seal"
                       }
                       width={1152}
                       height={864}
@@ -522,8 +522,8 @@ export function LoginView() {
                           className="text-[13px] text-muted leading-relaxed"
                         >
                           {isId
-                            ? "Akun Google Anda terverifikasi. Masukkan kode lisensi dari tim AiraPay untuk mengaktifkan workspace bisnis Anda."
-                            : "Your Google account is verified. Enter the license code provided by AiraPay to activate your business workspace."}
+                            ? "Akun Google Anda terverifikasi. Masukkan kode lisensi dari tim Zulkan untuk mengaktifkan workspace bisnis Anda."
+                            : "Your Google account is verified. Enter the license code provided by Zulkan to activate your business workspace."}
                         </motion.p>
                       </div>
 
@@ -576,7 +576,7 @@ export function LoginView() {
                           <form onSubmit={handleActivateSubmit} className="space-y-3.5">
                             <div>
                               <label htmlFor="airapay-activation-code" className="hig-label">
-                                {isId ? "Kode Aktivasi / Lisensi AiraPay" : "AiraPay Activation Code"}
+                                {isId ? "Kode Aktivasi / Lisensi Zulkan" : "Zulkan Activation Code"}
                               </label>
                               <input
                                 id="airapay-activation-code"
@@ -586,7 +586,7 @@ export function LoginView() {
                                   if (error) clearError();
                                   setActivationCode(e.target.value.toUpperCase());
                                 }}
-                                placeholder="AIRA-XXXX-XXXX"
+                                placeholder="AIRA-XXXX-XXXX-XXXX"
                                 autoFocus
                                 required
                               />
@@ -652,8 +652,8 @@ export function LoginView() {
                           </motion.div>
                           <p className="text-[11.5px] text-center text-subtle leading-relaxed">
                             {isId
-                              ? "Pemilik baru akan diminta memasukkan Kode Aktivasi AiraPay setelah verifikasi Google."
-                              : "First-time owners will be prompted for an AiraPay Activation Code after Google sign-in."}
+                              ? "Pemilik baru akan diminta memasukkan Kode Aktivasi Zulkan setelah verifikasi Google."
+                              : "First-time owners will be prompted for a Zulkan Activation Code after Google sign-in."}
                           </p>
                         </Card>
                       </motion.div>

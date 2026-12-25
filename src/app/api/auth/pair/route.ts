@@ -78,7 +78,7 @@ export async function POST(req: Request) {
       return NextResponse.json(
         {
           error:
-            "Ini adalah QR Presensi Kiosk. Untuk masuk/daftar pertama kali, pindai QR Invite Toko atau Kode Login dari menu Karyawan di AiraPay Admin.",
+            "Ini adalah QR Presensi Kiosk. Untuk masuk/daftar pertama kali, pindai QR Invite Toko atau Kode Login dari menu Karyawan di Zulkan Admin.",
           code: "ATTENDANCE_QR_ON_LOGIN",
         },
         { status: 400 }
@@ -89,9 +89,9 @@ export async function POST(req: Request) {
     const rawJoinCandidate = extractRawJoinCodeCandidate(parsed.data.code);
     const cleanFp = parsed.data.deviceFingerprint.trim();
     const ip = extractTrustedClientIp(req);
-    const userAgent = req.headers.get("user-agent") || "AiraPay Mobile";
+    const userAgent = req.headers.get("user-agent") || "Zulkan Mobile";
     const uaInfo = parseDeviceNameFromUserAgent(userAgent);
-    const resolvedDeviceName = parsed.data.deviceName?.trim() || uaInfo.deviceName || "AiraPay Mobile";
+    const resolvedDeviceName = parsed.data.deviceName?.trim() || uaInfo.deviceName || "Zulkan Mobile";
     const resolvedPlatform = parsed.data.platform?.trim() || uaInfo.platform || "Android";
     const now = new Date();
 
