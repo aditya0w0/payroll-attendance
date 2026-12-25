@@ -3,10 +3,10 @@
 <plist version="1.0">
 <dict>
   <key>NSLocationWhenInUseUsageDescription</key>
-  <string>AiraPay Admin uses your Mac's location (CoreLocation / Wi-Fi Positioning) to pin your exact office geofence for employee attendance.</string>
+  <string>Zulkan Admin uses your Mac's location (CoreLocation / Wi-Fi Positioning) to pin your exact office geofence for employee attendance.</string>
   <key>NSLocationUsageDescription</key>
-  <string>AiraPay Admin uses your Mac's location (CoreLocation / Wi-Fi Positioning) to pin your exact office geofence for employee attendance.</string>
+  <string>Zulkan Admin uses your Mac's location (CoreLocation / Wi-Fi Positioning) to pin your exact office geofence for employee attendance.</string>
   <key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
-  <string>AiraPay Admin uses your Mac's location (CoreLocation / Wi-Fi Positioning) to pin your exact office geofence for employee attendance.</string>
+  <string>Zulkan Admin uses your Mac's location (CoreLocation / Wi-Fi Positioning) to pin your exact office geofence for employee attendance.</string>
 </dict>
 </plist>

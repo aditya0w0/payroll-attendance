@@ -96,8 +96,8 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
       description:
         rawReason ||
         (isId
-          ? "Workspace bisnis baru diaktifkan dengan kode lisensi AiraPay."
-          : "New business workspace activated with an AiraPay license code."),
+          ? "Workspace bisnis baru diaktifkan dengan kode lisensi Zulkan."
+          : "New business workspace activated with a Zulkan license code."),
     };
   }
 

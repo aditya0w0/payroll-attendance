@@ -80,8 +80,8 @@ jobs:
             if [ -n "$DMG_SRC" ] && [ -f "$DMG_SRC" ]; then
               cp "$DMG_SRC" "release-artifacts/AiraPay-Admin_${VERSION}_${ARCH}.dmg"
             fi
-            TAR_SRC="desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/macos/AiraPay Admin.app.tar.gz"
-            if [ -f "$TAR_SRC" ] && [ -f "${TAR_SRC}.sig" ]; then
+            TAR_SRC=$(ls desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -n 1 || true)
+            if [ -n "$TAR_SRC" ] && [ -f "$TAR_SRC" ] && [ -f "${TAR_SRC}.sig" ]; then
               NAME="AiraPay-Admin_${VERSION}_${ARCH}.app.tar.gz"
               cp "$TAR_SRC" "release-artifacts/$NAME"
               cp "${TAR_SRC}.sig" "release-artifacts/${NAME}.sig"
