@@ -159,22 +159,28 @@ export async function handleAttendanceScan(req: Request) {
         employeeOrgId
           ? (async () => {
               if (employeeBranchId) {
-                const [branchCfg, orgCfg] = await Promise.all([
+                const [branchCfg, orgWideCfg] = await Promise.all([
                   prisma.officeConfig.findFirst({
                     where: { organizationId: employeeOrgId, branchId: employeeBranchId },
                     orderBy: { updatedAt: "desc" },
                   }),
                   prisma.officeConfig.findFirst({
-                    where: { organizationId: employeeOrgId },
+                    where: { organizationId: employeeOrgId, branchId: null },
                     orderBy: { updatedAt: "desc" },
                   }),
                 ]);
-                if (branchCfg && orgCfg) {
+                if (branchCfg && orgWideCfg) {
                   const branchTs = branchCfg.updatedAt ? new Date(branchCfg.updatedAt).getTime() : 0;
-                  const orgTs = orgCfg.updatedAt ? new Date(orgCfg.updatedAt).getTime() : 0;
-                  return orgTs > branchTs ? orgCfg : branchCfg;
+                  const orgTs = orgWideCfg.updatedAt ? new Date(orgWideCfg.updatedAt).getTime() : 0;
+                  return orgTs > branchTs ? orgWideCfg : branchCfg;
                 }
-                return branchCfg ?? orgCfg;
+                if (branchCfg ?? orgWideCfg) {
+                  return branchCfg ?? orgWideCfg;
+                }
+                return prisma.officeConfig.findFirst({
+                  where: { organizationId: employeeOrgId },
+                  orderBy: { updatedAt: "desc" },
+                });
               }
               return prisma.officeConfig.findFirst({
                 where: { organizationId: employeeOrgId },

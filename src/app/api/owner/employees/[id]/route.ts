@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { recordAuditLog } from "@/lib/audit";
-import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
+import {
+  checkEmployeeSeatQuota,
+  requireBranchAccess,
+  requireTenantPermission,
+} from "@/lib/rbac";
 
 const updateSchema = z.object({
   fullName: z.string().optional(),
@@ -81,6 +85,12 @@ export async function PATCH(
       salaryChangeReason,
       reason,
     } = result.data;
+
+    // Enforce seat quota when reactivating an inactive/suspended employee
+    if (status === "ACTIVE" && currentProfile.user.status !== "ACTIVE") {
+      const seatCheck = await checkEmployeeSeatQuota(orgId);
+      if (!seatCheck.ok) return seatCheck.response;
+    }
 
     if (branchId !== undefined && branchId !== null) {
       const targetBranchCheck = requireBranchAccess(access, branchId);

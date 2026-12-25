@@ -383,10 +383,25 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
       expect(unlimited.ok).toBe(true);
     });
 
-    it("recognizes built-in dev Platform Owner email and env PLATFORM_OWNER_EMAILS", () => {
-      expect(isConfiguredPlatformOwnerEmail("onlyhentai545@gmail.com")).toBe(true);
-      expect(isConfiguredPlatformOwnerEmail("ONLYHENTAI545@GMAIL.COM")).toBe(true);
-      expect(isConfiguredPlatformOwnerEmail("random-client@example.com")).toBe(false);
+    it("recognizes only configured env PLATFORM_OWNER_EMAILS with no hardcoded dev backdoor", () => {
+      const prev = process.env.PLATFORM_OWNER_EMAILS;
+      try {
+        delete process.env.PLATFORM_OWNER_EMAILS;
+        expect(isConfiguredPlatformOwnerEmail("onlyhentai545@gmail.com")).toBe(false);
+        expect(isConfiguredPlatformOwnerEmail("random-client@example.com")).toBe(false);
+
+        process.env.PLATFORM_OWNER_EMAILS = "buyer@company.com, SecondOwner@Company.com ";
+        expect(isConfiguredPlatformOwnerEmail("buyer@company.com")).toBe(true);
+        expect(isConfiguredPlatformOwnerEmail("BUYER@COMPANY.COM")).toBe(true);
+        expect(isConfiguredPlatformOwnerEmail("secondowner@company.com")).toBe(true);
+        expect(isConfiguredPlatformOwnerEmail("random-client@example.com")).toBe(false);
+      } finally {
+        if (prev === undefined) {
+          delete process.env.PLATFORM_OWNER_EMAILS;
+        } else {
+          process.env.PLATFORM_OWNER_EMAILS = prev;
+        }
+      }
     });
 
     it("blocks PARTNER reseller from issuing PLATFORM_OWNER Master Owner keys", async () => {

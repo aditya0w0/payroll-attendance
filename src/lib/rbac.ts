@@ -112,14 +112,9 @@ function isLicenseExpired(expiresAt: Date | null | undefined): boolean {
   return Boolean(expiresAt && expiresAt.getTime() < Date.now());
 }
 
-const BUILTIN_DEV_PLATFORM_OWNER_EMAILS = ["onlyhentai545@gmail.com"];
-
 export function isConfiguredPlatformOwnerEmail(email: string | null | undefined): boolean {
   if (!email) return false;
   const normalized = email.trim().toLowerCase();
-  if (BUILTIN_DEV_PLATFORM_OWNER_EMAILS.includes(normalized)) {
-    return true;
-  }
   const raw = process.env.PLATFORM_OWNER_EMAILS || "";
   if (!raw.trim()) return false;
   const allowed = raw

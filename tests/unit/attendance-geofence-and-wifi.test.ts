@@ -754,6 +754,49 @@ describe("Attendance geofence, indoor Wi-Fi priority, BSSID fallback & dashboard
         radiusMeters: 75,
         maxGpsAccuracy: 80,
       });
+      expect(prismaMock.officeConfig.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { organizationId: "org_geo", branchId: null },
+        })
+      );
+    });
+
+    it("does not leak another branch's newer OfficeConfig onto an employee's assigned branch", async () => {
+      const session = buildEmployeeSession();
+      (session.user.employeeProfile as any).branchId = "branch_a";
+      getCurrentUserMock.mockResolvedValue(session);
+
+      const branchACfg = buildOfficeConfig({
+        id: "cfg_branch_a",
+        branchId: "branch_a",
+        latitude: -6.91,
+        longitude: 107.61,
+        radiusMeters: 60,
+        enforceGeofence: true,
+        updatedAt: new Date("2026-12-10T00:00:00.000Z"),
+      });
+      // Query 1: branch_a config -> found; Query 2: org-wide (branchId: null) -> null (branch_b is excluded)
+      prismaMock.officeConfig.findFirst
+        .mockResolvedValueOnce(branchACfg)
+        .mockResolvedValueOnce(null);
+
+      const res = await getEmployeeDashboard(new Request("http://localhost:3001/api/employee/dashboard"));
+      const body = await res.json();
+
+      expect(res.status).toBe(200);
+      expect(body.security.officeGeofence).toEqual({
+        latitude: -6.91,
+        longitude: 107.61,
+        radiusMeters: 60,
+        maxGpsAccuracy: 80,
+      });
+      expect(prismaMock.officeConfig.findFirst).toHaveBeenCalledTimes(2);
+      expect(prismaMock.officeConfig.findFirst).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { organizationId: "org_geo", branchId: null },
+        })
+      );
     });
   });
 

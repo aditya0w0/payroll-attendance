@@ -5,6 +5,7 @@ import { createSession } from "@/lib/auth";
 import { recordAuditLog } from "@/lib/audit";
 import { verifyPasskeyAuthentication } from "@/lib/webauthn";
 import { extractTrustedClientIp } from "@/lib/client-ip";
+import { checkOrganizationLicense } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -99,6 +100,14 @@ export async function POST(req: Request) {
     if (user.status !== "ACTIVE") {
       return NextResponse.json(
         { error: `Account is ${user.status.toLowerCase()}. Please contact the administrator.` },
+        { status: 403 }
+      );
+    }
+
+    const licenseCheck = await checkOrganizationLicense(user.organizationId);
+    if (!licenseCheck.ok) {
+      return NextResponse.json(
+        { error: licenseCheck.message, code: `LICENSE_${licenseCheck.status}` },
         { status: 403 }
       );
     }

@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
       records: {
         include: {
           employee: {
-            select: { fullName: true, employeeId: true, position: true, bankAccount: true },
+            select: { fullName: true, employeeId: true, position: true, bankAccount: true, branchId: true },
           },
         },
       },
@@ -68,7 +68,14 @@ export async function GET(req: NextRequest) {
 
   // If period is FINALIZED, return immutable snapshots immediately — skip expensive live attendance queries!
   if (existingPeriod?.status === "FINALIZED") {
-    const summaries = existingPeriod.records.map((rec) => {
+    const visibleRecords =
+      access.branchIds !== null
+        ? existingPeriod.records.filter(
+            (rec) => Boolean(rec.employee.branchId && access.branchIds!.includes(rec.employee.branchId))
+          )
+        : existingPeriod.records;
+
+    const summaries = visibleRecords.map((rec) => {
       const adjustments = adjustmentsByEmployee.get(rec.employeeId) ?? [];
       return {
         employeeId: rec.employeeId,
@@ -109,8 +116,9 @@ export async function GET(req: NextRequest) {
   // Period is DRAFT / open: fetch live aggregation using B-tree range + lean select
   const monthStart = `${monthStr}-01`;
   const monthEnd = `${monthStr}-31`;
+  const branchFilter = access.branchIds !== null ? { branchId: { in: access.branchIds } } : {};
   const employees = await prisma.employeeProfile.findMany({
-    where: { organizationId: orgId },
+    where: { organizationId: orgId, ...branchFilter },
     select: {
       id: true,
       employeeId: true,
@@ -193,6 +201,12 @@ export async function POST(req: NextRequest) {
   });
   if (!auth.ok) return auth.response;
   const { access } = auth;
+  if (access.branchIds !== null) {
+    return NextResponse.json(
+      { error: "Organization-wide scope required to finalize payroll periods" },
+      { status: 403 }
+    );
+  }
   const current = {
     user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
   };

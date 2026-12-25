@@ -8,6 +8,7 @@ import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 import { parseDeviceNameFromUserAgent } from "@/lib/device-helper";
 import { normalizePairingCode } from "@/lib/pairing-code";
+import { checkEmployeeSeatQuota, checkOrganizationLicense } from "@/lib/rbac";
 
 export const dynamic = "force-dynamic";
 
@@ -101,11 +102,26 @@ export async function POST(req: Request) {
       normalizedCode.length >= 6
         ? await prisma.employeeLoginCode.findUnique({
             where: { code: normalizedCode },
-            select: { id: true, usedAt: true, expiresAt: true },
+            select: {
+              id: true,
+              usedAt: true,
+              expiresAt: true,
+              user: { select: { organizationId: true } },
+            },
           })
         : null;
 
     if (existingPairingRecord) {
+      const pairingLicenseCheck = await checkOrganizationLicense(
+        existingPairingRecord.user?.organizationId
+      );
+      if (!pairingLicenseCheck.ok) {
+        return NextResponse.json(
+          { error: pairingLicenseCheck.message, code: `LICENSE_${pairingLicenseCheck.status}` },
+          { status: 403 }
+        );
+      }
+
       const result = await prisma.$transaction(async (tx) => {
         const loginCode = await tx.employeeLoginCode.findUnique({
           where: { code: normalizedCode },
@@ -294,6 +310,10 @@ export async function POST(req: Request) {
     });
 
     if (org) {
+      // Enforce workspace license status + active employee seat quota for both Step 1 & Step 2
+      const seatCheck = await checkEmployeeSeatQuota(org.id);
+      if (!seatCheck.ok) return seatCheck.response;
+
       // Step 1: Valid Store Invite QR / Join Code — prompt employee for Name + Position only (zero password!)
       if (!parsed.data.fullName) {
         return NextResponse.json({

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { recordAuditLog } from "@/lib/audit";
-import { requireTenantPermission } from "@/lib/rbac";
+import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
 
 const createAdjSchema = z.object({
   year: z.number().int().min(2000).max(2100),
@@ -54,6 +54,8 @@ export async function POST(req: NextRequest) {
     if (!employee) {
       return NextResponse.json({ error: "Employee not found" }, { status: 404 });
     }
+    const branchCheck = requireBranchAccess(access, employee.branchId);
+    if (!branchCheck.ok) return branchCheck.response;
 
     const startDate = new Date(Date.UTC(year, month - 1, 1));
     const endDate = new Date(Date.UTC(year, month, 0, 23, 59, 59, 999));
@@ -150,6 +152,15 @@ export async function DELETE(req: NextRequest) {
       if (!row || row.period.organizationId !== orgId) {
         throw new Error("NOT_FOUND");
       }
+      if (access.branchIds !== null) {
+        const emp = await tx.employeeProfile.findUnique({
+          where: { id: row.employeeId },
+          select: { branchId: true },
+        });
+        if (!requireBranchAccess(access, emp?.branchId).ok) {
+          throw new Error("BRANCH_FORBIDDEN");
+        }
+      }
 
       const lockKey = `payroll:${orgId}:${row.period.year}:${row.period.month}`;
       if (typeof tx.$executeRaw === "function") {
@@ -181,6 +192,9 @@ export async function DELETE(req: NextRequest) {
   } catch (err: any) {
     if (err?.message === "NOT_FOUND" || err?.code === "P2025") {
       return NextResponse.json({ error: "Adjustment not found" }, { status: 404 });
+    }
+    if (err?.message === "BRANCH_FORBIDDEN") {
+      return NextResponse.json({ error: "Access denied for the requested branch" }, { status: 403 });
     }
     if (err?.message === "PERIOD_FINALIZED") {
       return NextResponse.json(
