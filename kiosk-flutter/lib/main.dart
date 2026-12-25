@@ -55,8 +55,10 @@ class _KioskRootScreenState extends State<KioskRootScreen> {
   static const _storage = FlutterSecureStorage();
   static const _keyToken = 'airapay_kiosk_token_v1';
   static const _keyServer = 'airapay_kiosk_server_v1';
+  static const _keyPin = 'airapay_kiosk_pin_v1';
 
   String? _token;
+  String? _kioskPin;
   String _serverUrl = kDefaultKioskServerUrl;
   bool _loading = true;
 
@@ -70,11 +72,13 @@ class _KioskRootScreenState extends State<KioskRootScreen> {
     try {
       final token = await _storage.read(key: _keyToken);
       final server = await _storage.read(key: _keyServer);
+      final pin = await _storage.read(key: _keyPin);
       if (mounted) {
         setState(() {
           _token = (token != null && token.trim().isNotEmpty) ? token.trim() : null;
+          _kioskPin = (pin != null && isValidKioskPin(pin)) ? pin.trim() : null;
           if (server != null && server.trim().isNotEmpty) {
-            _serverUrl = server.trim();
+            _serverUrl = normalizeServerUrl(server);
           }
           _loading = false;
         });
@@ -87,18 +91,30 @@ class _KioskRootScreenState extends State<KioskRootScreen> {
   Future<void> _savePairing(KioskPairingInput input) async {
     await _storage.write(key: _keyToken, value: input.token);
     await _storage.write(key: _keyServer, value: input.serverUrl);
+    if (input.kioskPin != null && isValidKioskPin(input.kioskPin!)) {
+      await _storage.write(key: _keyPin, value: input.kioskPin!.trim());
+    } else {
+      await _storage.delete(key: _keyPin);
+    }
     if (mounted) {
       setState(() {
         _token = input.token;
         _serverUrl = input.serverUrl;
+        _kioskPin = (input.kioskPin != null && isValidKioskPin(input.kioskPin!))
+            ? input.kioskPin!.trim()
+            : null;
       });
     }
   }
 
   Future<void> _clearPairing() async {
     await _storage.delete(key: _keyToken);
+    await _storage.delete(key: _keyPin);
     if (mounted) {
-      setState(() => _token = null);
+      setState(() {
+        _token = null;
+        _kioskPin = null;
+      });
     }
   }
 
@@ -118,10 +134,13 @@ class _KioskRootScreenState extends State<KioskRootScreen> {
     return GiantQrDisplayScreen(
       serverUrl: _serverUrl,
       kioskToken: _token!,
+      kioskPin: _kioskPin,
       onUnpair: _clearPairing,
     );
   }
 }
+
+enum _PairMode { ownerLogin, qrOrToken }
 
 class KioskPairingScreen extends StatefulWidget {
   final String initialServerUrl;
@@ -138,11 +157,24 @@ class KioskPairingScreen extends StatefulWidget {
 }
 
 class _KioskPairingScreenState extends State<KioskPairingScreen> {
+  final _identifierCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  final _labelCtrl = TextEditingController(text: 'Tablet Kiosk Lobby');
+  final _pinCtrl = TextEditingController();
   final _tokenCtrl = TextEditingController();
   late final TextEditingController _serverCtrl;
-  String? _error;
+
+  _PairMode _mode = _PairMode.ownerLogin;
+  bool _obscurePassword = true;
+  bool _showServerField = false;
   bool _scanning = false;
   bool _submitting = false;
+  String? _error;
+
+  // Multi-branch selection step when Owner manages >= 2 branches
+  List<KioskBranchOption>? _pendingBranches;
+  bool _allowAllBranches = false;
+  String _pendingOrgName = '';
 
   @override
   void initState() {
@@ -154,22 +186,128 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
 
   @override
   void dispose() {
+    _identifierCtrl.dispose();
+    _passwordCtrl.dispose();
+    _labelCtrl.dispose();
+    _pinCtrl.dispose();
     _tokenCtrl.dispose();
     _serverCtrl.dispose();
     super.dispose();
   }
 
-  Future<void> _submitRaw(String raw) async {
+  String? _validatedOptionalPin() {
+    final raw = _pinCtrl.text.trim();
+    if (raw.isEmpty) return null;
+    if (!isValidKioskPin(raw)) {
+      setState(() {
+        _error = 'PIN Kiosk harus berupa 4 sampai 6 digit angka (atau kosongkan).';
+      });
+      return '__INVALID__';
+    }
+    return raw;
+  }
+
+  Future<void> _submitOwnerLogin({String? selectedBranchId}) async {
     if (_submitting) return;
+    final identifier = _identifierCtrl.text.trim();
+    final password = _passwordCtrl.text;
+    if (identifier.isEmpty || password.isEmpty) {
+      setState(() => _error = 'Masukkan email/username dan password akun Owner/Admin.');
+      return;
+    }
+
+    final pin = _validatedOptionalPin();
+    if (pin == '__INVALID__') return;
+
+    final serverUrl = normalizeServerUrl(_serverCtrl.text);
+    setState(() {
+      _submitting = true;
+      _error = null;
+    });
+
+    try {
+      final payload = <String, dynamic>{
+        'identifier': identifier,
+        'password': password,
+        if (_labelCtrl.text.trim().length >= 2) 'label': _labelCtrl.text.trim(),
+        'branchId': ?selectedBranchId,
+      };
+
+      final res = await http
+          .post(
+            Uri.parse('$serverUrl/api/kiosk/pair-login'),
+            headers: const {'Content-Type': 'application/json'},
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      final body = jsonDecode(res.body);
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        final msg = (body is Map && body['error'] != null)
+            ? body['error'].toString()
+            : 'Login gagal (HTTP ${res.statusCode}).';
+        if (mounted) setState(() => _error = msg);
+        return;
+      }
+
+      if (body is! Map<String, dynamic>) {
+        if (mounted) setState(() => _error = 'Respons server tidak valid.');
+        return;
+      }
+
+      if (body['status'] == 'SELECT_BRANCH') {
+        final rawBranches = (body['branches'] as List<dynamic>? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(KioskBranchOption.fromJson)
+            .where((b) => b.id.isNotEmpty)
+            .toList();
+        if (mounted) {
+          setState(() {
+            _pendingBranches = rawBranches;
+            _allowAllBranches = body['allowAllBranches'] == true;
+            _pendingOrgName = body['organizationName']?.toString() ?? 'AiraPay';
+          });
+        }
+        return;
+      }
+
+      final token = body['token']?.toString().trim() ?? '';
+      if (!token.startsWith('ksk_')) {
+        if (mounted) setState(() => _error = 'Server tidak mengembalikan token kiosk yang valid.');
+        return;
+      }
+
+      await widget.onPaired(
+        KioskPairingInput(
+          serverUrl: serverUrl,
+          token: token,
+          label: (body['display'] is Map) ? body['display']['label']?.toString() : null,
+          kioskPin: pin,
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = 'Gagal terhubung ke server: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _submitting = false);
+    }
+  }
+
+  Future<void> _submitRawToken(String raw) async {
+    if (_submitting) return;
+    final pin = _validatedOptionalPin();
+    if (pin == '__INVALID__') return;
+
     final parsed = parseKioskPairingInput(
       raw,
-      fallbackServerUrl: _serverCtrl.text.trim().isNotEmpty
-          ? _serverCtrl.text.trim()
-          : kDefaultKioskServerUrl,
+      fallbackServerUrl: normalizeServerUrl(_serverCtrl.text),
+      kioskPin: pin,
     );
     if (parsed == null) {
       setState(() {
-        _error = 'Token atau QR Kiosk tidak valid. Buat token dari menu Terminal QR di AiraPay Admin.';
+        _error =
+            'Token atau QR Kiosk tidak valid. Buat token dari Desktop Admin → Terminal QR → Layar QR Terpisah.';
       });
       return;
     }
@@ -212,6 +350,90 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
     }
   }
 
+  Widget _buildBranchPickerCard() {
+    final branches = _pendingBranches ?? const [];
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: _submitting
+                  ? null
+                  : () => setState(() {
+                        _pendingBranches = null;
+                        _error = null;
+                      }),
+              icon: const Icon(Icons.arrow_back_rounded),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Pilih Cabang Display',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+                  ),
+                  Text(
+                    _pendingOrgName,
+                    style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.65)),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        if (_allowAllBranches)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: const Color(0xFF0A84FF).withValues(alpha: 0.4)),
+              ),
+              tileColor: const Color(0xFF0A84FF).withValues(alpha: 0.12),
+              leading: const Icon(Icons.business_rounded, color: Color(0xFF64D2FF)),
+              title: const Text(
+                'Semua Cabang (Workspace Utama)',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
+              subtitle: const Text('Menampilkan QR aktif seluruh perusahaan'),
+              trailing: _submitting
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.chevron_right_rounded),
+              onTap: _submitting ? null : () => _submitOwnerLogin(selectedBranchId: '__ALL__'),
+            ),
+          ),
+        ...branches.map(
+          (branch) => Padding(
+            padding: const EdgeInsets.only(bottom: 10),
+            child: ListTile(
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              tileColor: Colors.white.withValues(alpha: 0.05),
+              leading: const Icon(Icons.storefront_rounded, color: Color(0xFF30D158)),
+              title: Text(branch.name, style: const TextStyle(fontWeight: FontWeight.w700)),
+              subtitle: branch.address != null && branch.address!.isNotEmpty
+                  ? Text(branch.address!, maxLines: 1, overflow: TextOverflow.ellipsis)
+                  : null,
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: _submitting ? null : () => _submitOwnerLogin(selectedBranchId: branch.id),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_scanning) {
@@ -227,7 +449,7 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
                 for (final barcode in capture.barcodes) {
                   final raw = barcode.rawValue;
                   if (raw != null && raw.trim().isNotEmpty) {
-                    _submitRaw(raw);
+                    _submitRawToken(raw);
                     break;
                   }
                 }
@@ -243,7 +465,7 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
                   borderRadius: BorderRadius.circular(16),
                 ),
                 child: const Text(
-                  'Arahkan kamera ke QR Pairing Display di AiraPay Admin Desktop.',
+                  'Arahkan kamera ke QR Pairing Display di AiraPay Admin Desktop → Terminal QR.',
                   textAlign: TextAlign.center,
                   style: TextStyle(fontSize: 14, color: Colors.white),
                 ),
@@ -259,7 +481,7 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: const BoxConstraints(maxWidth: 500),
             child: Container(
               padding: const EdgeInsets.all(28),
               decoration: BoxDecoration(
@@ -267,116 +489,231 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
                 borderRadius: BorderRadius.circular(28),
                 border: Border.all(color: Colors.white.withValues(alpha: 0.1)),
               ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 64,
-                      height: 64,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFF0A84FF),
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                      child: const Icon(Icons.qr_code_2_rounded, size: 36, color: Colors.white),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  const Text(
-                    'AiraPay QR Kiosk',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Aplikasi layar QR khusus tablet & monitor kantor. Hubungkan dengan memindai QR Pairing atau tempel Token Display dari AiraPay Admin.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 14,
-                      color: Colors.white.withValues(alpha: 0.68),
-                      height: 1.45,
-                    ),
-                  ),
-                  const SizedBox(height: 24),
-                  SizedBox(
-                    height: 52,
-                    child: FilledButton.icon(
-                      onPressed: _submitting ? null : () => setState(() => _scanning = true),
-                      icon: const Icon(Icons.qr_code_scanner_rounded),
-                      label: const Text(
-                        'Pindai QR Pairing dari Admin',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  Row(
-                    children: [
-                      Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.12))),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Text(
-                          'atau tempel token manual',
-                          style: TextStyle(fontSize: 12, color: Colors.white.withValues(alpha: 0.45)),
+              child: _pendingBranches != null
+                  ? _buildBranchPickerCard()
+                  : Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Center(
+                          child: Container(
+                            width: 64,
+                            height: 64,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0A84FF),
+                              borderRadius: BorderRadius.circular(18),
+                            ),
+                            child: const Icon(Icons.qr_code_2_rounded, size: 36, color: Colors.white),
+                          ),
                         ),
-                      ),
-                      Expanded(child: Divider(color: Colors.white.withValues(alpha: 0.12))),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _tokenCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'Token Display (ksk_...)',
-                      filled: true,
-                      fillColor: Colors.black.withValues(alpha: 0.35),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                        const SizedBox(height: 16),
+                        const Text(
+                          'AiraPay QR Kiosk',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(fontSize: 26, fontWeight: FontWeight.w800),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          'Hubungkan tablet ini ke akun perusahaan untuk menampilkan QR absensi secara penuh 24/7.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            color: Colors.white.withValues(alpha: 0.68),
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 20),
+                        SegmentedButton<_PairMode>(
+                          segments: const [
+                            ButtonSegment<_PairMode>(
+                              value: _PairMode.ownerLogin,
+                              icon: Icon(Icons.login_rounded, size: 18),
+                              label: Text('Login Owner'),
+                            ),
+                            ButtonSegment<_PairMode>(
+                              value: _PairMode.qrOrToken,
+                              icon: Icon(Icons.qr_code_scanner_rounded, size: 18),
+                              label: Text('QR / Token Admin'),
+                            ),
+                          ],
+                          selected: {_mode},
+                          onSelectionChanged: (next) {
+                            setState(() {
+                              _mode = next.first;
+                              _error = null;
+                            });
+                          },
+                        ),
+                        const SizedBox(height: 20),
+                        if (_mode == _PairMode.ownerLogin) ...[
+                          TextField(
+                            controller: _identifierCtrl,
+                            keyboardType: TextInputType.emailAddress,
+                            textInputAction: TextInputAction.next,
+                            decoration: InputDecoration(
+                              labelText: 'Email atau Username Owner / Admin',
+                              prefixIcon: const Icon(Icons.person_outline_rounded),
+                              filled: true,
+                              fillColor: Colors.black.withValues(alpha: 0.35),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _passwordCtrl,
+                            obscureText: _obscurePassword,
+                            textInputAction: TextInputAction.next,
+                            onSubmitted: (_) => _submitOwnerLogin(),
+                            decoration: InputDecoration(
+                              labelText: 'Password Akun',
+                              prefixIcon: const Icon(Icons.lock_outline_rounded),
+                              suffixIcon: IconButton(
+                                onPressed: () =>
+                                    setState(() => _obscurePassword = !_obscurePassword),
+                                icon: Icon(
+                                  _obscurePassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
+                              filled: true,
+                              fillColor: Colors.black.withValues(alpha: 0.35),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          TextField(
+                            controller: _labelCtrl,
+                            decoration: InputDecoration(
+                              labelText: 'Nama Layar (mis. Tablet Lobby Depan)',
+                              prefixIcon: const Icon(Icons.tablet_android_rounded),
+                              filled: true,
+                              fillColor: Colors.black.withValues(alpha: 0.35),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                          ),
+                        ] else ...[
+                          SizedBox(
+                            height: 52,
+                            child: FilledButton.icon(
+                              onPressed: _submitting ? null : () => setState(() => _scanning = true),
+                              icon: const Icon(Icons.qr_code_scanner_rounded),
+                              label: const Text(
+                                'Pindai QR Pairing dari Desktop Admin',
+                                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          TextField(
+                            controller: _tokenCtrl,
+                            decoration: InputDecoration(
+                              labelText: 'Atau Tempel Token Display (ksk_...)',
+                              prefixIcon: const Icon(Icons.key_rounded),
+                              filled: true,
+                              fillColor: Colors.black.withValues(alpha: 0.35),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
+                          ),
+                        ],
+                        const SizedBox(height: 12),
+                        TextField(
+                          controller: _pinCtrl,
+                          keyboardType: TextInputType.number,
+                          obscureText: true,
+                          maxLength: 6,
+                          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                          decoration: InputDecoration(
+                            counterText: '',
+                            labelText: 'PIN Buka Kunci Kiosk 4–6 Digit (Opsional)',
+                            helperText:
+                                'Jika dikosongkan, keluar/ganti akun tetap aman memakai Password Owner.',
+                            helperMaxLines: 2,
+                            prefixIcon: const Icon(Icons.pin_outlined),
+                            filled: true,
+                            fillColor: Colors.black.withValues(alpha: 0.35),
+                            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () => setState(() => _showServerField = !_showServerField),
+                            icon: Icon(
+                              _showServerField ? Icons.expand_less : Icons.tune_rounded,
+                              size: 16,
+                            ),
+                            label: Text(
+                              _showServerField ? 'Sembunyikan URL Server' : 'Atur URL Server',
+                              style: const TextStyle(fontSize: 12.5),
+                            ),
+                          ),
+                        ),
+                        if (_showServerField) ...[
+                          TextField(
+                            controller: _serverCtrl,
+                            decoration: InputDecoration(
+                              labelText: 'URL Server',
+                              filled: true,
+                              fillColor: Colors.black.withValues(alpha: 0.35),
+                              border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+                            ),
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          const SizedBox(height: 8),
+                        ],
+                        if (_error != null) ...[
+                          const SizedBox(height: 10),
+                          Container(
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: Colors.red.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: Colors.red.withValues(alpha: 0.4)),
+                            ),
+                            child: Text(
+                              _error!,
+                              style: const TextStyle(fontSize: 13, color: Color(0xFFFF8A80)),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        SizedBox(
+                          height: 50,
+                          child: FilledButton(
+                            onPressed: _submitting
+                                ? null
+                                : () {
+                                    if (_mode == _PairMode.ownerLogin) {
+                                      _submitOwnerLogin();
+                                    } else {
+                                      _submitRawToken(_tokenCtrl.text);
+                                    }
+                                  },
+                            child: _submitting
+                                ? const SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2.2,
+                                      color: Colors.white,
+                                    ),
+                                  )
+                                : Text(
+                                    _mode == _PairMode.ownerLogin
+                                        ? 'Login & Kunci Layar QR'
+                                        : 'Hubungkan Token Display',
+                                    style: const TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                          ),
+                        ),
+                      ],
                     ),
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 13.5),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _serverCtrl,
-                    decoration: InputDecoration(
-                      labelText: 'URL Server',
-                      filled: true,
-                      fillColor: Colors.black.withValues(alpha: 0.35),
-                      border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
-                    ),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 14),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: Colors.red.withValues(alpha: 0.16),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(color: Colors.red.withValues(alpha: 0.4)),
-                      ),
-                      child: Text(
-                        _error!,
-                        style: const TextStyle(fontSize: 13, color: Color(0xFFFF8A80)),
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 16),
-                  SizedBox(
-                    height: 48,
-                    child: OutlinedButton(
-                      onPressed: _submitting ? null : () => _submitRaw(_tokenCtrl.text),
-                      child: _submitting
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('Hubungkan Layar'),
-                    ),
-                  ),
-                ],
-              ),
             ),
           ),
         ),
@@ -388,12 +725,14 @@ class _KioskPairingScreenState extends State<KioskPairingScreen> {
 class GiantQrDisplayScreen extends StatefulWidget {
   final String serverUrl;
   final String kioskToken;
+  final String? kioskPin;
   final Future<void> Function() onUnpair;
 
   const GiantQrDisplayScreen({
     super.key,
     required this.serverUrl,
     required this.kioskToken,
+    required this.kioskPin,
     required this.onUnpair,
   });
 
@@ -537,21 +876,17 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
     }
   }
 
-  Future<void> _confirmUnpair() async {
-    final ok = await showDialog<bool>(
+  Future<void> _openProtectedUnpairDialog() async {
+    final unlocked = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Putuskan Display Kiosk?'),
-        content: const Text(
-          'Tablet ini akan berhenti menampilkan QR sampai dihubungkan kembali dengan Token Display baru.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Batal')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Putuskan')),
-        ],
+      barrierDismissible: true,
+      builder: (ctx) => _UnlockKioskDialog(
+        serverUrl: widget.serverUrl,
+        kioskToken: widget.kioskToken,
+        savedPin: widget.kioskPin,
       ),
     );
-    if (ok == true) {
+    if (unlocked == true) {
       await widget.onUnpair();
     }
   }
@@ -643,7 +978,7 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
                       const SizedBox(height: 18),
                       FilledButton(
                         onPressed: widget.onUnpair,
-                        child: const Text('Hubungkan Token Baru'),
+                        child: const Text('Hubungkan Ulang / Ganti Akun'),
                       ),
                     ],
                   ],
@@ -800,7 +1135,7 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
           if (_displayLabel.isNotEmpty) ...[
             const SizedBox(height: 14),
             Text(
-              'Terminal: $_displayLabel · Tahan ikon kunci di pojok kanan atas untuk keluar',
+              'Terminal: $_displayLabel · Tahan ikon gembok untuk buka kunci / ganti akun',
               textAlign: isLandscape ? TextAlign.left : TextAlign.center,
               style: TextStyle(
                 fontSize: 12,
@@ -843,20 +1178,20 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
             right: 16,
             child: SafeArea(
               child: GestureDetector(
-                onLongPress: _confirmUnpair,
+                onLongPress: _openProtectedUnpairDialog,
                 child: Tooltip(
-                  message: 'Tahan untuk memutuskan display',
+                  message: 'Tahan ikon gembok untuk keluar / ganti akun (butuh PIN/Password Owner)',
                   child: Container(
-                    width: 42,
-                    height: 42,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.08),
                       shape: BoxShape.circle,
                     ),
                     child: Icon(
                       Icons.lock_outline_rounded,
-                      size: 18,
-                      color: Colors.white.withValues(alpha: 0.45),
+                      size: 19,
+                      color: Colors.white.withValues(alpha: 0.5),
                     ),
                   ),
                 ),
@@ -865,6 +1200,186 @@ class _GiantQrDisplayScreenState extends State<GiantQrDisplayScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _UnlockKioskDialog extends StatefulWidget {
+  final String serverUrl;
+  final String kioskToken;
+  final String? savedPin;
+
+  const _UnlockKioskDialog({
+    required this.serverUrl,
+    required this.kioskToken,
+    required this.savedPin,
+  });
+
+  @override
+  State<_UnlockKioskDialog> createState() => _UnlockKioskDialogState();
+}
+
+class _UnlockKioskDialogState extends State<_UnlockKioskDialog> {
+  final _pinCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
+  late bool _useOwnerPassword;
+  bool _verifying = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _useOwnerPassword = widget.savedPin == null;
+  }
+
+  @override
+  void dispose() {
+    _pinCtrl.dispose();
+    _passwordCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _verifyAndUnlock() async {
+    if (_verifying) return;
+
+    if (!_useOwnerPassword) {
+      if (_pinCtrl.text.trim() == widget.savedPin) {
+        Navigator.of(context).pop(true);
+      } else {
+        setState(() => _error = 'PIN Kiosk salah. Coba lagi atau gunakan Password Owner.');
+      }
+      return;
+    }
+
+    final password = _passwordCtrl.text;
+    if (password.isEmpty) {
+      setState(() => _error = 'Masukkan password akun Owner/Admin.');
+      return;
+    }
+
+    setState(() {
+      _verifying = true;
+      _error = null;
+    });
+
+    try {
+      final res = await http
+          .post(
+            Uri.parse('${widget.serverUrl}/api/kiosk/verify-unpair'),
+            headers: {
+              'Content-Type': 'application/json',
+              'x-kiosk-token': widget.kioskToken,
+            },
+            body: jsonEncode({'password': password, 'revoke': true}),
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final body = jsonDecode(res.body);
+      if (res.statusCode >= 200 && res.statusCode < 300 && body is Map && body['verified'] == true) {
+        if (mounted) Navigator.of(context).pop(true);
+        return;
+      }
+
+      final msg = (body is Map && body['error'] != null)
+          ? body['error'].toString()
+          : 'Password tidak cocok (HTTP ${res.statusCode}).';
+      if (mounted) setState(() => _error = msg);
+    } catch (e) {
+      if (mounted) setState(() => _error = 'Gagal memverifikasi ke server: $e');
+    } finally {
+      if (mounted) setState(() => _verifying = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Buka Kunci / Ganti Akun Kiosk'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              _useOwnerPassword
+                  ? 'Masukkan Password akun Owner/Admin untuk memutuskan layar QR ini.'
+                  : 'Masukkan PIN Kiosk (4–6 digit) yang diatur saat pairing.',
+              style: TextStyle(fontSize: 13.5, color: Colors.white.withValues(alpha: 0.72)),
+            ),
+            const SizedBox(height: 14),
+            if (!_useOwnerPassword)
+              TextField(
+                controller: _pinCtrl,
+                autofocus: true,
+                obscureText: true,
+                maxLength: 6,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                onSubmitted: (_) => _verifyAndUnlock(),
+                decoration: const InputDecoration(
+                  counterText: '',
+                  labelText: 'PIN Kiosk',
+                  border: OutlineInputBorder(),
+                ),
+              )
+            else
+              TextField(
+                controller: _passwordCtrl,
+                autofocus: true,
+                obscureText: true,
+                onSubmitted: (_) => _verifyAndUnlock(),
+                decoration: const InputDecoration(
+                  labelText: 'Password Akun Owner / Admin',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: const TextStyle(fontSize: 12.5, color: Color(0xFFFF8A80)),
+              ),
+            ],
+            if (widget.savedPin != null) ...[
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: _verifying
+                      ? null
+                      : () => setState(() {
+                            _useOwnerPassword = !_useOwnerPassword;
+                            _error = null;
+                          }),
+                  child: Text(
+                    _useOwnerPassword
+                        ? 'Gunakan PIN Kiosk saja'
+                        : 'Lupa PIN? Verifikasi dengan Password Owner',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _verifying ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Batal'),
+        ),
+        FilledButton(
+          onPressed: _verifying ? null : _verifyAndUnlock,
+          child: _verifying
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('Buka & Putuskan'),
+        ),
+      ],
     );
   }
 }

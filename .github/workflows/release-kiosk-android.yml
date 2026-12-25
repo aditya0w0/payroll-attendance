@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. 1.0.0)"
+        description: "Release tag version (e.g. 1.0.1)"
         required: false
-        default: "1.0.0"
+        default: "1.0.1"
       notes:
         description: "Release notes for AiraPay QR Kiosk APK"
         required: false
-        default: "AiraPay Standalone QR Kiosk Display APK for Android Tablets, Wall Monitors & Lobby Displays"
+        default: "AiraPay Standalone QR Kiosk Display APK (Direct Owner Login, Branch Selector, Pairing QR/Token & PIN/Password Unpair Protection)"
 
 jobs:
   build-kiosk-android:
@@ -73,6 +73,7 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           flutter create . --platforms=android --org com.airapay --project-name airapay_qr_kiosk
+          rm -f test/widget_test.dart
           if [[ -n "$ANDROID_KEYSTORE_BASE64" ]]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.p12
             printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.p12\n' \

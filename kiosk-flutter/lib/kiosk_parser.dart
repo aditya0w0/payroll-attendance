@@ -4,18 +4,54 @@ class KioskPairingInput {
   final String serverUrl;
   final String token;
   final String? label;
+  final String? kioskPin;
 
   const KioskPairingInput({
     required this.serverUrl,
     required this.token,
     this.label,
+    this.kioskPin,
   });
+}
+
+class KioskBranchOption {
+  final String id;
+  final String name;
+  final String? address;
+
+  const KioskBranchOption({
+    required this.id,
+    required this.name,
+    this.address,
+  });
+
+  factory KioskBranchOption.fromJson(Map<String, dynamic> json) {
+    return KioskBranchOption(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? 'Cabang',
+      address: json['address']?.toString(),
+    );
+  }
 }
 
 const String kDefaultKioskServerUrl = String.fromEnvironment(
   'API_BASE_URL',
   defaultValue: 'https://airapay-app.vercel.app',
 );
+
+/// Normalizes a server base URL by trimming whitespace and trailing slashes.
+String normalizeServerUrl(String raw, {String fallback = kDefaultKioskServerUrl}) {
+  final cleaned = raw.trim().replaceAll(RegExp(r'/+$'), '');
+  if (cleaned.startsWith('http://') || cleaned.startsWith('https://')) {
+    return cleaned;
+  }
+  return fallback.trim().replaceAll(RegExp(r'/+$'), '');
+}
+
+/// Validates an optional 4-to-6 digit numeric Kiosk unlock PIN.
+bool isValidKioskPin(String pin) {
+  return RegExp(r'^\d{4,6}$').hasMatch(pin.trim());
+}
 
 /// Parses a Kiosk Display pairing payload from:
 /// 1. Pairing QR JSON (`{"type":"AIRAPAY_KIOSK_PAIR","serverUrl":"...","token":"ksk_...","label":"..."}`)
@@ -24,9 +60,12 @@ const String kDefaultKioskServerUrl = String.fromEnvironment(
 KioskPairingInput? parseKioskPairingInput(
   String raw, {
   String fallbackServerUrl = kDefaultKioskServerUrl,
+  String? kioskPin,
 }) {
   final trimmed = raw.trim();
   if (trimmed.isEmpty) return null;
+
+  final cleanPin = (kioskPin != null && isValidKioskPin(kioskPin)) ? kioskPin.trim() : null;
 
   if (trimmed.startsWith('{')) {
     try {
@@ -34,14 +73,12 @@ KioskPairingInput? parseKioskPairingInput(
       if (decoded is Map<String, dynamic>) {
         final token = decoded['token']?.toString().trim() ?? '';
         if (token.startsWith('ksk_') && token.length >= 20) {
-          final srv = decoded['serverUrl']?.toString().trim();
-          final normalizedServer = (srv != null && srv.startsWith('http'))
-              ? srv.replaceAll(RegExp(r'/+$'), '')
-              : fallbackServerUrl.replaceAll(RegExp(r'/+$'), '');
+          final srv = decoded['serverUrl']?.toString().trim() ?? '';
           return KioskPairingInput(
-            serverUrl: normalizedServer,
+            serverUrl: normalizeServerUrl(srv, fallback: fallbackServerUrl),
             token: token,
             label: decoded['label']?.toString().trim(),
+            kioskPin: cleanPin,
           );
         }
       }
@@ -58,6 +95,7 @@ KioskPairingInput? parseKioskPairingInput(
       return KioskPairingInput(
         serverUrl: origin,
         token: token,
+        kioskPin: cleanPin,
       );
     }
     return null;
@@ -65,8 +103,9 @@ KioskPairingInput? parseKioskPairingInput(
 
   if (trimmed.startsWith('ksk_') && trimmed.length >= 20) {
     return KioskPairingInput(
-      serverUrl: fallbackServerUrl.replaceAll(RegExp(r'/+$'), ''),
+      serverUrl: normalizeServerUrl(fallbackServerUrl),
       token: trimmed,
+      kioskPin: cleanPin,
     );
   }
 
