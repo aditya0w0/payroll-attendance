@@ -61,10 +61,6 @@ class _AiraPayEmployeeAppState extends State<AiraPayEmployeeApp> {
       themeMode: ThemeMode.system,
       theme: _lightTheme,
       darkTheme: _darkTheme,
-      builder: (context, child) {
-        if (child == null) return const SizedBox.shrink();
-        return MaterialUiCompatibilityBridge(child: child);
-      },
       home: _booting
           ? const Scaffold(
               body: Center(
