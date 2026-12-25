@@ -1091,6 +1091,7 @@ export async function handleAttendanceScan(req: Request) {
       const record = await tx.attendanceRecord.create({
         data: {
           organizationId: employeeOrgId,
+          branchId: (employee as { branchId?: string | null }).branchId ?? null,
           employeeId: employee.id,
           shiftId: shift.id,
           shiftDate,

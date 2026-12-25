@@ -73,8 +73,12 @@ export function SettingsSheet({
 
   const savingTenantRef = useRef(false);
 
+  const canManageWorkspace = Boolean(
+    !access || access.isOwner || access.permissions?.includes("OFFICE_MANAGE")
+  );
+
   const handleRenameTenant = async () => {
-    if (savingTenantRef.current) return;
+    if (!canManageWorkspace || savingTenantRef.current) return;
     const cleanName = tenantName.trim();
     const cleanLoc = locationLabel.trim() || null;
     if (
@@ -225,6 +229,7 @@ export function SettingsSheet({
                   id="settings-tenant-name"
                   className="hig-input"
                   value={tenantName}
+                  disabled={!canManageWorkspace}
                   onChange={(e) => {
                     setTenantName(e.target.value);
                     setSavedTenant(false);
@@ -247,6 +252,7 @@ export function SettingsSheet({
                   id="settings-location-label"
                   className="hig-input"
                   value={locationLabel}
+                  disabled={!canManageWorkspace}
                   onChange={(e) => {
                     setLocationLabel(e.target.value);
                     setSavedTenant(false);

@@ -270,6 +270,7 @@ export function AttendanceView({
         status,
         earlyCheckOutApproved: earlyApproved,
         waiveLateDeduction: waiveLate,
+        lateReviewDismissed: true,
         correctionReason: reason.trim(),
       });
       setCorrecting(null);
@@ -289,7 +290,7 @@ export function AttendanceView({
     try {
       await attendanceService.correct({
         recordId: rec.id,
-        ...(rec.checkOutTime
+        ...(rec.checkOutTime && rec.status !== "EXCEPTION" && rec.status !== "REJECTED"
           ? { status: waive ? "COMPLETED" : "LATE_COMPLETED" }
           : {}),
         waiveLateDeduction: waive,
@@ -461,11 +462,11 @@ export function AttendanceView({
                         </div>
                       </TableCell>
                       <TableCell className="tabular-nums font-medium">
-                        {formatTime(rec.checkInTime, locale)}
+                        {formatTime(rec.checkInTime, locale, orgTz)}
                       </TableCell>
                       <TableCell className="tabular-nums font-medium">
                         {rec.checkOutTime ? (
-                          formatTime(rec.checkOutTime, locale)
+                          formatTime(rec.checkOutTime, locale, orgTz)
                         ) : rec.shiftDate < todayInOrgTz ? (
                           <span className="text-danger">-</span>
                         ) : (
@@ -543,7 +544,7 @@ export function AttendanceView({
                       <Badge tone={badge.tone}>{badge.label}</Badge>
                       <span className="text-[11px] text-muted tabular-nums">
                         {rec.shiftDate} · {cleanShiftName(rec.shift.name)} ({rec.shift.startTime}) ·{" "}
-                        {isId ? "Masuk" : "In"} {formatTime(rec.checkInTime, locale)}
+                        {isId ? "Masuk" : "In"} {formatTime(rec.checkInTime, locale, orgTz)}
                       </span>
                     </div>
                     <p className="text-[12px] text-muted">

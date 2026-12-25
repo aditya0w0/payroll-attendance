@@ -227,7 +227,7 @@ function WorkspaceRouter() {
   }, [user, showGuide, canManageOffice, locale, showToast]);
 
   useEffect(() => {
-    if (!user) {
+    if (!user || user.role !== "OWNER") {
       setShowGuide(false);
       return;
     }
@@ -430,10 +430,14 @@ function WorkspaceRouter() {
         onClose={() => setSettingsOpen(false)}
         access={adminAccess}
         onAccessChanged={triggerActiveRefresh}
-        onOpenSetupGuide={() => {
-          setSettingsOpen(false);
-          setShowGuide(true);
-        }}
+        onOpenSetupGuide={
+          user.role === "OWNER"
+            ? () => {
+                setSettingsOpen(false);
+                setShowGuide(true);
+              }
+            : undefined
+        }
         onOrganizationUpdated={(orgInfo) => {
           setOfficeSubtitle(formatTenantDisplay(orgInfo.name, orgInfo.locationLabel));
           triggerActiveRefresh();

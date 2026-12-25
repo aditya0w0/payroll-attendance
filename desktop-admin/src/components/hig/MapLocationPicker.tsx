@@ -150,6 +150,8 @@ export function MapLocationPicker({
     }
   };
 
+  const lastLockedQueryRef = useRef<string | null>(null);
+
   const handleImmediateSearchLock = async (overrideQuery?: string) => {
     const q = (overrideQuery ?? query).trim();
     if (q.length < 2) return;
@@ -173,7 +175,10 @@ export function MapLocationPicker({
           resolved.zoom,
           { animate: !prefersReducedMotion() }
         );
-        if (resolved.label) setQuery(resolved.label);
+        if (resolved.label) {
+          lastLockedQueryRef.current = resolved.label.trim();
+          setQuery(resolved.label);
+        }
         setResults([]);
         setLocationNotice({
           tone: "accurate",
@@ -321,7 +326,14 @@ export function MapLocationPicker({
 
   useEffect(() => {
     const q = query.trim();
-    if (q.length < 3 || parseDirectCoordinates(q) || parsePlusCodeQuery(q) || /https?:\/\//i.test(q)) {
+    if (
+      q.length < 3 ||
+      (lastLockedQueryRef.current !== null && q === lastLockedQueryRef.current) ||
+      parseDirectCoordinates(q) ||
+      parsePlusCodeQuery(q) ||
+      isGoogleMapsUrl(q) ||
+      /https?:\/\//i.test(q)
+    ) {
       setResults([]);
       return;
     }
@@ -351,11 +363,20 @@ export function MapLocationPicker({
             className="hig-input pl-9 pr-9"
             aria-label={searchPlaceholder}
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onChange={(e) => {
+              lastLockedQueryRef.current = null;
+              setQuery(e.target.value);
+            }}
             onPaste={(e) => {
               const pasted = e.clipboardData?.getData("text")?.trim();
-              if (pasted && (parseDirectCoordinates(pasted) || isGoogleMapsUrl(pasted))) {
+              if (
+                pasted &&
+                (parseDirectCoordinates(pasted) ||
+                  isGoogleMapsUrl(pasted) ||
+                  parsePlusCodeQuery(pasted))
+              ) {
                 e.preventDefault();
+                lastLockedQueryRef.current = pasted;
                 setQuery(pasted);
                 setResults([]);
                 void handleImmediateSearchLock(pasted);
@@ -390,7 +411,9 @@ export function MapLocationPicker({
                       longitude: Number(item.longitude.toFixed(6)),
                     });
                     setResults([]);
-                    setQuery(item.name || item.displayName);
+                    const chosenLabel = item.name || item.displayName;
+                    lastLockedQueryRef.current = chosenLabel.trim();
+                    setQuery(chosenLabel);
                   }}
                   className="w-full px-3 py-2 text-left text-[12px] hover:bg-surface-alt flex items-start gap-2"
                 >

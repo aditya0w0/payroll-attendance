@@ -259,10 +259,25 @@ function parseDmsCoordinates(input: string): { latitude: number; longitude: numb
   return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
 }
 
-export function isGoogleMapsUrl(input: string): boolean {
-  return /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.page|maps\.google\.[a-z.]+|(?:www\.)?google\.[a-z.]+\/maps)/i.test(
-    input.trim()
+export function extractGoogleMapsUrl(input: string): string | null {
+  const trimmed = input.trim();
+  const explicit = trimmed.match(
+    /https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.page|maps\.google\.[a-z.]+|(?:www\.|m\.)?google\.[a-z.]+\/maps)[^\s<>]*/i
   );
+  if (explicit) {
+    return explicit[0].replace(/[.,);\]>"']+$/, "");
+  }
+  const schemeless = trimmed.match(
+    /\b((?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.page|maps\.google\.[a-z.]+|(?:www\.|m\.)?google\.[a-z.]+\/maps)\/[^\s<>]*)/i
+  );
+  if (schemeless) {
+    return `https://${schemeless[1].replace(/[.,);\]>"']+$/, "")}`;
+  }
+  return null;
+}
+
+export function isGoogleMapsUrl(input: string): boolean {
+  return extractGoogleMapsUrl(input) !== null;
 }
 
 export function parseDirectCoordinates(
@@ -334,9 +349,11 @@ export async function resolveSearchLocation(params: {
     };
   }
 
-  // Pass pasted URLs (such as maps.app.goo.gl short links) directly to /api/geo/geocode without comma splitting
-  if (/https?:\/\//i.test(q)) {
-    const hits = await params.searchPlaces(q).catch(() => []);
+  // Pass pasted Google Maps URLs (including mobile Share text or schemeless short links) directly to /api/geo/geocode
+  const extractedUrl = extractGoogleMapsUrl(q);
+  if (extractedUrl || /https?:\/\//i.test(q)) {
+    const targetQuery = extractedUrl ?? q;
+    const hits = await params.searchPlaces(targetQuery).catch(() => []);
     if (hits.length > 0) {
       const best = hits[0];
       const coords = {

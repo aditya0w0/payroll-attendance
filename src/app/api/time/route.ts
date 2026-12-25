@@ -1,7 +1,6 @@
 import { NextResponse } from "next/server";
 import { getJakartaNow, getJakartaDateString, formatJakartaTime, BUSINESS_TIMEZONE } from "@/lib/timezone";
 
-export const runtime = "edge";
 export const dynamic = "force-dynamic";
 
 /**

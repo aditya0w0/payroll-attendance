@@ -151,6 +151,35 @@ describe("Desktop Admin location resolver & coordinate parser", () => {
       expect(resolved?.coords).toEqual({ latitude: -6.927563, longitude: 109.658188 });
       expect(resolved?.zoom).toBe(18);
     });
+
+    it("extracts clean Google Maps URL from mobile Share text and schemeless links", async () => {
+      const shareText = "Toko Kopi Zulkan\nJl. Sudirman No 12\nhttps://maps.app.goo.gl/AbC123XyZ)";
+      const searchMock = vi.fn(async (_q: string) => [
+        {
+          displayName: "Google Maps (-6.927563, 109.658188)",
+          name: "Google Maps Pin",
+          latitude: -6.927563,
+          longitude: 109.658188,
+        },
+      ]);
+
+      const fromShare = await resolveSearchLocation({
+        query: shareText,
+        currentPin: { latitude: -6.2, longitude: 106.8 },
+        searchPlaces: searchMock,
+      });
+      expect(searchMock).toHaveBeenCalledWith("https://maps.app.goo.gl/AbC123XyZ");
+      expect(fromShare?.coords).toEqual({ latitude: -6.927563, longitude: 109.658188 });
+
+      searchMock.mockClear();
+      const fromSchemeless = await resolveSearchLocation({
+        query: "maps.app.goo.gl/XyZ789.",
+        currentPin: { latitude: -6.2, longitude: 106.8 },
+        searchPlaces: searchMock,
+      });
+      expect(searchMock).toHaveBeenCalledWith("https://maps.app.goo.gl/XyZ789");
+      expect(fromSchemeless?.coords).toEqual({ latitude: -6.927563, longitude: 109.658188 });
+    });
   });
 
   describe("resolveDesktopLocationFix precision & pin-protection invariants", () => {

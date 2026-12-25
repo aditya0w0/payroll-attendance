@@ -244,10 +244,8 @@ export async function PATCH(req: NextRequest) {
 
     let finalStatus =
       resolvedStatus || (effectiveLateCalc.isLate ? "LATE_COMPLETED" : "COMPLETED");
-    if (resolvedLateWaived && finalStatus === "LATE_COMPLETED" && newCheckOut) {
-      finalStatus = "COMPLETED";
-    } else if (!resolvedLateWaived && waiveLateDeduction === false && finalStatus === "COMPLETED" && effectiveLateCalc.isLate && newCheckOut) {
-      finalStatus = "LATE_COMPLETED";
+    if (newCheckOut && (finalStatus === "COMPLETED" || finalStatus === "LATE_COMPLETED")) {
+      finalStatus = effectiveLateCalc.isLate ? "LATE_COMPLETED" : "COMPLETED";
     }
 
     const previousValues = {

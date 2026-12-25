@@ -62,19 +62,16 @@ async function queryNominatim(q: string) {
   }
 }
 
-const ALLOWED_GOOGLE_MAPS_HOSTS = new Set([
-  "maps.app.goo.gl",
-  "goo.gl",
-  "g.page",
-  "maps.google.com",
-  "maps.google.co.id",
-  "www.google.com",
-  "google.com",
-  "www.google.co.id",
-  "google.co.id",
-  "consent.google.com",
-  "consent.google.co.id",
-]);
+function isAllowedGoogleMapsHost(hostname: string): boolean {
+  const host = hostname.toLowerCase();
+  if (host === "maps.app.goo.gl" || host === "goo.gl" || host === "g.page") {
+    return true;
+  }
+  // Allow google.<tld> / www.google.<tld> / maps.google.<tld> / m.google.<tld> / consent.google.<tld>
+  return /^(?:(?:www|maps|m|consent)\.)?google\.(?:com|co\.[a-z]{2}|com\.[a-z]{2}|[a-z]{2})$/i.test(
+    host
+  );
+}
 
 function extractCoordsFromMapsText(text: string): { latitude: number; longitude: number } | null {
   const match =
@@ -83,7 +80,8 @@ function extractCoordsFromMapsText(text: string): { latitude: number; longitude:
     text.match(/@(-?\d{1,2}\.\d+),\s*(-?\d{1,3}\.\d+)/) ||
     text.match(/[?&](?:q|ll|query|center)=(?:loc:)?(-?\d{1,2}\.\d+)[,+\s]+(-?\d{1,3}\.\d+)/i) ||
     text.match(/\/(?:place|search)\/(-?\d{1,2}\.\d+),\s*\+?(-?\d{1,3}\.\d+)/) ||
-    text.match(/center=(-?\d{1,2}\.\d+)%2C(-?\d{1,3}\.\d+)/i);
+    text.match(/(?:center|ll)=(-?\d{1,2}\.\d+)(?:%2C|%252C|,)(-?\d{1,3}\.\d+)/i) ||
+    text.match(/\[null,null,(-?\d{1,2}\.\d+),(-?\d{1,3}\.\d+)\]/);
   if (!match) return null;
   const lat = parseFloat(match[1]);
   const lng = parseFloat(match[2]);
@@ -93,20 +91,32 @@ function extractCoordsFromMapsText(text: string): { latitude: number; longitude:
   return { latitude: Number(lat.toFixed(6)), longitude: Number(lng.toFixed(6)) };
 }
 
-async function resolveGoogleMapsUrl(rawInput: string) {
+function extractCandidateMapsUrl(rawInput: string): string | null {
   const trimmed = rawInput.trim();
-  const urlMatch = trimmed.match(/https?:\/\/[^\s]+/i);
-  if (!urlMatch) return null;
+  const explicit = trimmed.match(/https?:\/\/[^\s<>]+/i);
+  const schemeless = !explicit
+    ? trimmed.match(
+        /\b((?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.page|maps\.google\.[a-z.]+|(?:www\.)?google\.[a-z.]+\/maps)\/[^\s<>]*)/i
+      )
+    : null;
+  const rawUrl = explicit ? explicit[0] : schemeless ? `https://${schemeless[1]}` : null;
+  if (!rawUrl) return null;
+  return rawUrl.replace(/[.,);\]>"']+$/, "");
+}
+
+async function resolveGoogleMapsUrl(rawInput: string) {
+  const candidateUrl = extractCandidateMapsUrl(rawInput);
+  if (!candidateUrl) return null;
 
   let parsed: URL;
   try {
-    parsed = new URL(urlMatch[0]);
+    parsed = new URL(candidateUrl);
   } catch {
     return null;
   }
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
   const host = parsed.hostname.toLowerCase();
-  if (!ALLOWED_GOOGLE_MAPS_HOSTS.has(host)) return null;
+  if (!isAllowedGoogleMapsHost(host)) return null;
   if (host === "goo.gl" && !parsed.pathname.toLowerCase().startsWith("/maps")) return null;
 
   // Fast path: coordinates already in URL
@@ -141,7 +151,7 @@ async function resolveGoogleMapsUrl(rawInput: string) {
     let finalParsed: URL;
     try {
       finalParsed = new URL(finalUrl);
-      if (!ALLOWED_GOOGLE_MAPS_HOSTS.has(finalParsed.hostname.toLowerCase())) return null;
+      if (!isAllowedGoogleMapsHost(finalParsed.hostname)) return null;
     } catch {
       return null;
     }
@@ -153,7 +163,7 @@ async function resolveGoogleMapsUrl(rawInput: string) {
       (continueParam ? extractCoordsFromMapsText(continueParam) : null);
 
     if (!coords) {
-      const html = (await res.text()).slice(0, 120_000);
+      const html = (await res.text()).slice(0, 150_000);
       coords = extractCoordsFromMapsText(html);
     }
     if (!coords) return null;
@@ -188,7 +198,10 @@ export async function GET(req: Request) {
       return NextResponse.json({ error: "Query parameter 'q' must be at least 2 characters" }, { status: 400 });
     }
 
-    const cacheKey = query.toLowerCase();
+    // Preserve exact case for URLs (maps.app.goo.gl Base62 IDs are case-sensitive)
+    const candidateMapsUrl = extractCandidateMapsUrl(query);
+    const isUrlQuery = Boolean(candidateMapsUrl || /https?:\/\//i.test(query));
+    const cacheKey = isUrlQuery ? `url:${candidateMapsUrl ?? query}` : query.toLowerCase();
     const cached = geocodeCache.get(cacheKey);
     if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
       return NextResponse.json(
@@ -197,12 +210,23 @@ export async function GET(req: Request) {
       );
     }
 
-    const mapsResolved = await resolveGoogleMapsUrl(query);
-    if (mapsResolved && mapsResolved.length > 0) {
-      geocodeCache.set(cacheKey, { data: mapsResolved, timestamp: Date.now() });
+    if (isUrlQuery) {
+      const mapsResolved = await resolveGoogleMapsUrl(query);
+      if (mapsResolved && mapsResolved.length > 0) {
+        if (geocodeCache.size >= MAX_CACHE_ENTRIES) {
+          const oldestKey = geocodeCache.keys().next().value;
+          if (oldestKey !== undefined) geocodeCache.delete(oldestKey);
+        }
+        geocodeCache.set(cacheKey, { data: mapsResolved, timestamp: Date.now() });
+        return NextResponse.json(
+          { results: mapsResolved },
+          { headers: { "Cache-Control": "private, max-age=86400" } }
+        );
+      }
+      // Never cache failed/empty URL resolutions or pass raw URLs to Nominatim
       return NextResponse.json(
-        { results: mapsResolved },
-        { headers: { "Cache-Control": "private, max-age=86400" } }
+        { results: [] },
+        { headers: { "Cache-Control": "no-store" } }
       );
     }
 
@@ -212,6 +236,13 @@ export async function GET(req: Request) {
       if (normalized && normalized.toLowerCase() !== query.toLowerCase()) {
         formatted = await queryNominatim(normalized);
       }
+    }
+
+    if (formatted.length === 0) {
+      return NextResponse.json(
+        { results: [] },
+        { headers: { "Cache-Control": "no-store" } }
+      );
     }
 
     if (geocodeCache.size >= MAX_CACHE_ENTRIES) {
