@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from "react";
+import { FileText } from "lucide-react";
 import {
   isAttendanceLatePendingReview,
   isAttendancePendingApproval,
-  isAttendanceRejected,
   type AttendanceRecordItem,
   type AttendanceStatus,
 } from "@/domain/models";
@@ -11,10 +11,19 @@ import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { useToast } from "@/state/ToastContext";
 import { cleanShiftName, formatDurationMinutes, formatIdr, formatShortDate, formatTime } from "@/i18n";
+import {
+  getAttendanceNote,
+  getAttendanceStatusPresentation,
+} from "@/lib/attendanceHeatmap";
+import {
+  EmployeeHoverName,
+  EmployeeProfileSheet,
+  type EmployeeProfileTarget,
+} from "@/components/EmployeeProfileSheet";
 import { Button } from "@/components/hig/Button";
 import { Card } from "@/components/hig/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { Badge, type BadgeTone } from "@/components/hig/Badge";
+import { Badge } from "@/components/hig/Badge";
 import { Sheet } from "@/components/hig/Sheet";
 import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { ToggleSwitch } from "@/components/hig/ToggleSwitch";
@@ -147,6 +156,7 @@ export function AttendanceView({
   const [error, setError] = useState<string | null>(null);
 
   const [correcting, setCorrecting] = useState<AttendanceRecordItem | null>(null);
+  const [profileTarget, setProfileTarget] = useState<EmployeeProfileTarget | null>(null);
   const [checkInTime, setCheckInTime] = useState("");
   const [checkOutTime, setCheckOutTime] = useState("");
   const [status, setStatus] = useState<AttendanceStatus>("COMPLETED");
@@ -211,6 +221,26 @@ export function AttendanceView({
     () => records.filter((r) => isAttendancePendingApproval(r, todayInOrgTz)),
     [records, todayInOrgTz]
   );
+
+  const recordsByEmployee = useMemo(() => {
+    const map = new Map<string, AttendanceRecordItem[]>();
+    for (const rec of records) {
+      const list = map.get(rec.employeeId);
+      if (list) list.push(rec);
+      else map.set(rec.employeeId, [rec]);
+    }
+    return map;
+  }, [records]);
+
+  const openEmployeeProfile = (rec: AttendanceRecordItem) => {
+    setProfileTarget({
+      employeeId: rec.employeeId,
+      fullName: rec.employee.fullName,
+      employeeCode: rec.employee.employeeId,
+      position: rec.employee.position ?? null,
+      shiftName: rec.shift.name,
+    });
+  };
 
   const openCorrect = (
     rec: AttendanceRecordItem,
@@ -361,36 +391,19 @@ export function AttendanceView({
     }
   };
 
-  const getStatusPresentation = (rec: AttendanceRecordItem): { label: string; tone: BadgeTone } => {
-    if (rec.status === "COMPLETED") {
-      if (rec.lateDeductionWaived) {
-        return { label: isId ? "Tepat Waktu (Bebas Telat)" : "On Time (Late Waived)", tone: "green" };
-      }
-      return { label: isId ? "Tepat Waktu" : "On Time", tone: "green" };
-    }
-    if (rec.status === "LATE_COMPLETED") {
-      return {
-        label: `${isId ? "Telat" : "Late"} ${formatDurationMinutes(rec.lateMinutes, locale)}`,
-        tone: "orange",
-      };
-    }
-    if (rec.status === "CHECKED_IN" && !rec.checkOutTime) {
-      if (rec.shiftDate < todayInOrgTz) {
-        return { label: isId ? "Belum Scan Pulang" : "Missing Check-Out", tone: "orange" };
-      }
-      if (rec.lateMinutes > 0 && !rec.lateDeductionWaived) {
-        return {
-          label: `${isId ? "Bekerja · Telat" : "Working · Late"} ${formatDurationMinutes(rec.lateMinutes, locale)}`,
-          tone: "orange",
-        };
-      }
-      return { label: isId ? "Sedang Bekerja" : "Working", tone: "blue" };
-    }
-    if (isAttendanceRejected(rec)) {
-      return { label: isId ? "Ditolak" : "Rejected", tone: "red" };
-    }
-    return { label: isId ? "Perlu Tinjauan" : "Exception", tone: "red" };
-  };
+  const quickReasons = isId
+    ? [
+        "Dinas luar / perjalanan kerja",
+        "Izin terlambat disetujui",
+        "Lupa scan pulang",
+        "Kendala teknis perangkat",
+      ]
+    : [
+        "Business trip / abroad",
+        "Excused late arrival",
+        "Forgot to scan check-out",
+        "Device or technical issue",
+      ];
 
   return (
     <div className="space-y-4">
@@ -422,7 +435,7 @@ export function AttendanceView({
               onChange={(e) => setStatusFilter(e.target.value as AttendanceStatus | "")}
             >
               <option value="">{t.attendance.statusFilter}</option>
-              <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
+              <option value="COMPLETED">{isId ? "Tepat Waktu / Izin" : "Completed / Excused"}</option>
               <option value="LATE_COMPLETED">{isId ? "Terlambat" : "Late Completed"}</option>
               <option value="CHECKED_IN">{isId ? "Belum Pulang" : "Checked In"}</option>
               <option value="EXCEPTION">{isId ? "Pengecualian" : "Exception"}</option>
@@ -447,17 +460,26 @@ export function AttendanceView({
                   <TableHead>{isId ? "Jam Masuk" : "Check In"}</TableHead>
                   <TableHead>{isId ? "Jam Pulang" : "Check Out"}</TableHead>
                   <TableHead>{t.app.status}</TableHead>
+                  <TableHead>{isId ? "Catatan" : "Notes"}</TableHead>
                   <TableHead>{isId ? "Potongan" : "Deduction"}</TableHead>
                   <TableHead className="text-right">{t.app.actions}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {records.map((rec) => {
-                  const badge = getStatusPresentation(rec);
+                  const badge = getAttendanceStatusPresentation(rec, todayInOrgTz, locale);
+                  const noteText = getAttendanceNote(rec);
                   return (
                     <TableRow key={rec.id}>
                       <TableCell>
-                        <div className="font-semibold">{rec.employee.fullName}</div>
+                        <EmployeeHoverName
+                          name={rec.employee.fullName}
+                          employeeCode={rec.employee.employeeId}
+                          shiftLabel={cleanShiftName(rec.shift.name)}
+                          recordsForEmployee={recordsByEmployee.get(rec.employeeId)}
+                          todayDate={todayInOrgTz}
+                          onClick={() => openEmployeeProfile(rec)}
+                        />
                         <div className="text-[11px] text-muted tabular-nums">
                           {cleanShiftName(rec.shift.name)} · {formatShortDate(rec.shiftDate, locale)}
                         </div>
@@ -476,6 +498,23 @@ export function AttendanceView({
                       </TableCell>
                       <TableCell>
                         <Badge tone={badge.tone}>{badge.label}</Badge>
+                      </TableCell>
+                      <TableCell className="max-w-[220px]">
+                        {noteText ? (
+                          <button
+                            type="button"
+                            onClick={() => openEmployeeProfile(rec)}
+                            title={noteText}
+                            className="group inline-flex items-start gap-1.5 text-left max-w-full rounded-md px-2 py-1 -mx-2 -my-1 hover:bg-surface-alt transition-colors"
+                          >
+                            <FileText className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
+                            <span className="text-[12px] text-ink line-clamp-2 break-words group-hover:text-accent">
+                              {noteText}
+                            </span>
+                          </button>
+                        ) : (
+                          <span className="text-[12px] text-subtle">-</span>
+                        )}
                       </TableCell>
                       <TableCell className="tabular-nums font-semibold">
                         {rec.status === "CHECKED_IN" ? (
@@ -531,7 +570,7 @@ export function AttendanceView({
       ) : (
         <div className="space-y-3">
           {pendingApprovals.map((rec) => {
-            const badge = getStatusPresentation(rec);
+            const badge = getAttendanceStatusPresentation(rec, todayInOrgTz, locale);
             const hasExceptionOrCheckoutIssue =
               rec.status === "EXCEPTION" ||
               (rec.status === "CHECKED_IN" && !rec.checkOutTime && rec.shiftDate < todayInOrgTz) ||
@@ -545,16 +584,26 @@ export function AttendanceView({
                 className="flex flex-col sm:flex-row sm:items-center justify-between gap-4"
               >
                 <div className="flex items-start gap-3.5 min-w-0">
-                  <div
-                    className={`w-10 h-10 rounded-full text-white text-[12px] font-bold flex items-center justify-center shrink-0 ${avatarColor(
+                  <button
+                    type="button"
+                    onClick={() => openEmployeeProfile(rec)}
+                    title={isId ? "Lihat profil & peta kehadiran" : "View attendance profile & heatmap"}
+                    className={`w-10 h-10 rounded-full text-white text-[12px] font-bold flex items-center justify-center shrink-0 hover:opacity-90 transition-opacity ${avatarColor(
                       rec.employee.fullName
                     )}`}
                   >
                     {initialsOf(rec.employee.fullName)}
-                  </div>
+                  </button>
                   <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[14px] font-semibold">{rec.employee.fullName}</span>
+                      <EmployeeHoverName
+                        name={rec.employee.fullName}
+                        employeeCode={rec.employee.employeeId}
+                        shiftLabel={cleanShiftName(rec.shift.name)}
+                        recordsForEmployee={recordsByEmployee.get(rec.employeeId)}
+                        todayDate={todayInOrgTz}
+                        onClick={() => openEmployeeProfile(rec)}
+                      />
                       <Badge tone={badge.tone}>{badge.label}</Badge>
                       <span className="text-[11px] text-muted tabular-nums">
                         {rec.shiftDate} · {cleanShiftName(rec.shift.name)} ({rec.shift.startTime}) ·{" "}
@@ -562,7 +611,7 @@ export function AttendanceView({
                       </span>
                     </div>
                     <p className="text-[12px] text-muted">
-                      {rec.manualCorrectionNote ||
+                      {getAttendanceNote(rec) ||
                         (isLateReviewOnly
                           ? isId
                             ? `Terlambat ${formatDurationMinutes(rec.lateMinutes, locale)} dari jadwal shift ${rec.shift.startTime}. Hapus potongan jika keterlambatan diizinkan.`
@@ -646,6 +695,20 @@ export function AttendanceView({
         }
       >
         <form id="correct-att-form" onSubmit={handleCorrect} className="space-y-3.5">
+          {correcting && getAttendanceNote(correcting) && (
+            <div className="rounded-[10px] border border-separator bg-surface-alt/70 px-3.5 py-2.5 flex items-start gap-2">
+              <FileText className="w-3.5 h-3.5 text-accent shrink-0 mt-0.5" />
+              <div className="min-w-0">
+                <div className="text-[11px] font-semibold text-muted uppercase tracking-wide">
+                  {isId ? "Catatan Sebelumnya" : "Previous Note"}
+                </div>
+                <div className="text-[12.5px] text-ink break-words">
+                  {getAttendanceNote(correcting)}
+                </div>
+              </div>
+            </div>
+          )}
+
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-[12px] font-medium mb-1">
@@ -686,7 +749,15 @@ export function AttendanceView({
               }}
             >
               <option value="CHECKED_IN">{isId ? "Sedang Bekerja" : "Checked In"}</option>
-              <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
+              <option value="COMPLETED">
+                {waiveLate
+                  ? isId
+                    ? "Izin · Bebas Potongan (Selesai)"
+                    : "Excused · Waived (Completed)"
+                  : isId
+                    ? "Selesai · Dikoreksi"
+                    : "Completed · Corrected"}
+              </option>
               <option value="LATE_COMPLETED">{isId ? "Terlambat" : "Late Completed"}</option>
               <option value="EXCEPTION">{isId ? "Perlu Tinjauan" : "Exception"}</option>
               <option value="REJECTED">{isId ? "Ditolak" : "Rejected"}</option>
@@ -700,8 +771,8 @@ export function AttendanceView({
               <div className="text-[11.5px] text-muted">
                 {waiveLate
                   ? isId
-                    ? "Potongan telat dihapus menjadi Rp 0 (gaji harian penuh)."
-                    : "Late deduction erased to Rp 0 (full shift salary)."
+                    ? "Ditandai sebagai Izin · Bebas Potongan (Rp 0, gaji shift penuh)."
+                    : "Marked as Excused · Waived (Rp 0 deduction, full shift pay)."
                   : correcting && correcting.lateDeduction > 0
                   ? isId
                     ? `Saat ini terpotong -${formatIdr(correcting.lateDeduction)}. Aktifkan untuk menghapus ke Rp 0.`
@@ -727,21 +798,45 @@ export function AttendanceView({
             <span className="text-[13px] font-medium">{t.attendance.earlyApproved}</span>
             <ToggleSwitch checked={earlyApproved} onChange={setEarlyApproved} />
           </div>
-          <div>
-            <label className="block text-[12px] font-medium mb-1">
-              {isId ? "Alasan Koreksi" : "Correction Reason"}
+          <div className="space-y-2">
+            <label className="block text-[12px] font-medium">
+              {isId ? "Alasan Koreksi (Tercatat di Log)" : "Correction Reason (Logged)"}
             </label>
             <input
               className="hig-input"
               minLength={5}
               value={reason}
               onChange={(e) => setReason(e.target.value)}
-              placeholder={isId ? "Contoh: Izin macet / lupa scan pulang" : "e.g. Excused traffic / forgot check-out"}
+              placeholder={
+                isId
+                  ? "Contoh: Dinas luar / izin macet / lupa scan pulang"
+                  : "e.g. Business trip abroad / excused traffic / forgot check-out"
+              }
               required
             />
+            <div className="flex flex-wrap gap-1.5">
+              {quickReasons.map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => setReason(preset)}
+                  className="px-2.5 py-1 rounded-full text-[11px] font-medium border border-separator bg-surface-alt hover:border-accent hover:text-accent transition-colors"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
           </div>
         </form>
       </Sheet>
+
+      <EmployeeProfileSheet
+        target={profileTarget}
+        todayDate={todayInOrgTz}
+        orgTz={orgTz}
+        onClose={() => setProfileTarget(null)}
+        onEditRecord={(rec) => openCorrect(rec)}
+      />
     </div>
   );
 }

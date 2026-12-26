@@ -3,8 +3,10 @@ import type { AttendanceRecordItem, AttendanceStatus } from "@/domain/models";
 
 export interface AttendanceFilter {
   shiftDate?: string;
+  fromDate?: string;
   status?: AttendanceStatus | "";
   employeeId?: string;
+  limit?: number;
 }
 
 export interface AttendanceCorrectionInput {
@@ -24,8 +26,10 @@ export class AttendanceService {
   async list(filter: AttendanceFilter = {}): Promise<AttendanceRecordItem[]> {
     const params = new URLSearchParams();
     if (filter.shiftDate) params.set("shiftDate", filter.shiftDate);
+    if (filter.fromDate) params.set("fromDate", filter.fromDate);
     if (filter.status) params.set("status", filter.status);
     if (filter.employeeId) params.set("employeeId", filter.employeeId);
+    if (filter.limit !== undefined) params.set("limit", String(filter.limit));
     const qs = params.toString();
     const res = await this.transport.request<{ records: AttendanceRecordItem[] }>({
       method: "GET",

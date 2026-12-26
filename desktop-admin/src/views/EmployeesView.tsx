@@ -23,6 +23,11 @@ import { SegmentedControl } from "@/components/hig/SegmentedControl";
 import { EmptyState, ErrorBanner } from "@/components/hig/EmptyState";
 import { ConfirmSheet } from "@/components/hig/ConfirmSheet";
 import { QrCodeImage } from "@/components/hig/QrCodeImage";
+import {
+  EmployeeProfileSheet,
+  type EmployeeProfileTarget,
+} from "@/components/EmployeeProfileSheet";
+import { getTodayDateStrInTz } from "@/lib/attendanceHeatmap";
 
 const AVATAR_BG = [
   "bg-[#0062C4]",
@@ -102,6 +107,7 @@ export function EmployeesView({
   const [createTab, setCreateTab] = useState<"invite" | "manual">("invite");
   const [showLoginFields, setShowLoginFields] = useState(false);
   const [editing, setEditing] = useState<EmployeeItem | null>(null);
+  const [profileTarget, setProfileTarget] = useState<EmployeeProfileTarget | null>(null);
   const [confirmDeleteTarget, setConfirmDeleteTarget] = useState<EmployeeItem | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -451,7 +457,24 @@ export function EmployeesView({
                 return (
                   <TableRow key={emp.id}>
                     <TableCell>
-                      <div className="flex items-center gap-3">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProfileTarget({
+                            employeeId: emp.id,
+                            fullName: emp.fullName,
+                            employeeCode: emp.employeeId,
+                            position: emp.position,
+                            shiftName: emp.shift?.name,
+                          })
+                        }
+                        title={
+                          isId
+                            ? "Klik untuk lihat Bento Grid & peta kehadiran"
+                            : "Click to view attendance Bento Grid & heatmap"
+                        }
+                        className="group flex items-center gap-3 text-left rounded-lg -mx-1.5 px-1.5 py-1 hover:bg-surface-alt transition-colors"
+                      >
                         <div
                           className={`w-9 h-9 rounded-full text-white text-[12px] font-bold flex items-center justify-center shrink-0 ${avatarColor(
                             emp.fullName
@@ -461,7 +484,9 @@ export function EmployeesView({
                         </div>
                         <div>
                           <div className="flex items-center gap-1.5">
-                            <span className="font-semibold text-ink">{emp.fullName}</span>
+                            <span className="font-semibold text-ink group-hover:text-accent group-hover:underline decoration-accent/50 underline-offset-2">
+                              {emp.fullName}
+                            </span>
                             <span className="text-[11px] text-subtle tabular-nums">
                               {emp.employeeId}
                             </span>
@@ -470,7 +495,7 @@ export function EmployeesView({
                             <div className="text-[11.5px] text-muted">{emp.position}</div>
                           )}
                         </div>
-                      </div>
+                      </button>
                     </TableCell>
                     <TableCell>
                       <Badge tone="blue">{formatShiftPill(emp.shift, isId)}</Badge>
@@ -1090,6 +1115,12 @@ export function EmployeesView({
         destructive
         loading={deleting}
         onConfirm={() => void handleConfirmDelete()}
+      />
+      <EmployeeProfileSheet
+        target={profileTarget}
+        todayDate={getTodayDateStrInTz(org?.timezone || "Asia/Jakarta")}
+        orgTz={org?.timezone || "Asia/Jakarta"}
+        onClose={() => setProfileTarget(null)}
       />
     </div>
   );

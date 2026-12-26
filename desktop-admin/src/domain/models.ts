@@ -239,9 +239,12 @@ export interface AttendanceRecordItem {
   lateDeductionWaived?: boolean;
   lateReviewDismissed?: boolean;
   manualCorrectionNote?: string | null;
+  correctedByUserId?: string | null;
+  updatedAt?: string | null;
   employee: {
     fullName: string;
     employeeId: string;
+    position?: string | null;
     dailySalary: number;
   };
   shift: {

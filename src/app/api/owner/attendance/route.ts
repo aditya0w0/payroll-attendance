@@ -38,18 +38,31 @@ export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
   const employeeId = searchParams.get("employeeId");
   const shiftDate = searchParams.get("shiftDate");
+  const fromDate = searchParams.get("fromDate");
   const status = searchParams.get("status");
   const branchId = searchParams.get("branchId");
+  const rawLimit = searchParams.get("limit");
 
   if (branchId) {
     const bc = requireBranchAccess(access, branchId);
     if (!bc.ok) return bc.response;
   }
 
+  const parsedLimit = rawLimit ? Number.parseInt(rawLimit, 10) : NaN;
+  const take = Number.isFinite(parsedLimit)
+    ? Math.min(366, Math.max(1, parsedLimit))
+    : employeeId
+      ? 180
+      : 100;
+
   const orgId = access.organizationId;
   const where: any = { organizationId: orgId };
   if (employeeId) where.employeeId = employeeId;
-  if (shiftDate) where.shiftDate = shiftDate;
+  if (shiftDate) {
+    where.shiftDate = shiftDate;
+  } else if (fromDate && /^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+    where.shiftDate = { gte: fromDate };
+  }
   if (status) where.status = status;
   if (branchId) {
     where.OR = [{ branchId }, { employee: { branchId } }];
@@ -87,6 +100,8 @@ export async function GET(req: NextRequest) {
       checkOutDistanceMeters: true,
       checkOutClientIp: true,
       manualCorrectionNote: true,
+      correctedByUserId: true,
+      updatedAt: true,
       isEarlyCheckOut: true,
       earlyCheckOutMinutes: true,
       earlyCheckOutReason: true,
@@ -95,6 +110,7 @@ export async function GET(req: NextRequest) {
         select: {
           fullName: true,
           employeeId: true,
+          position: true,
           dailySalary: true,
         },
       },
@@ -108,7 +124,7 @@ export async function GET(req: NextRequest) {
       },
     },
     orderBy: { checkInTime: "desc" },
-    take: 100,
+    take,
   });
 
   const records = rawRecords.map(({ deductionPolicySnapshot, ...rest }) => {

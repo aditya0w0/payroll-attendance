@@ -1,10 +1,15 @@
 import React, { useCallback, useEffect, useState } from "react";
 import { Users, CheckCircle2, Clock, Percent, Wallet } from "lucide-react";
 import type { AttendanceAnalyticsResponse } from "@/domain/models";
-import { dashboardService } from "@/services";
+import { dashboardService, organizationService } from "@/services";
 import { DomainError } from "@/core/errors";
 import { usePreferences } from "@/state/PreferencesContext";
 import { cleanShiftName, formatDurationMinutes, formatIdr, formatShortDate, formatTime } from "@/i18n";
+import { getTodayDateStrInTz } from "@/lib/attendanceHeatmap";
+import {
+  EmployeeProfileSheet,
+  type EmployeeProfileTarget,
+} from "@/components/EmployeeProfileSheet";
 import { Card } from "@/components/hig/Card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Badge } from "@/components/hig/Badge";
@@ -35,6 +40,8 @@ export function DashboardView({
   const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
   const [data, setData] = useState<AttendanceAnalyticsResponse | null>(null);
+  const [orgTz, setOrgTz] = useState("Asia/Jakarta");
+  const [profileTarget, setProfileTarget] = useState<EmployeeProfileTarget | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,8 +52,12 @@ export function DashboardView({
       setError(null);
     }
     try {
-      const res = await dashboardService.getAnalytics(range);
+      const [res, orgInfo] = await Promise.all([
+        dashboardService.getAnalytics(range),
+        silent ? Promise.resolve(null) : organizationService.get().catch(() => null),
+      ]);
       setData(res);
+      if (orgInfo?.timezone) setOrgTz(orgInfo.timezone);
     } catch (err) {
       if (!silent) setError(DomainError.fromUnknown(err).message);
     } finally {
@@ -302,7 +313,20 @@ export function DashboardView({
                 return (
                   <TableRow key={row.employeeId}>
                     <TableCell>
-                      <div className="font-medium">{row.fullName}</div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setProfileTarget({
+                            employeeId: row.employeeId,
+                            fullName: row.fullName,
+                            employeeCode: row.code,
+                            shiftName: row.shiftName,
+                          })
+                        }
+                        className="text-left font-medium text-ink hover:text-accent hover:underline decoration-accent/50 underline-offset-2 transition-colors"
+                      >
+                        {row.fullName}
+                      </button>
                       <div className="text-[11px] text-muted tabular-nums">{row.code}</div>
                     </TableCell>
                     <TableCell className="text-muted">{cleanShiftName(row.shiftName)}</TableCell>
@@ -310,10 +334,10 @@ export function DashboardView({
                       <Badge tone={tone}>{formatRosterStatus(row.status, isId)}</Badge>
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      {formatTime(row.checkInTime, locale)}
+                      {formatTime(row.checkInTime, locale, orgTz)}
                     </TableCell>
                     <TableCell className="tabular-nums">
-                      {formatTime(row.checkOutTime, locale)}
+                      {formatTime(row.checkOutTime, locale, orgTz)}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">
                       {row.lateMinutes > 0 ? formatDurationMinutes(row.lateMinutes, locale) : "-"}
@@ -325,6 +349,13 @@ export function DashboardView({
           </Table>
         )}
       </Card>
+
+      <EmployeeProfileSheet
+        target={profileTarget}
+        todayDate={getTodayDateStrInTz(orgTz)}
+        orgTz={orgTz}
+        onClose={() => setProfileTarget(null)}
+      />
     </div>
   );
 }
