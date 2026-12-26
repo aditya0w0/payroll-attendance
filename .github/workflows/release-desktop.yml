@@ -26,10 +26,6 @@ jobs:
             target: x86_64-apple-darwin
             tauri_platform: darwin-x86_64
             bundles: app,dmg
-          - platform: macos-latest
-            target: aarch64-apple-darwin
-            tauri_platform: darwin-aarch64
-            bundles: app,dmg
           - platform: windows-latest
             target: x86_64-pc-windows-msvc
             tauri_platform: windows-x86_64

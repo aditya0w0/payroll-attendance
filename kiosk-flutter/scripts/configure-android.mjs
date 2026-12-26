@@ -21,6 +21,7 @@ const permissions = [
   "android.permission.INTERNET",
   "android.permission.CAMERA",
   "android.permission.WAKE_LOCK",
+  "android.permission.REQUEST_INSTALL_PACKAGES",
 ];
 
 const missing = permissions

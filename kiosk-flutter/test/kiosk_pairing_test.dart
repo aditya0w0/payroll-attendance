@@ -1,5 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:airapay_qr_kiosk/kiosk_parser.dart';
+import 'package:airapay_qr_kiosk/kiosk_updater.dart';
 
 void main() {
   group('parseKioskPairingInput', () {
@@ -80,6 +81,24 @@ void main() {
       expect(shortTzLabel('Asia/Jakarta'), 'WIB');
       expect(shortTzLabel('Asia/Makassar'), 'WITA');
       expect(shortTzLabel('Asia/Jayapura'), 'WIT');
+    });
+  });
+
+  group('KioskUpdateService helpers', () {
+    test('compares semver versions numerically across kiosk-v prefixes', () {
+      expect(KioskUpdateService.compareSemver('1.0.3', '1.0.2'), greaterThan(0));
+      expect(KioskUpdateService.compareSemver('kiosk-v1.0.10', '1.0.3'), greaterThan(0));
+      expect(KioskUpdateService.compareSemver('1.0.3+4', '1.0.3'), equals(0));
+      expect(KioskUpdateService.compareSemver('1.0.2', '1.0.3'), lessThan(0));
+    });
+
+    test('extracts sha256 digest from sha256sum sidecar text', () {
+      const hash = '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+      expect(
+        KioskUpdateService.parseSha256Text('$hash  Zulkan-QR-Kiosk-v1.0.3.apk\n'),
+        hash,
+      );
+      expect(KioskUpdateService.parseSha256Text('invalid'), isNull);
     });
   });
 }
