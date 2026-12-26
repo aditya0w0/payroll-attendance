@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { getCurrentUser } from "@/lib/auth";
-import { requireOwnerOrgId } from "@/lib/tenant";
+import { requireBranchAccess, requireTenantPermission } from "@/lib/rbac";
 import { recordAuditLog } from "@/lib/audit";
 import { extractTrustedClientIp } from "@/lib/client-ip";
 import { issueEmployeePairingCode, type PairingPurpose } from "@/lib/pairing-code";
@@ -23,14 +22,15 @@ export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json({ error: "Owner authorization required" }, { status: 403 });
-  }
+  const auth = await requireTenantPermission(req, "EMPLOYEES_MANAGE", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
+  const { access } = auth;
 
   try {
     const { id } = await context.params;
-    const orgId = await requireOwnerOrgId(current.user);
+    const orgId = access.organizationId;
     const rawBody = await req.json().catch(() => ({}));
     const parsed = bodySchema.safeParse(rawBody);
 
@@ -49,6 +49,9 @@ export async function POST(
     if (!employee) {
       return NextResponse.json({ error: "Employee not found in workspace" }, { status: 404 });
     }
+
+    const branchCheck = requireBranchAccess(access, employee.branchId);
+    if (!branchCheck.ok) return branchCheck.response;
 
     if (employee.user.status !== "ACTIVE") {
       return NextResponse.json(
@@ -69,7 +72,7 @@ export async function POST(
       issueEmployeePairingCode(tx, {
         organizationId: orgId,
         userId: employee.userId,
-        issuedByUserId: current.user.id,
+        issuedByUserId: access.userId,
         purpose,
       })
     );
@@ -77,9 +80,9 @@ export async function POST(
     const ip = extractTrustedClientIp(req);
     await recordAuditLog({
       organizationId: orgId,
-      actorId: current.user.id,
-      actorRole: "OWNER",
-      actorName: current.user.username,
+      actorId: access.userId,
+      actorRole: access.role,
+      actorName: access.username,
       action: "EMPLOYEE_PAIRING_CODE_ISSUED",
       targetEntity: "DEVICE_SECURITY",
       targetId: employee.id,
@@ -92,8 +95,8 @@ export async function POST(
       ipAddress: ip,
       reason:
         purpose === "DEVICE_SWITCH"
-          ? `Owner issued 15-minute phone-switch login code for ${employee.fullName}`
-          : `Owner issued onboarding login code for ${employee.fullName}`,
+          ? `Admin issued 15-minute phone-switch login code for ${employee.fullName}`
+          : `Admin issued onboarding login code for ${employee.fullName}`,
     });
 
     return NextResponse.json({

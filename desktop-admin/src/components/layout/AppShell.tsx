@@ -157,6 +157,9 @@ export function useNavEntries(access?: AdminAccessInfo | null): NavEntry[] {
     }
 
     return all.filter((item) => {
+      if (item.id === "office" && !access.isOwner && access.branchIds !== null) {
+        return false;
+      }
       if (!item.requiredPermission) return true;
       return access.permissions.includes(item.requiredPermission);
     });

@@ -22,6 +22,7 @@ interface HumanizedEvent {
 function humanizeRole(role: string, isId: boolean): string {
   const upper = role.toUpperCase();
   if (upper === "OWNER") return isId ? "Pemilik" : "Owner";
+  if (upper === "MANAGER") return isId ? "Manajer" : "Manager";
   if (upper === "EMPLOYEE") return isId ? "Karyawan" : "Employee";
   if (upper === "SYSTEM") return isId ? "Sistem" : "System";
   return role;
@@ -73,11 +74,11 @@ function humanizeAuditEvent(log: AuditLogItem, isId: boolean): HumanizedEvent {
 
   if (action.includes("AUTH0_GOOGLE_LOGIN") || action === "AUTH_LOGIN") {
     return {
-      label: isId ? "Login Owner" : "Owner Sign-In",
+      label: isId ? "Login Admin" : "Admin Sign-In",
       tone: "blue",
       description: isId
-        ? "Masuk menggunakan akun Google di AiraPay Desktop."
-        : "Signed in with Google on AiraPay Desktop.",
+        ? "Masuk menggunakan akun Google di Zulkan Desktop."
+        : "Signed in with Google on Zulkan Desktop.",
     };
   }
 

@@ -390,6 +390,15 @@ export async function POST(req: Request) {
           targetShiftId = defaultShift.id;
         }
 
+        const defaultBranch =
+          typeof tx.branch?.findFirst === "function"
+            ? await tx.branch.findFirst({
+                where: { organizationId: org.id, isActive: true },
+                orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+                select: { id: true },
+              })
+            : null;
+
         const user = await tx.user.create({
           data: {
             organizationId: org.id,
@@ -401,6 +410,7 @@ export async function POST(req: Request) {
             employeeProfile: {
               create: {
                 organizationId: org.id,
+                branchId: defaultBranch?.id ?? null,
                 employeeId: employeeCode,
                 fullName,
                 position,

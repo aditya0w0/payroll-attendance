@@ -216,5 +216,31 @@ describe("Ed25519 audit crypto and hash-chain verifier", () => {
       expect(bad.valid).toBe(false);
       expect(bad.error).toContain("Genesis anchor mismatch");
     });
+
+    it("scopes bounded audit chain verification strictly to the requested organizationId", async () => {
+      const rec1 = buildSignedRecord(1, GENESIS_HASH);
+      const rec2 = buildSignedRecord(2, rec1.currentHash);
+      findManyMock.mockResolvedValueOnce([rec1]).mockResolvedValueOnce([rec2, rec1]);
+
+      const result = await verifyAuditChainIntegrity({
+        maxRecords: 200,
+        organizationId: "org_tenant_a",
+      });
+      expect(result.valid).toBe(true);
+      expect(findManyMock).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({
+          where: { organizationId: "org_tenant_a" },
+          take: 1,
+        })
+      );
+      expect(findManyMock).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          where: { organizationId: "org_tenant_a" },
+          take: 200,
+        })
+      );
+    });
   });
 });

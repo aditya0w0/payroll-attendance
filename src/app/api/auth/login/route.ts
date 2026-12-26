@@ -95,6 +95,7 @@ export async function POST(req: Request) {
       recordFailedAttempt(rateLimitKey, currentFailures, lockoutUntil);
 
       await recordAuditLog({
+        organizationId: user.organizationId,
         actorId: user.id,
         actorRole: user.role,
         actorName: user.employeeProfile?.fullName || user.username,
@@ -305,6 +306,7 @@ export async function POST(req: Request) {
       /^AiraPay(AdminDesktop|EmployeeFlutter)\//i.test(userAgent);
 
     await recordAuditLog({
+      organizationId: resolvedOrgId,
       actorId: user.id,
       actorRole: user.role,
       actorName: user.employeeProfile?.fullName || user.username,
@@ -321,7 +323,7 @@ export async function POST(req: Request) {
       success: true,
       ...(wantsBearer ? { token: sessionToken } : {}),
       role: user.role,
-      redirectUrl: user.role === "OWNER" ? "/owner" : "/employee",
+      redirectUrl: user.role === "OWNER" || user.role === "MANAGER" ? "/owner" : "/employee",
       user: {
         id: user.id,
         email: user.email,

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { DomainError } from "@/core/errors";
-import type { ITransport, ProxyRequest } from "@/core/transport";
+import { isSessionExpiredError, type ITransport, type ProxyRequest } from "@/core/transport";
 import { AuthService } from "@/services/authService";
 import { DashboardService } from "@/services/dashboardService";
 import { en } from "@/i18n/en";
@@ -185,5 +185,41 @@ describe("Desktop Admin Abstraction & i18n", () => {
     const enKeys = collectKeys(en as unknown as Record<string, unknown>);
     const idKeys = collectKeys(id as unknown as Record<string, unknown>);
     expect(idKeys).toEqual(enKeys);
+  });
+
+  it("does not log out valid MANAGER sessions on Owner-only or missing-permission 403 errors", () => {
+    expect(
+      isSessionExpiredError(new DomainError("Owner authorization required", "API_ERROR", false, 403))
+    ).toBe(false);
+    expect(
+      isSessionExpiredError(
+        new DomainError("Missing required permission: PAYROLL_MANAGE", "API_ERROR", false, 403)
+      )
+    ).toBe(false);
+    expect(
+      isSessionExpiredError(
+        new DomainError("Access denied for the requested branch", "API_ERROR", false, 403)
+      )
+    ).toBe(false);
+
+    expect(
+      isSessionExpiredError(new DomainError("Invalid or expired token", "AUTH_ERROR", false, 401))
+    ).toBe(true);
+    expect(
+      isSessionExpiredError(new DomainError("Authentication required", "API_ERROR", false, 403))
+    ).toBe(true);
+    expect(
+      isSessionExpiredError(new DomainError("Admin authorization required", "API_ERROR", false, 403))
+    ).toBe(true);
+    expect(
+      isSessionExpiredError(
+        new DomainError(
+          "Lisensi workspace ditangguhkan. Hubungi administrator lisensi Anda.",
+          "API_ERROR",
+          false,
+          403
+        )
+      )
+    ).toBe(true);
   });
 });

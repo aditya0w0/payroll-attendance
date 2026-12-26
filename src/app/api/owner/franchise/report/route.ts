@@ -104,6 +104,7 @@ export async function GET(req: Request) {
     let lateToday = 0;
     for (const row of attendanceRows) {
       if (row.organizationId !== orgId || row.shiftDate !== todayKey) continue;
+      if (row.status === "EXCEPTION" || row.status === "REJECTED") continue;
       presentToday += row._count._all;
       if (row.status === "LATE_COMPLETED") lateToday += row._count._all;
     }

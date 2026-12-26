@@ -137,6 +137,15 @@ export async function POST(req: NextRequest) {
 
     const passwordHash = await bcrypt.hash(password, 10);
 
+    const defaultBranch =
+      typeof prisma.branch?.findFirst === "function"
+        ? await prisma.branch.findFirst({
+            where: { organizationId: org.id, isActive: true },
+            orderBy: [{ isDefault: "desc" }, { createdAt: "asc" }],
+            select: { id: true },
+          })
+        : null;
+
     // Create user, employee profile, and baseline salary history atomically with CSPRNG employee code
     let created: any = null;
     let employeeCode = "";
@@ -155,6 +164,7 @@ export async function POST(req: NextRequest) {
               employeeProfile: {
                 create: {
                   organizationId: org.id,
+                  branchId: defaultBranch?.id ?? null,
                   employeeId: employeeCode,
                   fullName,
                   position: position || null,

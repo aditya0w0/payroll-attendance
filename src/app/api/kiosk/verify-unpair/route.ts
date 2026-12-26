@@ -112,7 +112,10 @@ export async function POST(req: NextRequest) {
       if (candidate.role === "MANAGER") {
         const access = await resolveAdminAccessForUser(candidate);
         if (!access || !access.permissions.includes("OFFICE_MANAGE")) continue;
-        if (kiosk.branchId && access.branchIds !== null && !access.branchIds.includes(kiosk.branchId)) {
+        if (
+          access.branchIds !== null &&
+          (!kiosk.branchId || !access.branchIds.includes(kiosk.branchId))
+        ) {
           continue;
         }
       }

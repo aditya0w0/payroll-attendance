@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getCurrentUser } from "@/lib/auth";
 import { prisma } from "@/lib/db";
+import { requireTenantPermission } from "@/lib/rbac";
 import { verifyAuditChainIntegrity } from "@/lib/audit-verifier";
 import { getArchiveProvider } from "@/lib/audit-outbox";
 import { getExportedPublicKey } from "@/lib/audit-crypto";
@@ -16,16 +16,13 @@ const HEALTH_CACHE_TTL_MS = 30_000;
  * outbox delivery queue statistics, and external storage sink status.
  */
 export async function GET(req: NextRequest) {
-  const current = await getCurrentUser(req, { lean: true });
-  if (!current || current.user.role !== "OWNER") {
-    return NextResponse.json(
-      { error: "Owner authorization required" },
-      { status: 403 }
-    );
-  }
+  const auth = await requireTenantPermission(req, "DASHBOARD_VIEW", {
+    unauthenticatedStatus: 403,
+  });
+  if (!auth.ok) return auth.response;
 
   try {
-    const orgId = current.user.organizationId;
+    const orgId = auth.access.organizationId;
     if (!orgId) {
       return NextResponse.json({ error: "Organization workspace required" }, { status: 403 });
     }
@@ -40,7 +37,7 @@ export async function GET(req: NextRequest) {
 
     const orgOutboxFilter = { auditLog: { organizationId: orgId } };
     const [chainIntegrity, outboxGroups, tenantLogCount] = await Promise.all([
-      verifyAuditChainIntegrity({ maxRecords: 200 }),
+      verifyAuditChainIntegrity({ maxRecords: 200, organizationId: orgId }),
       prisma.auditOutbox.groupBy({
         by: ["status"],
         where: orgOutboxFilter,

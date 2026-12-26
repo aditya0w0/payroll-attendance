@@ -472,7 +472,13 @@ export function LicenseKeysView({
                         </Badge>
                       </td>
                       <td className="px-4 py-3">{st.planCode}</td>
-                      <td className="px-4 py-3 text-right tabular-nums">{st.maxEmployees}</td>
+                      <td className="px-4 py-3 text-right tabular-nums">
+                        {st.maxEmployees <= 0
+                          ? isId
+                            ? "Tak Terbatas"
+                            : "Unlimited"
+                          : st.maxEmployees}
+                      </td>
                       <td className="px-4 py-3 text-muted">
                         {st.licenseExpiresAt
                           ? new Date(st.licenseExpiresAt).toLocaleDateString(isId ? "id-ID" : "en-US")

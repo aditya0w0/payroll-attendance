@@ -139,16 +139,25 @@ export async function PATCH(
       if (!seatCheck.ok) return seatCheck.response;
     }
 
-    if (branchId !== undefined && branchId !== null) {
-      const targetBranchCheck = requireBranchAccess(access, branchId);
-      if (!targetBranchCheck.ok) return targetBranchCheck.response;
-      if (typeof prisma.branch?.findFirst === "function") {
-        const validBranch = await prisma.branch.findFirst({
-          where: { id: branchId, organizationId: orgId },
-          select: { id: true },
-        });
-        if (!validBranch) {
-          return NextResponse.json({ error: "Selected branch not found in workspace" }, { status: 404 });
+    if (branchId !== undefined) {
+      if (branchId === null || branchId === "") {
+        if (access.branchIds !== null) {
+          return NextResponse.json(
+            { error: "Access denied: branch-scoped managers cannot detach an employee from their branch" },
+            { status: 403 }
+          );
+        }
+      } else {
+        const targetBranchCheck = requireBranchAccess(access, branchId);
+        if (!targetBranchCheck.ok) return targetBranchCheck.response;
+        if (typeof prisma.branch?.findFirst === "function") {
+          const validBranch = await prisma.branch.findFirst({
+            where: { id: branchId, organizationId: orgId },
+            select: { id: true },
+          });
+          if (!validBranch) {
+            return NextResponse.json({ error: "Selected branch not found in workspace" }, { status: 404 });
+          }
         }
       }
     }
@@ -225,8 +234,9 @@ export async function PATCH(
     // 4. Record Zero-Trust Audit Log
     const action = isSalaryChanged ? "EMPLOYEE_SALARY_CHANGED" : "EMPLOYEE_PROFILE_UPDATED";
     await recordAuditLog({
+      organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: access.role,
       actorName: current.user.username,
       action,
       targetEntity: "EMPLOYEE",
@@ -350,14 +360,15 @@ export async function DELETE(
     });
 
     await recordAuditLog({
+      organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: access.role,
       actorName: current.user.username,
       action: "EMPLOYEE_DELETED",
       targetEntity: "EMPLOYEE",
       targetId: employeeProfileId,
       previousValues,
-      reason: reason || "Owner permanently removed employee from workspace",
+      reason: reason || "Admin permanently removed employee from workspace",
     });
 
     return NextResponse.json({

@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
     await recordAuditLog({
       organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: current.user.role,
       actorName: current.user.username,
       action: "PAYROLL_ADJUSTMENT_ADDED",
       targetEntity: "PAYROLL",
@@ -179,7 +179,7 @@ export async function DELETE(req: NextRequest) {
     await recordAuditLog({
       organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: current.user.role,
       actorName: current.user.username,
       action: "PAYROLL_ADJUSTMENT_REMOVED",
       targetEntity: "PAYROLL",

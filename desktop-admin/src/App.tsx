@@ -150,7 +150,8 @@ function WorkspaceRouter() {
   }, [user, showGuide, badgeRefresh]);
 
   const canManageOffice = Boolean(
-    adminAccess?.isOwner || adminAccess?.permissions?.includes("OFFICE_MANAGE")
+    adminAccess?.isOwner ||
+      (adminAccess?.permissions?.includes("OFFICE_MANAGE") && adminAccess?.branchIds === null)
   );
 
   // Background 15-minute Auto-Sync Dynamic Public IP daemon (only for roles with OFFICE_MANAGE)

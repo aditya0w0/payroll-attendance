@@ -598,6 +598,8 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
       prismaMock.attendanceRecord.groupBy.mockResolvedValue([
         { organizationId: "org_hq", shiftDate: todayKey, status: "COMPLETED", _count: { _all: 7 } },
         { organizationId: "org_hq", shiftDate: todayKey, status: "LATE_COMPLETED", _count: { _all: 2 } },
+        { organizationId: "org_hq", shiftDate: todayKey, status: "EXCEPTION", _count: { _all: 3 } },
+        { organizationId: "org_hq", shiftDate: todayKey, status: "REJECTED", _count: { _all: 2 } },
       ]);
 
       const res = await getFranchiseReport(new Request("http://localhost/api/owner/franchise/report"));
@@ -609,6 +611,7 @@ describe("Multi-tenant, 2D RBAC, Partner Licensing & Franchise security regressi
       expect(body.summary.consentedOutlets).toBe(1);
       expect(body.outlets).toHaveLength(1);
       expect(body.outlets[0].organizationId).toBe("org_hq");
+      expect(body.outlets[0].presentToday).toBe(9);
       expect(body.outlets[0].attendanceRatePercent).toBe(90);
 
       const serialized = JSON.stringify(body).toLowerCase();

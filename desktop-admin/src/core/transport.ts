@@ -79,11 +79,18 @@ export function subscribeSessionExpired(listener: SessionExpiredListener): () =>
   };
 }
 
+export function isSessionExpiredError(err: DomainError): boolean {
+  if (err.status === 401) return true;
+  if (err.status === 403) {
+    return /authentication required|admin authorization required|session expired|invalid session|not authenticated|akses manager tidak aktif|account is (suspended|inactive)|lisensi workspace (ditangguhkan|telah berakhir)/i.test(
+      err.message
+    );
+  }
+  return false;
+}
+
 function maybeEmitSessionExpired(err: DomainError): void {
-  const isAuthExpired =
-    err.status === 401 ||
-    (err.status === 403 && /owner authorization required|unauthorized|session/i.test(err.message));
-  if (isAuthExpired) {
+  if (isSessionExpiredError(err)) {
     sharedRequestCache.invalidateAll();
     for (const listener of sessionExpiredListeners) {
       listener(err.message);
@@ -325,7 +332,9 @@ export class BrowserPreviewTransport implements ITransport {
         path: "/api/auth/me",
       });
       return {
-        authenticated: Boolean(data.user && data.user.role === "OWNER"),
+        authenticated: Boolean(
+          data.user && (data.user.role === "OWNER" || data.user.role === "MANAGER")
+        ),
         user: data.user ?? null,
         provider: "credentials",
       };
@@ -337,7 +346,7 @@ export class BrowserPreviewTransport implements ITransport {
 
   async loginWithGoogle(): Promise<AuthSession> {
     throw new DomainError(
-      "Auth0 Google PKCE requires the native AiraPay Admin desktop runtime (Tauri).",
+      "Auth0 Google PKCE requires the native Zulkan Admin desktop runtime (Tauri).",
       "OAUTH_ERROR",
       false
     );
@@ -348,7 +357,7 @@ export class BrowserPreviewTransport implements ITransport {
     const payload = await this.request<{ token?: string; user?: AuthSession["user"] }>({
       method: "POST",
       path: "/api/auth/auth0/activate",
-      body: { activationToken, activationCode, deviceName: "AiraPay Admin Preview" },
+      body: { activationToken, activationCode, deviceName: "Zulkan Admin Preview" },
     });
     this.memoryToken = payload.token || null;
     return {
@@ -370,7 +379,7 @@ export class BrowserPreviewTransport implements ITransport {
           identifier: identifier.trim(),
           password,
           deviceFingerprint: "tauri_preview_browser",
-          deviceName: "CyberGuard Admin Preview",
+          deviceName: "Zulkan Admin Preview",
         }),
       });
     } catch (err) {
@@ -391,8 +400,13 @@ export class BrowserPreviewTransport implements ITransport {
       );
     }
 
-    if (payload.user?.role !== "OWNER") {
-      throw new DomainError("Only Owner accounts are permitted.", "AUTH_ERROR", false, 403);
+    if (payload.user?.role !== "OWNER" && payload.user?.role !== "MANAGER") {
+      throw new DomainError(
+        "Only Owner or Manager accounts are permitted.",
+        "AUTH_ERROR",
+        false,
+        403
+      );
     }
 
     this.memoryToken = payload.token || null;

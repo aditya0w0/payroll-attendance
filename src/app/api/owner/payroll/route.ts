@@ -17,18 +17,32 @@ export async function GET(req: NextRequest) {
     user: { id: access.userId, username: access.username, organizationId: access.organizationId, role: access.role },
   };
 
+  const orgId = access.organizationId;
   const { searchParams } = new URL(req.url);
-  const [defaultYearStr, defaultMonthStr] = getJakartaDateString(new Date()).split("-");
-  const year = parseInt(searchParams.get("year") || defaultYearStr, 10);
-  const month = parseInt(searchParams.get("month") || defaultMonthStr, 10);
+  const rawYear = searchParams.get("year");
+  const rawMonth = searchParams.get("month");
+  let defaultYearStr = "";
+  let defaultMonthStr = "";
+  if (!rawYear || !rawMonth) {
+    const orgTz =
+      typeof prisma.organization?.findUnique === "function"
+        ? (
+            await prisma.organization.findUnique({
+              where: { id: orgId },
+              select: { timezone: true },
+            })
+          )?.timezone || "Asia/Jakarta"
+        : "Asia/Jakarta";
+    [defaultYearStr, defaultMonthStr] = getJakartaDateString(new Date(), orgTz).split("-");
+  }
+  const year = parseInt(rawYear || defaultYearStr, 10);
+  const month = parseInt(rawMonth || defaultMonthStr, 10);
 
   if (isNaN(year) || year < 2000 || year > 2100 || isNaN(month) || month < 1 || month > 12) {
     return NextResponse.json({ error: "Invalid year or month parameter" }, { status: 400 });
   }
 
   const monthStr = `${year}-${String(month).padStart(2, "0")}`;
-
-  const orgId = access.organizationId;
 
   // Check if period exists (DRAFT with adjustments or FINALIZED snapshot)
   const existingPeriod = await prisma.payrollPeriod.findFirst({
@@ -414,7 +428,7 @@ export async function POST(req: NextRequest) {
     await recordAuditLog({
       organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: current.user.role,
       actorName: current.user.username,
       action: "PAYROLL_PERIOD_FINALIZED",
       targetEntity: "PAYROLL",

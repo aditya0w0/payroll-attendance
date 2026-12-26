@@ -75,6 +75,12 @@ export async function POST(req: Request) {
     unauthenticatedStatus: 403,
   });
   if (!auth.ok) return auth.response;
+  if (auth.access.branchIds !== null) {
+    return NextResponse.json(
+      { error: "Organization-wide scope required to update default headquarters office settings" },
+      { status: 403 }
+    );
+  }
   const current = {
     user: { id: auth.access.userId, username: auth.access.username, organizationId: auth.access.organizationId, role: auth.access.role },
   };
@@ -180,7 +186,7 @@ export async function POST(req: Request) {
     await recordAuditLog({
       organizationId: orgId,
       actorId: current.user.id,
-      actorRole: "OWNER",
+      actorRole: current.user.role,
       actorName: current.user.username,
       action: "OFFICE_CONFIG_UPDATED",
       targetEntity: "OFFICE_SETTINGS",

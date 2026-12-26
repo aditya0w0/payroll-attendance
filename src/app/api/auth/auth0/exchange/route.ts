@@ -312,6 +312,7 @@ export async function POST(req: Request) {
     const userAgent = req.headers.get("user-agent") || deviceName;
 
     await recordAuditLog({
+      organizationId: user.organizationId,
       actorId: user.id,
       actorRole: user.role,
       actorName: user.employeeProfile?.fullName || userInfo.name || user.username,
@@ -320,7 +321,7 @@ export async function POST(req: Request) {
       targetId: user.id,
       ipAddress: ip,
       userAgent,
-      reason: `Owner signed in via Auth0 Google (${deviceName})`,
+      reason: `${user.role === "MANAGER" ? "Manager" : "Owner"} signed in via Auth0 Google (${deviceName})`,
     });
 
     return NextResponse.json({
