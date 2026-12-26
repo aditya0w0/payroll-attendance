@@ -1,7 +1,7 @@
 name: airapay_qr_kiosk
-description: AiraPay Standalone QR Kiosk Display for Tablets, Monitors & Wall Displays
+description: Zulkan Standalone QR Kiosk Display for Tablets, Monitors & Wall Displays
 publish_to: "none"
-version: 1.0.1+2
+version: 1.0.2+3
 
 environment:
   sdk: ">=3.13.0 <4.0.0"

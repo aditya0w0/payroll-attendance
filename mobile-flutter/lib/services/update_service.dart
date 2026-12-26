@@ -212,7 +212,7 @@ class UpdateService {
       hasUpdate: hasUpdate,
       downloadUrl: downloadUrl,
       sha256Url: res['sha256Url']?.toString(),
-      fileName: res['fileName']?.toString() ?? 'AiraPay-Employee-v$latest.apk',
+      fileName: res['fileName']?.toString() ?? 'Zulkan-Employee-v$latest.apk',
       notes: res['notes']?.toString() ?? '',
       sizeBytes: (res['sizeBytes'] as num?)?.toInt() ?? 0,
     );
@@ -262,7 +262,7 @@ class UpdateService {
 
       final total = streamed.contentLength ?? info.sizeBytes;
       final dir = await getTemporaryDirectory();
-      final safeName = (info.fileName ?? 'AiraPay-Employee-update.apk')
+      final safeName = (info.fileName ?? 'Zulkan-Employee-update.apk')
           .replaceAll(RegExp(r'[^a-zA-Z0-9._-]'), '_');
       final file = File('${dir.path}/$safeName');
       final sink = file.openWrite();

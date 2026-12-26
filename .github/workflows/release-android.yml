@@ -1,4 +1,4 @@
-name: Release AiraPay Employee Android APK
+name: Release Zulkan Employee Android APK
 
 on:
   push:
@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. 1.0.10)"
+        description: "Release tag version (e.g. 1.0.11)"
         required: false
-        default: "1.0.10"
+        default: "1.0.11"
       notes:
         description: "Release notes for the Android Employee APK"
         required: false
-        default: "AiraPay Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)"
+        default: "Zulkan Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)"
       prerelease:
         description: "Mark as GitHub Pre-release (Beta) so stable mobile OTA ignores it"
         type: boolean
@@ -120,11 +120,11 @@ jobs:
             TAG="${RAW_TAG}"
             VER="${RAW_TAG#android-v}"
           else
-            VER="${{ github.event.inputs.version || '1.0.0' }}"
+            VER="${{ github.event.inputs.version || '1.0.11' }}"
             TAG="android-v${VER}"
           fi
           mkdir -p release-apk
-          APK_NAME="AiraPay-Employee-v${VER}.apk"
+          APK_NAME="Zulkan-Employee-v${VER}.apk"
           cp mobile-flutter/build/app/outputs/flutter-apk/app-release.apk "release-apk/${APK_NAME}"
           (cd release-apk && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           ls -lh release-apk/
@@ -135,7 +135,7 @@ jobs:
       - name: Upload APK build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: airapay-employee-android-${{ steps.pkg.outputs.version }}
+          name: zulkan-employee-android-${{ steps.pkg.outputs.version }}
           path: release-apk/*
 
       - name: Publish Android APK to GitHub Releases
@@ -147,7 +147,7 @@ jobs:
           RELEASE_TAG: ${{ steps.pkg.outputs.tag }}
           RELEASE_VERSION: ${{ steps.pkg.outputs.version }}
           IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
-          RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)' }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes || 'Zulkan Employee Native Android APK (Dynamic QR, Hardware Biometrics, Anti-Mock GPS & Wi-Fi BSSID Fallback)' }}
         run: |
           node -e '
           const fs = require("fs");
@@ -189,7 +189,7 @@ jobs:
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                   tag_name: tag,
-                  name: `AiraPay Employee Android v${version}`,
+                  name: `Zulkan Employee Android v${version}`,
                   body: notes,
                   draft: false,
                   prerelease: isPrerelease,

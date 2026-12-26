@@ -82,7 +82,7 @@ export async function GET(req: NextRequest) {
         prerelease: Boolean(latest.release.prerelease) || latest.version.includes("-"),
         version: latest.version,
         tag: latest.release.tag_name,
-        name: latest.release.name || `AiraPay Employee Android v${latest.version}`,
+        name: latest.release.name || `Zulkan Employee Android v${latest.version}`,
         notes: (latest.release.body || "").trim(),
         downloadUrl: latest.apk.browser_download_url,
         fileName: latest.apk.name,

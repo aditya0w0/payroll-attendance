@@ -18,7 +18,7 @@ export const dynamic = "force-dynamic";
 const exchangeSchema = z.object({
   accessToken: z.string().min(10, "Valid Auth0 access token is required"),
   idToken: z.string().optional(),
-  deviceName: z.string().optional().default("AiraPay Admin Desktop"),
+  deviceName: z.string().optional().default("Zulkan Admin Desktop"),
 });
 
 interface Auth0UserInfo {

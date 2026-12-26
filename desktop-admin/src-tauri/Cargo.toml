@@ -1,8 +1,8 @@
 [package]
 name = "airapay-admin"
-version = "1.0.26"
-description = "AiraPay Admin Desktop Client"
-authors = ["AiraPay"]
+version = "1.0.27"
+description = "Zulkan Admin Desktop Client"
+authors = ["Zulkan"]
 edition = "2021"
 
 [lib]

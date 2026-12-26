@@ -24,7 +24,7 @@ class AuthService {
         return '${android.brand} ${android.model}';
       }
     } catch (_) {}
-    return 'AiraPay Mobile';
+    return 'Zulkan Mobile';
   }
 
   String _resolvePlatformName() {
@@ -138,7 +138,7 @@ class AuthService {
     return <String, dynamic>{
       'challenge': rawOptions['challenge'].toString(),
       'rp': <String, dynamic>{
-        'name': (rawRp['name'] ?? 'AiraPay Attendance').toString(),
+        'name': (rawRp['name'] ?? 'Zulkan Attendance').toString(),
         'id': rawRp['id'].toString(),
       },
       'user': <String, dynamic>{

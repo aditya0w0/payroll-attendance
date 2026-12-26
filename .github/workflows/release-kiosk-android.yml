@@ -1,4 +1,4 @@
-name: Release AiraPay QR Kiosk Android/Tablet APK
+name: Release Zulkan QR Kiosk Android/Tablet APK
 
 on:
   push:
@@ -7,13 +7,13 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Release tag version (e.g. 1.0.1)"
+        description: "Release tag version (e.g. 1.0.2)"
         required: false
-        default: "1.0.1"
+        default: "1.0.2"
       notes:
-        description: "Release notes for AiraPay QR Kiosk APK"
+        description: "Release notes for Zulkan QR Kiosk APK"
         required: false
-        default: "AiraPay Standalone QR Kiosk Display APK (Direct Owner Login, Branch Selector, Pairing QR/Token & PIN/Password Unpair Protection)"
+        default: "Zulkan Standalone QR Kiosk Display APK (Direct Owner Login, Branch Selector, Pairing QR/Token & PIN/Password Unpair Protection)"
 
 jobs:
   build-kiosk-android:
@@ -102,11 +102,11 @@ jobs:
             TAG="${RAW_TAG}"
             VER="${RAW_TAG#kiosk-v}"
           else
-            VER="${{ github.event.inputs.version || '1.0.0' }}"
+            VER="${{ github.event.inputs.version || '1.0.2' }}"
             TAG="kiosk-v${VER}"
           fi
           mkdir -p release-kiosk-apk
-          APK_NAME="AiraPay-QR-Kiosk-v${VER}.apk"
+          APK_NAME="Zulkan-QR-Kiosk-v${VER}.apk"
           cp kiosk-flutter/build/app/outputs/flutter-apk/app-release.apk "release-kiosk-apk/${APK_NAME}"
           (cd release-kiosk-apk && sha256sum "${APK_NAME}" > "${APK_NAME}.sha256")
           ls -lh release-kiosk-apk/
@@ -116,7 +116,7 @@ jobs:
       - name: Upload Kiosk APK artifact
         uses: actions/upload-artifact@v7
         with:
-          name: airapay-qr-kiosk-${{ steps.pkg.outputs.version }}
+          name: zulkan-qr-kiosk-${{ steps.pkg.outputs.version }}
           path: release-kiosk-apk/*
 
       - name: Publish Kiosk APK to GitHub Releases
@@ -127,7 +127,7 @@ jobs:
           MIRROR_TOKEN: ${{ secrets.RELEASES_PAT }}
           RELEASE_TAG: ${{ steps.pkg.outputs.tag }}
           RELEASE_VERSION: ${{ steps.pkg.outputs.version }}
-          RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Standalone QR Kiosk Display APK for Android Tablets, Wall Monitors & Lobby Displays' }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes || 'Zulkan Standalone QR Kiosk Display APK for Android Tablets, Wall Monitors & Lobby Displays' }}
         run: |
           node -e '
           const fs = require("fs");
@@ -168,7 +168,7 @@ jobs:
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                   tag_name: tag,
-                  name: `AiraPay QR Kiosk v${version}`,
+                  name: `Zulkan QR Kiosk v${version}`,
                   body: notes,
                   draft: false,
                   prerelease: false,

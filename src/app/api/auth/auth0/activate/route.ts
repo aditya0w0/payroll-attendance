@@ -17,7 +17,7 @@ export const dynamic = "force-dynamic";
 const activateSchema = z.object({
   activationToken: z.string().min(20, "Activation session expired. Please sign in with Google again."),
   activationCode: z.string().min(4, "Activation code is required"),
-  deviceName: z.string().optional().default("AiraPay Admin Desktop"),
+  deviceName: z.string().optional().default("Zulkan Admin Desktop"),
 });
 
 export async function POST(req: Request) {

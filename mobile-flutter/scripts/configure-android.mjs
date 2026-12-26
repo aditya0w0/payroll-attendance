@@ -413,7 +413,7 @@ class MainActivity : FlutterFragmentActivity() {
                 .build()
 
             val builder = PublicKeyCredentialCreationOptions.Builder()
-                .setRp(PublicKeyCredentialRpEntity(rpObj.getString("id"), rpObj.optString("name", "AiraPay Attendance"), null))
+                .setRp(PublicKeyCredentialRpEntity(rpObj.getString("id"), rpObj.optString("name", "Zulkan Attendance"), null))
                 .setUser(
                     PublicKeyCredentialUserEntity(
                         userIdBytes,

@@ -1,4 +1,4 @@
-name: Release AiraPay Desktop (macOS + Windows)
+name: Release Zulkan Desktop (macOS + Windows)
 
 on:
   push:
@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       notes:
-        description: "Release notes shown on GitHub Release and AiraPay OTA notification"
+        description: "Release notes shown on GitHub Release and Zulkan OTA notification"
         required: false
-        default: "AiraPay Admin Desktop multi-platform release (macOS + Windows)"
+        default: "Zulkan Admin Desktop multi-platform release (macOS + Windows)"
       prerelease:
         description: "Mark as GitHub Pre-release (Beta) so stable OTA Latest is untouched"
         type: boolean
@@ -78,18 +78,18 @@ jobs:
             ARCH="${{ matrix.tauri_platform == 'darwin-aarch64' && 'aarch64' || 'x64' }}"
             DMG_SRC=$(ls desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg 2>/dev/null | head -n 1 || true)
             if [ -n "$DMG_SRC" ] && [ -f "$DMG_SRC" ]; then
-              cp "$DMG_SRC" "release-artifacts/AiraPay-Admin_${VERSION}_${ARCH}.dmg"
+              cp "$DMG_SRC" "release-artifacts/Zulkan-Admin_${VERSION}_${ARCH}.dmg"
             fi
             TAR_SRC=$(ls desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz 2>/dev/null | head -n 1 || true)
             if [ -n "$TAR_SRC" ] && [ -f "$TAR_SRC" ] && [ -f "${TAR_SRC}.sig" ]; then
-              NAME="AiraPay-Admin_${VERSION}_${ARCH}.app.tar.gz"
+              NAME="Zulkan-Admin_${VERSION}_${ARCH}.app.tar.gz"
               cp "$TAR_SRC" "release-artifacts/$NAME"
               cp "${TAR_SRC}.sig" "release-artifacts/${NAME}.sig"
               echo "${{ matrix.tauri_platform }}=$NAME" > "release-artifacts/meta-${{ matrix.tauri_platform }}.txt"
             fi
           else
             SRC=$(ls desktop-admin/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*-setup.exe | head -n 1)
-            NAME="AiraPay-Admin_${VERSION}_x64-setup.exe"
+            NAME="Zulkan-Admin_${VERSION}_x64-setup.exe"
             cp "$SRC" "release-artifacts/$NAME"
             if [ -f "${SRC}.sig" ]; then
               cp "${SRC}.sig" "release-artifacts/${NAME}.sig"
@@ -126,7 +126,7 @@ jobs:
           MIRROR_REPO: aditya0w0/airapay-releases
           MIRROR_TOKEN: ${{ secrets.RELEASES_PAT }}
           IS_PRERELEASE: ${{ github.event.inputs.prerelease || 'false' }}
-          RELEASE_NOTES: ${{ github.event.inputs.notes || 'AiraPay Admin Desktop multi-platform release (macOS Intel, macOS Apple Silicon, Windows x64)' }}
+          RELEASE_NOTES: ${{ github.event.inputs.notes || 'Zulkan Admin Desktop multi-platform release (macOS Intel, macOS Apple Silicon, Windows x64)' }}
         run: |
           node -e '
           const fs = require("fs");
@@ -176,7 +176,7 @@ jobs:
                 headers: { "Content-Type": "application/json" },
                 body: JSON.stringify({
                   tag_name: tag,
-                  name: `AiraPay Admin ${tag}`,
+                  name: `Zulkan Admin ${tag}`,
                   body: notes,
                   prerelease: isPrerelease,
                   make_latest: isPrerelease ? "false" : "true",
