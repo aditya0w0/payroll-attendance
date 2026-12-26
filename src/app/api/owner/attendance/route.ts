@@ -203,17 +203,6 @@ export async function PATCH(req: NextRequest) {
     }
 
     const policyConfig = parsePolicySnapshot(existing.deductionPolicySnapshot);
-    const resolvedLateWaived =
-      waiveLateDeduction !== undefined
-        ? waiveLateDeduction
-        : Boolean(policyConfig.lateDeductionWaived);
-    const resolvedLateDismissed =
-      lateReviewDismissed !== undefined
-        ? lateReviewDismissed
-        : resolvedLateWaived
-          ? true
-          : Boolean(policyConfig.lateReviewDismissed);
-
     const rawLateCalc = calculateLateDeduction(
       newCheckIn,
       existing.scheduledStartTime,
@@ -221,6 +210,21 @@ export async function PATCH(req: NextRequest) {
       policyConfig as any,
       existing.shift.gracePeriodMinutes
     );
+
+    const resolvedLateWaived =
+      waiveLateDeduction !== undefined
+        ? waiveLateDeduction
+        : status === "COMPLETED" && rawLateCalc.isLate
+          ? true
+          : status === "LATE_COMPLETED"
+            ? false
+            : Boolean(policyConfig.lateDeductionWaived);
+    const resolvedLateDismissed =
+      lateReviewDismissed !== undefined
+        ? lateReviewDismissed
+        : resolvedLateWaived || status === "COMPLETED" || status === "LATE_COMPLETED"
+          ? true
+          : Boolean(policyConfig.lateReviewDismissed);
 
     const effectiveLateCalc = resolvedLateWaived
       ? {

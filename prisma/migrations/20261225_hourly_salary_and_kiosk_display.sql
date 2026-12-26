@@ -51,3 +51,27 @@ BEGIN
 END $$;
 
 ALTER TABLE "KioskDisplayToken" ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'payroll_app') THEN
+    GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "public"."KioskDisplayToken" TO payroll_app;
+    DROP POLICY IF EXISTS "payroll_app_kiosk_display_token_all" ON "public"."KioskDisplayToken";
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'payroll_local_dev') THEN
+      GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "public"."KioskDisplayToken" TO payroll_local_dev;
+      CREATE POLICY "payroll_app_kiosk_display_token_all"
+        ON "public"."KioskDisplayToken"
+        FOR ALL
+        TO payroll_app, payroll_local_dev
+        USING (true)
+        WITH CHECK (true);
+    ELSE
+      CREATE POLICY "payroll_app_kiosk_display_token_all"
+        ON "public"."KioskDisplayToken"
+        FOR ALL
+        TO payroll_app
+        USING (true)
+        WITH CHECK (true);
+    END IF;
+  END IF;
+END $$;

@@ -293,6 +293,7 @@ export function AttendanceView({
         ...(rec.checkOutTime && rec.status !== "EXCEPTION" && rec.status !== "REJECTED"
           ? { status: waive ? "COMPLETED" : "LATE_COMPLETED" }
           : {}),
+        ...(waive && rec.isEarlyCheckOut ? { earlyCheckOutApproved: true } : {}),
         waiveLateDeduction: waive,
         lateReviewDismissed: true,
         correctionReason: waive
@@ -491,10 +492,23 @@ export function AttendanceView({
                           <span className="text-muted">{formatIdr(0)}</span>
                         )}
                       </TableCell>
-                      <TableCell className="text-right">
-                        <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
-                          {t.attendance.correctButton}
-                        </Button>
+                      <TableCell className="text-right whitespace-nowrap">
+                        <div className="inline-flex items-center gap-1.5">
+                          {(rec.lateDeduction > 0 ||
+                            (rec.lateMinutes > 0 && !rec.lateDeductionWaived)) &&
+                            rec.status !== "REJECTED" && (
+                              <button
+                                type="button"
+                                onClick={() => void quickWaiveLate(rec, true)}
+                                className="h-7 px-2.5 rounded-[7px] bg-success hover:opacity-90 text-white text-[11.5px] font-semibold transition-opacity"
+                              >
+                                {isId ? "Hapus Potongan" : "Erase Deduction"}
+                              </button>
+                            )}
+                          <Button size="sm" variant="secondary" onClick={() => openCorrect(rec)}>
+                            {t.attendance.correctButton}
+                          </Button>
+                        </div>
                       </TableCell>
                     </TableRow>
                   );
@@ -661,7 +675,15 @@ export function AttendanceView({
             <select
               className="hig-input"
               value={status}
-              onChange={(e) => setStatus(e.target.value as AttendanceStatus)}
+              onChange={(e) => {
+                const nextStatus = e.target.value as AttendanceStatus;
+                setStatus(nextStatus);
+                if (nextStatus === "COMPLETED") {
+                  setWaiveLate(true);
+                } else if (nextStatus === "LATE_COMPLETED") {
+                  setWaiveLate(false);
+                }
+              }}
             >
               <option value="CHECKED_IN">{isId ? "Sedang Bekerja" : "Checked In"}</option>
               <option value="COMPLETED">{isId ? "Tepat Waktu" : "Completed"}</option>
@@ -670,18 +692,36 @@ export function AttendanceView({
               <option value="REJECTED">{isId ? "Ditolak" : "Rejected"}</option>
             </select>
           </div>
-          <div className="flex items-center justify-between gap-3 py-1">
+          <div className="flex items-center justify-between gap-3 rounded-[10px] border border-separator bg-surface-alt/70 px-3.5 py-2.5">
             <div>
-              <div className="text-[13px] font-medium">
-                {isId ? "Hapus Potongan Keterlambatan" : "Waive Late Deduction"}
+              <div className="text-[13px] font-semibold">
+                {isId ? "Hapus Potongan Keterlambatan" : "Erase Late Deduction"}
               </div>
-              <div className="text-[11px] text-muted">
-                {isId
+              <div className="text-[11.5px] text-muted">
+                {waiveLate
+                  ? isId
+                    ? "Potongan telat dihapus menjadi Rp 0 (gaji harian penuh)."
+                    : "Late deduction erased to Rp 0 (full shift salary)."
+                  : correcting && correcting.lateDeduction > 0
+                  ? isId
+                    ? `Saat ini terpotong -${formatIdr(correcting.lateDeduction)}. Aktifkan untuk menghapus ke Rp 0.`
+                    : `Currently deducted -${formatIdr(correcting.lateDeduction)}. Toggle on to wipe to Rp 0.`
+                  : isId
                   ? "Jam masuk asli tetap tercatat, potongan telat menjadi Rp 0."
-                  : "Keeps actual check-in time while erasing the late deduction to Rp 0."}
+                  : "Keeps actual check-in time while erasing late deduction to Rp 0."}
               </div>
             </div>
-            <ToggleSwitch checked={waiveLate} onChange={setWaiveLate} />
+            <ToggleSwitch
+              checked={waiveLate}
+              onChange={(next) => {
+                setWaiveLate(next);
+                if (next && status === "LATE_COMPLETED") {
+                  setStatus("COMPLETED");
+                } else if (!next && status === "COMPLETED" && correcting && correcting.lateMinutes > 0) {
+                  setStatus("LATE_COMPLETED");
+                }
+              }}
+            />
           </div>
           <div className="flex items-center justify-between py-1">
             <span className="text-[13px] font-medium">{t.attendance.earlyApproved}</span>
